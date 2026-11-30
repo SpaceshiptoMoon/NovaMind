@@ -17,6 +17,14 @@ from novamind.shared.logging import get_logger
 
 logger = get_logger(__name__)
 
+# 参考文献条目头形态："[1] " / "[12] " 开头的框是新条目的起点。dfs 走到条目头
+# 必须**终止当前 chunk**——条目头与其后的续行属于下一条目，绝不允许上方块的
+# dfs 越过条目头去吞并后续行。实测 MORAN 论文 references：[7]尾（"…pages
+# 935–942,2017."）正确拒绝并入 [8]头（跨条目），却越过 [8]头 吞并其续行
+# "danau, F. Bougares…"，同时 [8]头 与 [9] 的续行错拼；[14]尾 吞并 [15] 续行
+# 同型——条目内容交叉错拼。
+REFERENCE_ENTRY_HEAD_PATTERN = re.compile(r"^\[\d{1,3}\]")
+
 
 class UpDownConcatMerger:
     """Adapted from RAGFlow deepdoc/parser/pdf_parser.py paragraph concat logic."""
@@ -283,6 +291,13 @@ class UpDownConcatMerger:
                 cursor = dp
                 while cursor < min(dp + 12, len(remaining)):
                     down = remaining[cursor]
+                    # 条目头边界：候选是 [n] 条目头 → 当前 chunk 到此为止。
+                    # 条目头留在 remaining 里作为下一个 chunk 的头，其后续行
+                    # 由它自己的 chunk 收编（修复实测的越头吞行错拼：[7]尾
+                    # 拒并 [8]头 后越过它吞并续行 danau...，[8]头 与 [9] 续行
+                    # 错拼；[14]尾/[15]续行 同型）。
+                    if REFERENCE_ENTRY_HEAD_PATTERN.match((down.get("text") or "").strip()):
+                        break
                     ydis = self._y_dis(up, down)
                     same_page = up["page_number"] == down["page_number"]
                     mh = mean_height.get(up["page_number"], 10.0)
@@ -314,6 +329,22 @@ class UpDownConcatMerger:
                     if up["x1"] < down["x0"] - 10 * mw or up["x0"] > down["x1"] + 10 * mw:
                         cursor += 1
                         continue
+
+                    # 跨行断词硬规则（排版常识，优先于模型裁决）：上框行尾是连
+                    # 字符、且连字符前是字母（排除数学减号/负号），下框以小写
+                    # 字母开头 → 同词跨行断词，直接拼合（实测 [8]头 "…D. Bah-"
+                    # 与续行 "danau, F. Bougares…" 被 xgb 拒并，断词两半散落
+                    # 两个条目，references 条目错拼）。
+                    _up_tail = up["text"].rstrip()
+                    if (
+                        _up_tail.endswith("-")
+                        and len(_up_tail) >= 2
+                        and _up_tail[-2].isalpha()
+                        and down["text"][:1].islower()
+                    ):
+                        dfs(down, cursor + 1)
+                        remaining.pop(cursor)
+                        return
 
                     # 上游 VEN L1092-1098 守卫（此前漏抄）：同页近邻（i-dp<5）的
                     # text 块只并同 layoutno 的框——layoutno 不同直接跳过、不进
@@ -410,6 +441,9 @@ class UpDownConcatMerger:
         """启发式合并判据：同页同列同版面、垂直间距 <=1.5 倍行高、水平重叠
         >=30%、非编号标题行，且无断段信号（句号结尾）或横向分离。
         """
+        # 条目头边界（与 xgb 路径的 dfs 边界同语义）：下框是 [n] 条目头 → 不并。
+        if REFERENCE_ENTRY_HEAD_PATTERN.match((lower.text or "").strip()):
+            return False
         if upper.page != lower.page or upper.col_id != lower.col_id:
             return False
         if (upper.layout_type or "") != (lower.layout_type or ""):

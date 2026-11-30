@@ -222,6 +222,40 @@ class PdfLayoutExtractor:
                 for box in page_boxes:
                     box["col_id"] = 0
 
+            # 列归属中位带校正：x0 单值聚类对「跨中缝/居中短行」存在盲区——
+            # 行框起点落在两栏之间的行（居中致谢行 x0≈218-241、段落短尾行
+            # x0≈210、跨中缝物理行的右段框）会被聚进错误的栏（实测 MORAN 论文
+            # 左栏行尾段 "Our method was" x0≈207-286 被归 col1，排到右栏结论
+            # 段之后产生悬空残句）。校准：每栏取 x0/x1 的**中位数**构成栏带
+            # （中位数抗噪——min/max 与逐框计分都会被误判框自身污染），行框与
+            # 恰好唯一一栏的栏带有正重叠、与当前栏无重叠时改归该栏；跨带/无带
+            # （跨栏长行）保持原判。
+            per_col_boxes: dict[int, list[dict[str, Any]]] = defaultdict(list)
+            for box in page_boxes:
+                per_col_boxes.setdefault(int(box["col_id"]), []).append(box)
+            col_bands: list[tuple[int, float, float]] = []
+            for col, col_group in per_col_boxes.items():
+                if len(col_group) >= 2:
+                    col_bands.append(
+                        (
+                            col,
+                            float(np.median([float(b["x0"]) for b in col_group])),
+                            float(np.median([float(b["x1"]) for b in col_group])),
+                        )
+                    )
+            if len(col_bands) >= 2:
+                col_bands.sort()
+                for box in page_boxes:
+                    x0, x1 = float(box["x0"]), float(box["x1"])
+                    current = int(box["col_id"])
+                    covering = [
+                        col
+                        for col, lo, hi in col_bands
+                        if min(x1, hi) - max(x0, lo) > 0
+                    ]
+                    if len(covering) == 1 and covering[0] != current:
+                        box["col_id"] = covering[0]
+
         return boxes
 
     @staticmethod

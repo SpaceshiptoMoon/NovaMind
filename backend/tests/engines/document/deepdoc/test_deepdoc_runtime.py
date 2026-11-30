@@ -760,10 +760,13 @@ def test_updown_concat_merger_can_use_mocked_xgb_model(monkeypatch):
 
 def test_page_noise_filter_removes_toc_section():
     box_cls = DeepDocPdfBox
+    # 目录条目必须带形态证据（点线引导/行尾页码）——证据门见 page_filter.py
+    # TOC_ENTRY_EVIDENCE_PATTERN（仅凭标题词命中会误删正文致谢章节，实测
+    # MORAN 论文 Acknowledgement 整段丢失）。
     boxes = [
         box_cls(page=1, x0=10, x1=50, top=10, bottom=20, text="Contents"),
-        box_cls(page=1, x0=10, x1=60, top=30, bottom=40, text="1 Intro"),
-        box_cls(page=1, x0=10, x1=80, top=50, bottom=60, text="2 Method"),
+        box_cls(page=1, x0=10, x1=60, top=30, bottom=40, text="1 Intro ·········· 1"),
+        box_cls(page=1, x0=10, x1=80, top=50, bottom=60, text="2 Method ·········· 3"),
         box_cls(page=2, x0=10, x1=70, top=10, bottom=20, text="Intro"),
         box_cls(page=2, x0=10, x1=120, top=30, bottom=40, text="Body starts here"),
     ]

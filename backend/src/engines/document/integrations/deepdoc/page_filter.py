@@ -10,6 +10,14 @@ TOC_HEADING_PATTERN = re.compile(
     r"(contents|目录|目次|table of contents|致谢|acknowledge(?:ment)?s?)$",
     re.IGNORECASE,
 )
+# 目录条目形态证据：标题命中还须下一框呈条目形态（点线引导 / 行尾独立页码）
+# 才构成「目录区」判定。仅凭标题词命中就删「标题框+下一框」会误删正文章节——
+# 实测 MORAN 论文正文的 Acknowledgement 标题命中致谢模式，标题与其后致谢
+# 内容框整段从输出消失（真内容丢失）。真目录页的条目行几乎必带点线或行尾
+# 页码；正文标题的下一框是段落文字（不以点线/独立页码结尾），不会误放行。
+TOC_ENTRY_EVIDENCE_PATTERN = re.compile(
+    r"(·{2,}|\.{4,}|\.{2,}\s*\d{1,4}\s*$|\s\d{1,4}\s*$)",
+)
 # 乱码文字层残留（cid/PUA/锟）+ 目录点线的脏页判据，三档置信度：
 # 1) U+00B7×2 连续中点——上游 _filter_forpages 原版确定性证据（目录引导线专属，
 #    正文几乎不出现），>3 框即删；
@@ -86,6 +94,14 @@ class PageNoiseFilter:
         while i < len(boxes):
             normalized = re.sub(r"( |\u3000)+", "", boxes[i].text.lower())
             if not TOC_HEADING_PATTERN.match(normalized):
+                i += 1
+                continue
+
+            # 目录形态证据门：标题命中还须下一框呈目录条目形态（点线/行尾页码）。
+            # 正文里的致谢/Acknowledgement 章节标题同样命中标题模式，若无此门，
+            # 其标题框+内容框会被当目录条目整段误删（实测 MORAN 论文致谢章节丢失）。
+            next_text = boxes[i + 1].text.strip() if i + 1 < len(boxes) else ""
+            if not TOC_ENTRY_EVIDENCE_PATTERN.search(next_text):
                 i += 1
                 continue
 
