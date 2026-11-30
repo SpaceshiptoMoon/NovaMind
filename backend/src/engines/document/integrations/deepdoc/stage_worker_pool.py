@@ -106,10 +106,34 @@ _WORKER_ACTIONS = {
 
 
 def _worker_loop(stage: str, task_queue: Any, result_queue: Any) -> None:
-    """worker 进程主循环：取任务 → 执行 → 回结果；异常打包回传不杀进程。"""
+    """worker 进程主循环：取任务 → 执行 → 回结果；异常打包回传不杀进程。
+
+    启动即把 fd 1/2 重定向到 devnull：CLI 子进程 + subprocess 捕获场景下，
+    常驻 worker 继承调用方 stdout/stderr 管道写端且永不退出，父进程
+    communicate() 等管道 EOF 永不返回（实测 CLI 测试挂死）。诊断信息走
+    result 队列回传，不走 worker 的 stdout/stderr。
+    空闲超时：task_queue.get 阻塞等待 600s 无新任务即自杀退出——防主进程
+    SIGKILL 后 atexit 未触发导致 worker 变孤儿（实测泄漏 1.97GB/worker）。
+    下次提交时池自动重建 worker。"""
+    import sys as _sys
+
+    _sys.stdout.flush()
+    _sys.stderr.flush()
+    devnull_fd = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull_fd, 1)
+    os.dup2(devnull_fd, 2)
+    os.close(devnull_fd)
+    _sys.stdout = open(1, "w", closefd=False)
+    _sys.stderr = open(2, "w", closefd=False)
+
     action = _WORKER_ACTIONS[stage]
+    idle_timeout_s = 600.0
     while True:
-        task = task_queue.get()
+        try:
+            task = task_queue.get(timeout=idle_timeout_s)
+        except queue.Empty:
+            # 空闲超时自杀：主进程可能已 SIGKILL 退出（atexit 未跑），防止孤儿
+            break
         if task is None:
             break
         try:
