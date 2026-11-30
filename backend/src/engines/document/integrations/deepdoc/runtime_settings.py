@@ -99,6 +99,15 @@ class DeepDocSettings:
     render_window_size: int = 0                         # DEEPDOC_RENDER_WINDOW_SIZE（0=默认窗）
     table_auto_rotate: bool = True                      # TABLE_AUTO_ROTATE=false 关
     crosspage_composite: bool = True                    # DEEPDOC_CROSSPAGE_COMPOSITE=false 关
+    # 阶段并行（multiproc）：公式（CPU worker）与表格/图 artifact（GPU worker）
+    # 在 layout 完成后提交常驻 worker 进程并行执行；worker 异常/超时/签名漂移
+    # 一律回退串行精确路径（失败方向安全）。DEEPDOC_MULTIPROC=false 关。
+    # 注意：公式 worker 走 CPU 推理，与 GPU 串行存在逐 token 数值差异——
+    # LaTeX 输出语义等价但可能非逐字节一致（实测 15 公式 2 处风格差异）。
+    multiproc_stages: bool = True
+    # worker 单阶段结果等待上限（秒）：超时杀掉该 worker 进程（下次提交自动
+    # 重建）并回退串行——防模型卡死拖死解析队列。
+    multiproc_stage_timeout_s: int = 300                # DEEPDOC_STAGE_TIMEOUT_S
     # PDF_PARSER_PAGE_BATCH_SIZE——注意：当前唯一消费者在 vendored
     # pdf_parser（vendor 豁免直读 env），本字段为接缝预留，注入暂无行为效果
     page_batch_size: int = 50
@@ -149,6 +158,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> DeepDocSettings:
         render_window_size=_env_int(e, "DEEPDOC_RENDER_WINDOW_SIZE", 0),
         table_auto_rotate=_env_bool(e, "TABLE_AUTO_ROTATE", True, off="false"),
         crosspage_composite=_env_bool(e, "DEEPDOC_CROSSPAGE_COMPOSITE", True, off="false"),
+        multiproc_stages=_env_bool(e, "DEEPDOC_MULTIPROC", True, off="false"),
+        multiproc_stage_timeout_s=_env_int(e, "DEEPDOC_STAGE_TIMEOUT_S", 300),
         page_batch_size=_env_int(e, "PDF_PARSER_PAGE_BATCH_SIZE", 50),
     )
 

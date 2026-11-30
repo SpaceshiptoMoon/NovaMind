@@ -674,13 +674,81 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
         # 同时剔除区域内的 OCR 碎片框（rec 模型把公式读成的乱码短串）。
         # 模型缺失时 WARNING 软降级（公式保留 OCR 碎片，与 layout/text_concat 回退口径一致）。
         page_zoom_map = {page: zoom for page, zoom in enumerate(effective_zooms, start=1)}
-        formula_results, formula_meta = self._recognize_equation_regions(
-            filename,
-            page_layout,
-            zoom_map=page_zoom_map,
-            enabled=formula_recognition,
-            failure_policy=model_failure_policy,
+        # ── 阶段并行（DEEPDOC_MULTIPROC，默认开）──
+        # 公式（CPU worker）与表格/图 artifact（GPU worker）在 fused 完成后即
+        # 提交常驻 worker 进程（两进程并行执行，公式固定 CPU 与主进程 GPU 推
+        # 理物理分设备）；主流程继续框构建，在原消费点收结果。worker 异常/超
+        # 时/签名漂移一律回退串行精确路径（失败方向安全）。
+        stage_handles: dict[str, Any] = {}
+        stage_candidate_boxes: list[DeepDocPdfBox] | None = None
+        _stage_parallel = (
+            get_settings().multiproc_stages
+            and formula_recognition is not False
+            and isinstance(filename, (str, Path, bytes))
         )
+        if _stage_parallel:
+            try:
+                from novamind.engines.document.integrations.deepdoc.stage_worker_pool import (
+                    get_stage_worker_pool,
+                )
+
+                _stage_pool = get_stage_worker_pool()
+                # 投机候选：镜像 _apply_formula_boxes 的碎片剔除规则（区域内
+                # ≥70% 覆盖的框在正式流程会被移除——候选不镜像则签名必漂移，
+                # 回退串行使并行空转，v1 实验教训）。
+                _formula_regions = self._collect_equation_regions(page_layout)
+                _cand_src = []
+                for _b in all_boxes:
+                    _lt = (_b.layout_type or "").lower()
+                    _ln = (_b.layoutno or "").lower()
+                    if _lt == "table" or "caption" in _lt or "caption" in _ln or _lt == "title":
+                        _cand_src.append(_b)
+                        continue
+                    if not any(
+                        self._box_in_region_ratio(_b, _r) >= self.FORMULA_BOX_CONTAIN_RATIO
+                        for _r in _formula_regions
+                    ):
+                        _cand_src.append(_b)
+                stage_candidate_boxes = self._collect_artifact_boxes(_cand_src, _cand_src)
+                stage_handles["formula"] = _stage_pool.submit(
+                    "formula",
+                    {"filename": filename, "page_layout": page_layout, "zoom_map": page_zoom_map},
+                )
+                stage_handles["artifact"] = _stage_pool.submit(
+                    "artifact",
+                    {"filename": filename, "candidate_boxes": stage_candidate_boxes, "zoom_map": page_zoom_map},
+                )
+            except Exception as exc:
+                logger.warning("DeepDoc 阶段并行提交失败，回退串行", error=str(exc))
+                stage_handles = {}
+                stage_candidate_boxes = None
+
+        if stage_handles.get("formula") is not None:
+            try:
+                _formula_data = get_stage_worker_pool().result(
+                    "formula",
+                    stage_handles["formula"],
+                    timeout_s=float(get_settings().multiproc_stage_timeout_s),
+                )
+                formula_results = _formula_data["results"]
+                formula_meta = _formula_data["meta"]
+            except Exception as exc:
+                logger.warning("DeepDoc 公式 worker 失败，回退串行识别", error=str(exc))
+                formula_results, formula_meta = self._recognize_equation_regions(
+                    filename,
+                    page_layout,
+                    zoom_map=page_zoom_map,
+                    enabled=formula_recognition,
+                    failure_policy=model_failure_policy,
+                )
+        else:
+            formula_results, formula_meta = self._recognize_equation_regions(
+                filename,
+                page_layout,
+                zoom_map=page_zoom_map,
+                enabled=formula_recognition,
+                failure_policy=model_failure_policy,
+            )
         if formula_results:
             all_boxes, replaced_fragments = self._apply_formula_boxes(all_boxes, formula_results)
             formula_meta["replaced_fragment_boxes"] = replaced_fragments
@@ -724,11 +792,54 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
         # artifact 页从 fitz 按需渲染 PIL（仅含表格/图片的页，_collect_group_crops 按 page key 查）。
         # 关键：image_list 已在布局分类后整体释放，numpy 阶段与 PIL 阶段不再重叠，
         # 峰值从「全量 numpy + 工件页 PIL」双份降为单份，避免大 PDF 双倍内存 OOM（doc 565）。
-        artifacts = self._extract_artifacts(
-            artifact_boxes,
-            page_images=self._render_artifact_pages(filename, artifact_boxes, zoom_map=page_zoom_map),
-            zoom_map=page_zoom_map,
-        )
+        # artifact 并行结果消费：签名一致（投机候选未漂移）→ 取 worker 结果；
+        # 漂移/失败 → 回退串行精确路径（区域漂移时投机结果不可信，必须重算）。
+        _artifact_worker_pending = stage_handles.get("artifact") is not None
+        if _artifact_worker_pending:
+            _entry_sig = lambda boxes: {
+                (
+                    b.page,
+                    round(b.x0, 1),
+                    round(b.x1, 1),
+                    round(b.top, 1),
+                    round(b.bottom, 1),
+                    (b.layout_type or "").lower(),
+                )
+                for b in boxes
+            }
+            _regions_matched = (
+                stage_candidate_boxes is not None
+                and _entry_sig(stage_candidate_boxes) == _entry_sig(artifact_boxes)
+            )
+
+        if _artifact_worker_pending and _regions_matched:
+            try:
+                _artifact_data = get_stage_worker_pool().result(
+                    "artifact",
+                    stage_handles["artifact"],
+                    timeout_s=float(get_settings().multiproc_stage_timeout_s),
+                )
+                artifacts = _artifact_data["artifacts"]
+            except Exception as exc:
+                logger.warning("DeepDoc artifact worker 失败，回退串行抽取", error=str(exc))
+                artifacts = self._extract_artifacts(
+                    artifact_boxes,
+                    page_images=self._render_artifact_pages(filename, artifact_boxes, zoom_map=page_zoom_map),
+                    zoom_map=page_zoom_map,
+                )
+        else:
+            if _artifact_worker_pending:
+                logger.warning(
+                    "DeepDoc artifact 投机区域漂移（并行结果弃用），回退串行抽取",
+                    candidate_count=len(stage_candidate_boxes or []),
+                    exact_count=len(artifact_boxes),
+                )
+                get_stage_worker_pool().discard_result(stage_handles["artifact"])
+            artifacts = self._extract_artifacts(
+                artifact_boxes,
+                page_images=self._render_artifact_pages(filename, artifact_boxes, zoom_map=page_zoom_map),
+                zoom_map=page_zoom_map,
+            )
         table_regions = self._build_table_regions_metadata(artifacts)
         figure_regions = self._build_figure_regions_metadata(
             artifacts,
