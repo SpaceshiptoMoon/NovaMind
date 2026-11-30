@@ -1258,9 +1258,14 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
         ——ES 分词后整串是单 token，检索必 miss。
         min 锚（min(两侧字符宽, 左字符高) × 0.35）解决「窄字母→宽大写」邻对
         阈值虚高（max 锚下 doc39 标题 n→A gap 4.3 vs 阈值 5.1 漏判）；
-        高度锚（左字符高 × 0.3）兜底窄字符（i/l 宽 2-4pt 时 min 锚过低，
+        高度锚（左字符高 × 0.18）兜底窄字符（i/l 宽 2-4pt 时 min 锚过低，
         宽松字距的词内 gap 2pt 会误拆——doc568 正文词内 kerning ≈ 0、
         doc39 词内 -0.6~0，高度锚不误伤正常排版）。
+        0.3 → 0.18 的下调依据（CDM 论文 arXiv 2409.03643 实测）：LaTeX 10pt
+        正文字体的词间 gap ≈ 2.99pt，而 0.3 × 10pt 字高 = 3.0pt 阈值恰好
+        高于词距——该 PDF 大段正文词界系统性漏插（"metricthatincorporates"
+        整段粘连，单页漏插 362 处）。0.18（10pt → 1.8pt 阈值）仍 ≈ 3.6 倍于
+        词内 kerning gap 实测上限（≤0.5pt），不引入词内误拆。
         """
         if not chars:
             return chars
@@ -1294,7 +1299,7 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
             pair_width = min(width_a, width_b, height_a)
             gap = float(next_char.get("x0", 0.0)) - float(char.get("x1", 0.0))
             same_line = abs(float(next_char.get("top", 0.0)) - float(char.get("top", 0.0))) < mean_width * 0.8
-            if same_line and gap > pair_width * 0.35 and gap > height_a * 0.3:
+            if same_line and gap > pair_width * 0.35 and gap > height_a * 0.18:
                 space_char = dict(char)
                 space_char["text"] = " "
                 space_char["x0"] = float(char.get("x1", 0.0))
