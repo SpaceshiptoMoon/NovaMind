@@ -1,6 +1,7 @@
 """PDF 版面产物：页面级解析中间产物（文本块 / 表格 / 图像区域）的数据结构。"""
 from __future__ import annotations
 
+import html as _html
 import re
 from collections.abc import Sequence
 from dataclasses import asdict
@@ -926,11 +927,13 @@ class PdfArtifactExtractor:
 
         html = "<table>"
         if caption:
-            html += f"<caption>{caption}</caption>"
+            html += f"<caption>{_html.escape(caption)}</caption>"
         for row_index in sorted(rows):
             html += "\n<tr>"
+            # 单元格文本转义（同 TSR 路径）：含 </> 的文本不转义会被下游
+            # HTMLParser 当标签吞掉，单元格内容静默丢失
             for cell in sorted(rows[row_index], key=lambda item: getattr(item, "x0", 0.0)):
-                html += f"<td>{getattr(cell, 'text', '').strip()}</td>"
+                html += f"<td>{_html.escape(getattr(cell, 'text', '').strip())}</td>"
             html += "</tr>"
         html += "\n</table>"
         return html

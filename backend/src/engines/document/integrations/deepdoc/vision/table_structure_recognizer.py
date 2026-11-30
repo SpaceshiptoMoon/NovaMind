@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 # Adapted from RAGFlow deepdoc/vision/table_structure_recognizer.py
+import html as _html
 import logging
 import re
 from collections import Counter
@@ -360,7 +361,7 @@ class TableStructureRecognizer(Recognizer):
         """单元格矩阵拼 HTML 字符串：表头行用 <th>，跨格带 colspan/rowspan，格内按 Y 排序拼接。"""
         html = "<table>"
         if caption:
-            html += f"<caption>{caption}</caption>"
+            html += f"<caption>{_html.escape(caption)}</caption>"
         for row_index in range(len(table)):
             row = "<tr>"
             texts = []
@@ -379,7 +380,9 @@ class TableStructureRecognizer(Recognizer):
                 if arr[0].get("rowspan"):
                     attrs += f" rowspan={arr[0]['rowspan']}"
                 tag = "th" if row_index in header_rows else "td"
-                row += f"<{tag}{attrs}>{txt}</{tag}>"
+                # 单元格文本零转义会被下游 HTMLParser 当标签吞掉（实测
+                # "vector<int>" 单元格只剩 "vector"），生成端必须转义
+                row += f"<{tag}{attrs}>{_html.escape(txt)}</{tag}>"
             if row_index in header_rows:
                 if all(text in header_rows for text in texts):
                     continue

@@ -178,7 +178,10 @@ class LayoutRecognizer(Recognizer):
                     page_boxes[i]["layout_type"] = candidates[match_index]["type"] if candidates[match_index]["type"] != "equation" else "figure"
                     i += 1
 
-            for layout_type in ["footer", "reference", "figure caption", "table caption", "title", "table", "text", "figure", "equation"]:
+            # header 对齐上游 garbage 列表：ONNX 模型无 header 类（补行无害），
+            # 但 heuristic 回退路径打的 "header" 标签依赖本循环消费——缺失时
+            # 启发式模式下页眉标签永不被清（fork 缺行，上游同函数含 header）。
+            for layout_type in ["footer", "header", "reference", "figure caption", "table caption", "title", "table", "text", "figure", "equation"]:
                 find_layout(layout_type)
 
             # 上游只给未访问的 figure/equation 区域合成占位框（layout_type="figure"）；

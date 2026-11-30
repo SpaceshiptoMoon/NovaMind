@@ -1477,7 +1477,9 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
         for c in Recognizer.sort_Y_firstly(box_chars, mean_height):
             t = str(c.get("text", "") or "")
             if t == " " and text_parts:
-                if re.match(r"[0-9a-zA-Z,.?;:!%]", text_parts[-1][-1]):
+                # 保留白名单含闭括号/引号（修复前仅字母数字与开式标点：
+                # "ends)" + " " + "next" 的空格被吞 → "ends)next" 直接连词）
+                if re.match(r"[0-9a-zA-Z,.?;:!%)\]】」”’]", text_parts[-1][-1]):
                     text_parts.append(" ")
             else:
                 text_parts.append(t)
@@ -1737,12 +1739,68 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
         boxes: Sequence[DeepDocPdfBox],
     ) -> tuple[list[DeepDocPdfBox], str]:
         """委托 UpDownConcatMerger 做上下文段落合并。
-        
+
         Returns:
             (合并后框列表, 策略名 xgb/heuristic/disabled) 二元组。
         """
         merged, strategy = self._updown_concat.merge(list(boxes))
         return list(merged), strategy
+
+    def _text_merge(self, zoomin: int = 3) -> None:
+        """fork 覆写：水平合并时按词界补空格（vendored 版本的唯一偏离）。
+
+        vendored 原版（vendor L892-930）同行跨框拼接为 text 直接相连——
+        同一视觉行被表格间隙/公式隔断拆成两框时，"of"+"the"→"ofthe"，
+        英文词界丢失（M11，与字符级补空格修复相邻的框级缺陷）。其余逻辑
+        （_assign_column、同 layout 守卫、y_dis 阈值）与 vendored 逐行一致。
+        偏离记录：上游对齐测试若覆盖本函数，需登记本偏离豁免。
+        """
+        bxs = self._assign_column(self.boxes, zoomin)
+
+        i = 0
+        while i < len(bxs) - 1:
+            b = bxs[i]
+            b_ = bxs[i + 1]
+
+            if b["page_number"] != b_["page_number"] or b.get("col_id") != b_.get("col_id"):
+                i += 1
+                continue
+
+            if b.get("layoutno", "0") != b_.get("layoutno", "1") or b.get("layout_type", "") in ["table", "figure", "equation"]:
+                i += 1
+                continue
+
+            if abs(self._y_dis(b, b_)) < self.mean_height[bxs[i]["page_number"] - 1] / 3:
+                bxs[i]["x1"] = b_["x1"]
+                bxs[i]["top"] = (b["top"] + b_["top"]) / 2
+                bxs[i]["bottom"] = (b["bottom"] + b_["bottom"]) / 2
+                # 词界补空格：上框原始文本以字母数字结尾且下框以字母数字开头
+                # 时插入单空格（上框已带尾空格/下框自带首空格则不重复）
+                if re.search(r"[a-zA-Z0-9]$", b["text"]) and re.match(r"[a-zA-Z0-9]", b_["text"].lstrip()):
+                    bxs[i]["text"] += " "
+                bxs[i]["text"] += b_["text"]
+                bxs.pop(i + 1)
+                continue
+            i += 1
+        self.boxes = bxs
+
+    def _filter_forpages(self) -> None:
+        """fork 覆写：整体禁用 vendored 第一道 TOC 过滤，语义由 PageNoiseFilter 承担。
+
+        vendored 原版（vendor L1138-1166）仅凭标题词命中（contents/目录/致谢/
+        acknowledge$）即删「标题框+下一框」并向后追删至 prefix 重现，存在两个
+        已验证问题：
+        1. 无目录形态证据门——正文致谢章节标题（中文论文常为独立"致谢"两字）
+           命中即整段误删（英文 "Acknowledgement" 因 vendor 模式缺 ment 后缀
+           反而不触发；PageNoiseFilter 的宽模式 `acknowledge(?:ment)?s?$` +
+           无证据门的旧版则实证误删 MORAN 论文致谢——本覆写前的绕道路径）；
+        2. prefix 未经 re.escape，框文本以正则元字符开头（如 "[In"）时
+           re.match 直接抛 re.error 使整次解析失败。
+        fork 的 PageNoiseFilter（page_filter.py）已含目录形态证据门
+        （TOC_ENTRY_EVIDENCE_PATTERN）与 re.escape，且额外覆盖脏页密度过滤，
+        独立承担本函数全部语义，故此处整体置空。
+        """
+        return
 
     def _filter_boxes_with_meta(
         self,

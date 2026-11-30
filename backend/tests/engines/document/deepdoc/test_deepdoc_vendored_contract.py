@@ -95,24 +95,34 @@ def test_adapter_lazy_models_stay_unloaded():
 
 @pytest.mark.unit
 def test_inherited_vendored_merges_are_real():
-    """删 stub 后继承到的必须是 vendored 真实现（函数模块可鉴别），而非 fork no-op。"""
+    """删 stub 后继承到的必须是 vendored 真实现（函数模块可鉴别），而非 fork no-op。
+
+    已登记的 fork 覆写豁免（ parsers/pdf.py 内有完整偏离 docstring）：
+    - _text_merge：水平合并词界补空格（M11：跨框直连 "of"+"the"→"ofthe"）
+    - _filter_forpages：整体禁用，TOC 语义由带证据门的 PageNoiseFilter 承担
+      （H4：vendored 原版无证据门 + prefix 未转义可 re.error 崩溃）
+    两处均为有依据的行为修复，非 stub 空壳；其余合并函数仍必须继承 vendored。"""
     from novamind.engines.document.integrations.deepdoc.parsers.pdf import RAGFlowPdfParser
     from novamind.engines.document.integrations.deepdoc.vendor.ragflow import (
         pdf_parser as vendored_mod,
     )
 
+    documented_overrides = {"_text_merge", "_filter_forpages"}
     for name in (
-        "_text_merge",
         "_concat_downward",
         "_naive_vertical_merge",
-        "_filter_forpages",
         "_merge_with_same_bullet",
-        "_filter_forpages",
         "proj_match",
     ):
         func = getattr(RAGFlowPdfParser, name)
         assert func.__module__ == vendored_mod.__name__, (
             f"{name} 应继承 vendored 实现，实际定义于 {func.__module__}"
+        )
+
+    for name in documented_overrides:
+        func = getattr(RAGFlowPdfParser, name)
+        assert func.__module__ != vendored_mod.__name__, (
+            f"{name} 应为已登记的 fork 覆写，实际仍是 vendored 实现"
         )
 
 
