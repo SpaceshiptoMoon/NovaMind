@@ -35,6 +35,14 @@ _CAPTION_MIN_HOVERLAP = 0.3
 class PdfArtifactExtractor:
     """Adapted toward RAGFlow `_extract_table_figure` grouping behavior."""
 
+    # 正置表快路径阈值：members（全页 OCR 行框）合计文本达到该长度即视为
+    # 「正置且已被全页 OCR 完整读出」，跳过旋转 OCR。旋转表全页 OCR 会大量
+    # 产出低置信度乱码行，过 drop_score 过滤后通常低于该阈值，自然回退旋转
+    # 识别（失败方向安全：最坏情形是表格不挂 HTML，成员文本保留在正文流）。
+    # 量级依据：一个仅含表头行的正置表也远超 20 字符。TABLE_AUTO_ROTATE=false
+    # 仍可整体关闭旋转识别（原有旋钮语义不变）。
+    ROTATED_OCR_TEXT_POOR_CHARS = 20
+
     def __init__(self, ocr=None):
         """初始化产物抽取器；OCR 与表格结构识别器（TSR）均惰性加载。"""
         self._ocr = ocr
@@ -394,7 +402,17 @@ class PdfArtifactExtractor:
         crop_descriptors = self._collect_group_crops(ordered, page_images=page_images, zoom=zoom, zoom_map=zoom_map)
 
         auto_rotate = get_settings().table_auto_rotate
-        if self._ocr is not None and auto_rotate and crop_descriptors:
+        # 正置表快路径：members 文本即全页 OCR 已读出的表格内容（行级、同坐标系），
+        # 文本充足时直接用作 content_boxes，跳过旋转 OCR 的方向评估（每表最多
+        # 4 趟 det+rec）与内容重识别——实测 15 页论文 artifact 阶段 18.9s → 0.6s
+        # 且 MD 逐字节一致。文本贫瘠（旋转表/稀疏表）才回退旋转识别。
+        members_text_len = sum(len(getattr(item, "text", "").strip()) for item in content_boxes)
+        if (
+            self._ocr is not None
+            and auto_rotate
+            and crop_descriptors
+            and members_text_len < self.ROTATED_OCR_TEXT_POOR_CHARS
+        ):
             rotated_content_boxes: list[Any] = []
             for descriptor in crop_descriptors:
                 rotated = self._build_rotated_table_content_boxes(descriptor, self._ocr, zoom)
