@@ -26,6 +26,13 @@ ILLEGAL_CHARACTERS_RE = re.compile(r"[\000-\010]|[\013-\014]|[\016-\037]")
 _PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 _OFFDOC_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
+# 表格窗口字符预算：行数（chunk_rows）之外的第二收口轴。宽表/长值行可能
+# 单行即巨，仅按行数切窗会产生超 embedding 上限的巨型块（实测 60 列宽表
+# 单块 25k 字符、宽长表单窗 110k 字符）。中文 ≈1 token/字，2000 字 ≈
+# 2-4k tokens（bge 类上限 8k，留 caption/表头/元数据余量）。超长单格按同
+# 预算分段拆行，段间其余格值重复（检索友好冗余，同合并单元格展开哲学）。
+EXCEL_BLOCK_CHAR_BUDGET = 2000
+
 logger = logging.getLogger(__name__)
 
 
@@ -393,6 +400,36 @@ class RAGFlowExcelParser:
             return []
         return list(ws.iter_rows(min_row=1, max_row=actual_rows))
 
+    @staticmethod
+    def _explode_giant_row(texts: list[str], budget: int) -> list[list[str]]:
+        """巨格行拆段：超预算长格文本分段、其余格值在段间重复。
+
+        巨格（整篇文档塞进一格）使所在行成为不可切的原子块——拆段后每段
+        携带完整行键上下文（其余列值重复，检索友好冗余），内容零丢失。
+        多个巨格按最长者的段数对齐切分。
+
+        Args:
+            texts: 行内各格展示文本（列序）。
+            budget: 单段字符预算（EXCEL_BLOCK_CHAR_BUDGET）。
+
+        Returns:
+            拆段后的行变体列表（≥1 行，每行列数与输入一致）。
+        """
+        import math
+
+        longest = max((len(t) for t in texts), default=0)
+        n_segments = max(1, math.ceil(longest / budget)) if longest else 1
+        if n_segments <= 1:
+            return [texts]
+        columns = []
+        for text in texts:
+            if len(text) > budget:
+                step = math.ceil(len(text) / n_segments)
+                columns.append([text[i:i + step] for i in range(0, len(text), step)])
+            else:
+                columns.append([text] * n_segments)
+        return [[col[i] for col in columns] for i in range(n_segments)]
+
     @classmethod
     def _detect_header_rows(cls, rows) -> int:
         """探测表头行数（支持多级复合表头，最多向下看 3 行）。
@@ -506,7 +543,8 @@ class RAGFlowExcelParser:
 
         Args:
             fnm: 文件路径或字节流。
-            chunk_rows: 每块包含的数据行数。
+            chunk_rows: 每块包含的数据行数上限；字符预算
+                （EXCEL_BLOCK_CHAR_BUDGET）先到同样切窗，窗口重复表头。
 
         Returns:
             HTML 表格字符串列表，每块带工作表名 caption。
@@ -524,7 +562,8 @@ class RAGFlowExcelParser:
 
         Args:
             fnm: 文件路径或字节流。
-            chunk_rows: 每块包含的数据行数（超行窗口重复表头）。
+            chunk_rows: 每块包含的数据行数上限（超行窗口重复表头）；块字符
+                预算 EXCEL_BLOCK_CHAR_BUDGET 先到同样切窗，巨格行拆段渲染。
             max_loaded_mb: 全量 DOM 加载的文件大小上限（MB），0 不限；超限
                 切 read_only 流式解析，合并展开/批注/图片/图表/公式回填/百分
                 比渲染降级为不可用（见 _load_excel_to_workbook）。
@@ -640,64 +679,94 @@ class RAGFlowExcelParser:
                             + "".join(f"<th>{escape(h)}</th>" for h in island.headers)
                             + "</tr>"
                         )
-                    n_data = island.bottom - island.data_top + 1
                     table_open = False
                     table_html = ""
-                    for window_i in range((n_data + chunk_rows - 1) // chunk_rows):
-                        start = island.data_top + window_i * chunk_rows
-                        for r in range(start, min(start + chunk_rows, island.bottom + 1)):
-                            # 小节行：拆出为独立标注行（关闭当前表、开新表续排）
-                            if r in sections:
-                                if table_open:
-                                    sheet_blocks.append(table_html + "</table>\n")
-                                    table_open = False
-                                sheet_blocks.append(f"[节] {escape(sections[r])}")
-                                continue
-                            if not table_open:
-                                table_html = (
-                                    f"<table><caption>{escape(caption)}</caption>{header_row}"
-                                )
-                                table_open = True
-                            is_subtotal = layout.is_subtotal_row(
-                                _row_texts(grid, r, island.left, island.right)
-                            )
-                            if transpose:
-                                head = f"<th>{escape(grid.text_at(r, island.left))}</th>"
-                                tds = "".join(
-                                    cell_html(
-                                        grid.text_at(r, c),
-                                        grid.comments.get((r, c), ""),
-                                    )
-                                    for c in range(island.left + 1, island.right + 1)
-                                )
-                                table_html += f"<tr>{head}{tds}</tr>"
-                            elif is_subtotal:
-                                cells = []
-                                for offset, c in enumerate(range(island.left, island.right + 1)):
-                                    text = grid.text_at(r, c)
-                                    note = grid.comments.get((r, c), "")
-                                    if offset == 0 and text:
-                                        text = f"[小计] {text}"
-                                    cells.append(cell_html(text, note))
-                                table_html += f"<tr>{''.join(cells)}</tr>"
-                            else:
-                                tds = "".join(
-                                    cell_html(
-                                        grid.text_at(r, c),
-                                        grid.comments.get((r, c), ""),
-                                    )
-                                    for c in range(island.left, island.right + 1)
-                                )
-                                table_html += f"<tr>{tds}</tr>"
-                        # 窗口收口：每 chunk_rows 行一个 <table> 块，下窗重复
-                        # caption+表头（docstring 契约）。不收口会把超大表聚成
-                        # 单个巨型块（下游按块聚合不拆原子，embedding 上限风险）
+                    rows_in_window = 0
+
+                    def _close_window() -> None:
+                        """收口当前窗口表：产出块，下窗重复 caption+表头。"""
+                        nonlocal table_open, table_html, rows_in_window
                         if table_open:
                             sheet_blocks.append(table_html + "</table>\n")
-                            table_open = False
-                            table_html = ""
-                    if table_open:
-                        sheet_blocks.append(table_html + "</table>\n")
+                        table_open = False
+                        table_html = ""
+                        rows_in_window = 0
+
+                    for r in range(island.data_top, island.bottom + 1):
+                        # 小节行：拆出为独立标注行（关闭当前表、开新表续排）
+                        if r in sections:
+                            _close_window()
+                            sheet_blocks.append(f"[节] {escape(sections[r])}")
+                            continue
+                        if not table_open:
+                            table_html = (
+                                f"<table><caption>{escape(caption)}</caption>{header_row}"
+                            )
+                            table_open = True
+                            rows_in_window = 0
+                        is_subtotal = layout.is_subtotal_row(
+                            _row_texts(grid, r, island.left, island.right)
+                        )
+                        n_variant_rows = 1
+                        if transpose:
+                            head = f"<th>{escape(grid.text_at(r, island.left))}</th>"
+                            tds = "".join(
+                                cell_html(
+                                    grid.text_at(r, c),
+                                    grid.comments.get((r, c), ""),
+                                )
+                                for c in range(island.left + 1, island.right + 1)
+                            )
+                            table_html += f"<tr>{head}{tds}</tr>"
+                        elif is_subtotal:
+                            cells = []
+                            for offset, c in enumerate(range(island.left, island.right + 1)):
+                                text = grid.text_at(r, c)
+                                note = grid.comments.get((r, c), "")
+                                if offset == 0 and text:
+                                    text = f"[小计] {text}"
+                                cells.append(cell_html(text, note))
+                            table_html += f"<tr>{''.join(cells)}</tr>"
+                        else:
+                            row_values = [
+                                grid.text_at(r, c)
+                                for c in range(island.left, island.right + 1)
+                            ]
+                            row_notes = [
+                                grid.comments.get((r, c), "")
+                                for c in range(island.left, island.right + 1)
+                            ]
+                            variants = RAGFlowExcelParser._explode_giant_row(
+                                row_values, EXCEL_BLOCK_CHAR_BUDGET
+                            )
+                            # 巨格拆段逐段渲染+逐段收口：段级检查——行级检查会让
+                            # 单个巨格的全部段聚进同一窗口（实测 33k 巨块根因）
+                            n_variant_rows = 0
+                            for seg_i, variant in enumerate(variants):
+                                if table_open and (
+                                    len(table_html) >= EXCEL_BLOCK_CHAR_BUDGET
+                                ):
+                                    _close_window()
+                                if not table_open:
+                                    table_html = (
+                                        f"<table><caption>{escape(caption)}</caption>{header_row}"
+                                    )
+                                    table_open = True
+                                    rows_in_window = 0
+                                tds = "".join(
+                                    cell_html(text, note if seg_i == 0 else "")
+                                    for text, note in zip(variant, row_notes)
+                                )
+                                table_html += f"<tr>{tds}</tr>"
+                                rows_in_window += 1
+                        rows_in_window += n_variant_rows
+                        # 双收口轴：行数（chunk_rows）或字符预算先到即切窗——
+                        # 宽表/巨格行只按行数切会产生超 embedding 上限的巨块
+                        if rows_in_window >= chunk_rows or (
+                            rows_in_window and len(table_html) >= EXCEL_BLOCK_CHAR_BUDGET
+                        ):
+                            _close_window()
+                    _close_window()
                 island_table_ranges.append((base, len(sheet_blocks), island))
 
             # 文本框/不可解码图片占位：注释块插到锚点所在岛首块之前（与表

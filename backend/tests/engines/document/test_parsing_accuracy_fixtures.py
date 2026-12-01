@@ -650,6 +650,78 @@ def test_excel_hyperlink_target_rendered(tmp_path):
     assert "(https://portal.example.com/docs)" in joined_html
 
 
+def test_excel_wide_table_char_budget_windows(tmp_path):
+    """列长维度：宽表按字符预算切窗（行数远小于 chunk_rows 也切）。
+
+    只按行数切窗时宽表单窗可超 25k 字符（实测 60 列 × 20 行）；字符预算
+    为第二收口轴后每窗有界。反例不误伤：小表（远小于预算）保持单块。
+    """
+    from novamind.engines.document.integrations.deepdoc.parsers.excel import (
+        EXCEL_BLOCK_CHAR_BUDGET,
+        RAGFlowExcelParser,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "宽表"
+    for c in range(1, 41):
+        ws.cell(row=1, column=c, value=f"指标列{c}表头")
+    for r in range(2, 52):
+        for c in range(1, 41):
+            ws.cell(row=r, column=c, value=f"值{r}-{c}说明文字")
+    xlsx = tmp_path / "wide.xlsx"
+    wb.save(xlsx)
+
+    blocks, _images = RAGFlowExcelParser().parse_blocks(xlsx.read_bytes())
+    assert len(blocks) >= 2, "宽表应按字符预算切多窗"
+    for block in blocks:
+        assert len(block) < EXCEL_BLOCK_CHAR_BUDGET * 2, (
+            f"窗口块 {len(block)} 字符超预算两倍（{EXCEL_BLOCK_CHAR_BUDGET}）"
+        )
+    joined = "".join(blocks)
+    assert "值2-1说明文字" in joined and "值51-40说明文字" in joined, "首尾行零丢失"
+
+    wb2 = Workbook()
+    ws2 = wb2.active
+    ws2.title = "小表"
+    ws2.append(["甲", "乙"])
+    ws2.append([1, 2])
+    small = tmp_path / "small.xlsx"
+    wb2.save(small)
+    small_blocks, _images = RAGFlowExcelParser().parse_blocks(small.read_bytes())
+    assert len(small_blocks) == 1, "小表不应被预算切窗误伤"
+
+
+def test_excel_giant_cell_exploded_segments_no_loss(tmp_path):
+    """巨格拆段：长格文本按预算分段，每段携带行键上下文，内容零丢失。
+
+    整篇文档塞进一格时该行是原子块；拆段后段间其余格值重复（检索友好
+    冗余，同合并展开哲学），首/中/尾标记全保留。
+    """
+    from novamind.engines.document.integrations.deepdoc.parsers.excel import (
+        RAGFlowExcelParser,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "长格"
+    ws.append(["名称", "报告全文"])
+    giant = "该季度业务回顾重点内容。" * 800  # 12k 字符（低于 Excel 32767 上限）
+    ws.append(["季度报告", giant])
+    xlsx = tmp_path / "giant.xlsx"
+    wb.save(xlsx)
+
+    blocks, _images = RAGFlowExcelParser().parse_blocks(xlsx.read_bytes())
+    assert len(blocks) >= 2, "巨格应拆段成多窗"
+    joined = "".join(blocks)
+    assert giant[:20] in joined, "段首标记保留"
+    assert giant[len(giant) // 2:len(giant) // 2 + 20] in joined, "段中标记保留"
+    assert giant[-20:] in joined, "段尾标记保留"
+    for block in blocks:
+        if "该季度业务回顾" in block:
+            assert "季度报告" in block, "巨格每段都应携带行键上下文（自包含）"
+
+
 # ---------- DOCX 夹具 ----------
 
 def _build_complex_docx(path: Path) -> None:
