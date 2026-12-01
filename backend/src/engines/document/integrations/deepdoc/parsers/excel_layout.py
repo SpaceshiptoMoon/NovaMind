@@ -11,8 +11,21 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-_NUMERIC_LIKE_RE = re.compile(r"^-?[$￥€]?\d[\d,，]*\.?\d*%?$")
-_DATE_RE = re.compile(r"^\d{4}-\d{1,2}(-\d{1,2})?$")
+# 数值形态：可选正负号/货币前缀 + 千分位数字 + 可选量纲后缀。量纲词表取
+# 商务报表常规计量单位（货币/计数/度量），按长度降序排列保证最长匹配；
+# **刻意不含年/月/日/时/分/秒**——「2023年度」「12月」是常见表头标签，
+# 计入数值会把表头行误判为数据行（日历词是标签不是量纲）。
+_QTY_UNITS = (
+    "个百分点|万元|亿元|平方米|平方公里|千克|公斤|千米|美元|"
+    "万|亿|元|人|个|件|台|辆|吨|支|次|家|间|亩|度|岁|"
+    "kg|KG|Kg|km|cm|mm|ml|mL|㎡|m²|℃|%|％"
+)
+_NUMERIC_LIKE_RE = re.compile(rf"^[+\-−－]?[$￥€]?\d[\d,，]*\.?\d*({_QTY_UNITS})?$")
+# 会计负数惯例：括号包数值表示负值，如 (1,200) / （3.2亿元）
+_BRACKETED_NUMERIC_RE = re.compile(
+    rf"^\([+\-−－]?[$￥€]?\d[\d,，]*\.?\d*({_QTY_UNITS})?\)$"
+)
+_DATE_RE = re.compile(r"^\d{4}[-/.]\d{1,2}([-/.]\d{1,2})?$")
 # 单格换行/文本批注上限（防超长批注淹没单元格文本）
 _NOTE_MAX_CHARS = 300
 # 表头 band 上限（ SpreadsheetLLM/表格惯例：多级表头很少超过 3 行，留余量）
@@ -22,8 +35,16 @@ _HEADER_SCAN_ROWS = 6
 
 
 def _is_numeric_like(text: str) -> bool:
-    """文本是否数值形态（含千分位/货币符号/百分号）。"""
-    return bool(_NUMERIC_LIKE_RE.match(text))
+    """文本是否数值形态（符号/千分位/货币前缀/量纲后缀/会计括号负数）。"""
+    return bool(_NUMERIC_LIKE_RE.match(text) or _BRACKETED_NUMERIC_RE.match(text))
+
+
+def _is_data_like(text: str) -> bool:
+    """文本是否数据形态（数值或日期）——表头/数据判别的「数据性」信号。"""
+    if not text:
+        return False
+    return bool(_NUMERIC_LIKE_RE.match(text) or _BRACKETED_NUMERIC_RE.match(text)
+                or _DATE_RE.match(text))
 
 
 def _type_sig(text: str) -> str:
@@ -162,11 +183,12 @@ def _row_texts(grid: SheetGrid, row: int, left: int, right: int) -> list[str]:
     return [grid.text_at(row, c) for c in range(left, right + 1)]
 
 
-def _numeric_ratio(texts: list[str]) -> float:
+def _data_ratio(texts: list[str]) -> float:
+    """行内数据形态（数值或日期）格占非空格比例——数据行判定信号。"""
     non_empty = [t for t in texts if t]
     if not non_empty:
         return 0.0
-    return sum(1 for t in non_empty if _is_numeric_like(t)) / len(non_empty)
+    return sum(1 for t in non_empty if _is_data_like(t)) / len(non_empty)
 
 
 def _contrast_cols(grid: SheetGrid, row: int, left: int, right: int, data_top: int) -> int:
@@ -229,9 +251,9 @@ def detect_header(grid: SheetGrid, island: Island) -> None:
     """就地识别岛的前置区、表头 band 与数据首行。
 
     「headings 在哪结束、data 从哪开始」的直接解法：**数据首行 = 岛顶向下
-    首个含数值形态单元格的行**（数值占比 ≥0.3，防年份标签行误判）；其上
-    的非前置区行即表头 band（纵向折成复合表头）。首行即数值主导判无表头
-    表（列字母占位）。纯文本表无数值行可依——回退单行表头（本身即含混
+    首个数据形态主导的行**（数值/日期占比 ≥0.3，防年份标签行误判）；其上
+    的非前置区行即表头 band（纵向折成复合表头）。首行即数据主导判无表头
+    表（列字母占位）。纯文本表无数据行可依——回退单行表头（本身即含混
     场景，保守处理）。
     """
     top = island.top
@@ -244,9 +266,9 @@ def detect_header(grid: SheetGrid, island: Island) -> None:
         if not non_empty:
             row += 1
             continue
-        numeric_ratio = _numeric_ratio(texts)
-        has_numeric = any(_is_numeric_like(t) for t in non_empty)
-        if numeric_ratio > 0.7 and not band_rows:
+        data_ratio = _data_ratio(texts)
+        has_data = any(_is_data_like(t) for t in non_empty)
+        if data_ratio > 0.7 and not band_rows:
             # 无表头表（band 未收集过）：数据直接开始（列字母占位）
             island.data_top = row
             island.headers = [
@@ -254,7 +276,7 @@ def detect_header(grid: SheetGrid, island: Island) -> None:
             ]
             island.has_header = False
             return
-        if numeric_ratio >= 0.3 and has_numeric:
+        if data_ratio >= 0.3 and has_data:
             # 数据首行确定：其上非前置行 = 表头 band
             island.data_top = row
             island.header_top = band_rows[0] if band_rows else None
@@ -374,7 +396,7 @@ def detect_transpose(grid: SheetGrid, island: Island, data_top: int) -> bool:
 
     满足时数据区按「首列作行表头」渲染，不再套列字母列头。
     """
-    first_row = _numeric_ratio(_row_texts(grid, island.top, island.left, island.right))
+    first_row = _data_ratio(_row_texts(grid, island.top, island.left, island.right))
     if first_row <= 0.7:
         return False
     body_rows = list(range(data_top, min(data_top + 8, island.bottom + 1)))

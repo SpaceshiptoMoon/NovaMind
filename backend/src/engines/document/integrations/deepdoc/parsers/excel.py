@@ -319,32 +319,79 @@ class RAGFlowExcelParser:
             return []
         return list(ws.iter_rows(min_row=1, max_row=actual_rows))
 
-    _NUMERIC_LIKE_RE = re.compile(r"^-?[$￥€]?\d[\d,，]*\.?\d*%?$")
-
     @classmethod
     def _detect_header_rows(cls, rows) -> int:
         """探测表头行数（支持多级复合表头，最多向下看 3 行）。
 
-        表头行的特征：非空格占比高且数值型格占比低（≤30%）；遇到数值主导行
-        即停。首行就数值主导（占比 >70%）判为无表头表，返回 0——此时首行
-        按数据行输出，表头用列字母占位，不再错把数据行当表头丢弃语义。
+        表头行的特征：非空格占比高且数据形态（数值/日期）格占比低（≤30%）；
+        遇到数据主导行即停。首行就数据主导（占比 >70%）判为无表头表，返回
+        0——此时首行按数据行输出，表头用列字母占位，不再错把数据行当表头
+        丢弃语义。多级扩展（>1 行）需组头证据（块内重复值，见
+        _has_group_header_evidence），且表头行数上限为总行数-1——整表吞成
+        表头是内容清零级灾难，至少留 1 行数据（失败方向安全）。首行不可判
+        （非空格 <2，如标题独占行/空行）返回 0，行内容全量按数据输出。
+
+        Args:
+            rows: 工作表数据行对象列表（openpyxl 行元组）。
+
+        Returns:
+            表头行数（0 = 无表头表或首行不可判；≥1 = 前 N 行为表头块）。
         """
+        from novamind.engines.document.integrations.deepdoc.parsers import (
+            excel_layout as layout,
+        )
+
+        total = len(rows)
+        if not total:
+            return 0
+        max_header_rows = max(total - 1, 0)
         checked = 0
         header_rows = 0
         for row in list(rows)[:3]:
             values = [RAGFlowExcelParser.format_cell_value(c.value) for c in row]
             non_empty = [v for v in values if v]
             if len(non_empty) < 2:
-                break
-            numeric = [v for v in non_empty if cls._NUMERIC_LIKE_RE.match(v)]
-            numeric_ratio = len(numeric) / len(non_empty)
-            if checked == 0 and numeric_ratio > 0.7:
+                return 0  # 首行不可判：内容全量按数据行输出，不伪装表头
+            data_like = [v for v in non_empty if layout._is_data_like(v)]
+            data_ratio = len(data_like) / len(non_empty)
+            if checked == 0 and data_ratio > 0.7:
                 return 0  # 无表头表
-            if numeric_ratio > 0.3:
+            if data_ratio > 0.3:
+                break
+            if header_rows >= max_header_rows:
+                break  # 已到上限：剩余行留作数据
+            if header_rows > 0 and not cls._has_group_header_evidence(
+                rows[: checked + 1]
+            ):
                 break
             header_rows += 1
             checked += 1
-        return header_rows or 1
+        return header_rows
+
+    @staticmethod
+    def _has_group_header_evidence(header_block) -> bool:
+        """多级表头证据：表头块内出现重复值（组头合并单元格展开的必然产物）。
+
+        真实多级表头几乎总由合并组头构成（横向合并跨列或纵向合并跨行），
+        值展开后必现同值重复；全异值的连续低数值行更可能是文本型数据行
+        （如财务摘要的「营业收入 | 5,000万元 | …」），断言成表头会静默吞掉
+        数据行。单字符重复不计（「是/否」类短值噪音）。
+
+        Args:
+            header_block: 候选表头块（前 N 行的行元组列表）。
+
+        Returns:
+            True 表示存在组头证据，允许多级表头扩展。
+        """
+        seen: set[str] = set()
+        for row in header_block:
+            for cell in row:
+                value = RAGFlowExcelParser.format_cell_value(cell.value)
+                if len(value) >= 2:
+                    if value in seen:
+                        return True
+                    seen.add(value)
+        return False
 
     @classmethod
     def _build_composite_headers(cls, rows, header_rows: int) -> list[str]:
