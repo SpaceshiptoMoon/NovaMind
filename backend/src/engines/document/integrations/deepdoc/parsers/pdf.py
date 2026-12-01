@@ -45,6 +45,10 @@ from novamind.engines.document.integrations.deepdoc.parsers._pdfplumber_sync imp
 from novamind.engines.document.integrations.deepdoc.parsers.pdf_plain import RAGFlowPlainPdfParser
 from novamind.engines.document.integrations.deepdoc.pdf_artifacts import PdfArtifactExtractor
 from novamind.engines.document.integrations.deepdoc.pdf_layout import PdfLayoutExtractor
+from novamind.engines.document.integrations.deepdoc.scan_preprocess import (
+    deskew_image,
+    scan_zoom_cap,
+)
 from novamind.engines.document.integrations.deepdoc.runtime_settings import get_settings
 from novamind.engines.document.integrations.deepdoc.updown_concat import UpDownConcatMerger
 from novamind.engines.document.integrations.deepdoc.vendor.ragflow.pdf_parser import (
@@ -1045,22 +1049,36 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
                     with _pdfplumber_lock:
                         page_chars = self._extract_page_chars(plumber_pages, page_index)
                     page_zoom = 3 if not page_chars else base_zoom
-                    # 原生位图页 zoom cap：整页被单张内嵌位图覆盖的页（如 565 的
-                    # 24 页聊天截图拼接，每页一张 1824×4913 位图、无文字层），渲染
-                    # 像素超过位图原生分辨率后是纯上采样——无 OCR 信息增益，却把
-                    # 渲染 buffer 放大 9 倍（zoom=3 → 5472×14739×3B = 242MB/页，
-                    # 24 页 image_list 累计 5.8GB，8GB 开发机直接 OOM）。内嵌图
-                    # 近全页（>=90% 面积）覆盖时把起始 zoom 压到原生分辨率比例。
                     if not page_chars:
-                        native_zoom = self._native_bitmap_zoom(page, page_index)
-                        if native_zoom and page_zoom > native_zoom:
+                        _native_zoom = self._native_bitmap_zoom(page, page_index)
+                        _page_long_pt = max(float(page.rect.width), float(page.rect.height))
+                        # 扫描页（位图页）渲染分辨率归一：仅对有内嵌近全页位图的
+                        # 页生效（矢量页无"扫描 DPI"概念，保持 zoom=3 起检语义，
+                        # 对应 test_native_bitmap_zoom_ignored_for_vector_pages）。
+                        # 大 pt 扫描页（像素=1pt 的 300DPI 扫描，页宽 3508pt）在
+                        # zoom=3 下是 3 倍上采样（10524×7440px/页），OCR 前后处理
+                        # 成本随渲染像素超线性增长（实测 V1 10 页 56.6s vs 200DPI
+                        # 同内容 27.1s）。上限 = min(位图原生 zoom, 目标 DPI 像素
+                        # 换算 zoom)。
+                        _dpi_cap = scan_zoom_cap(
+                            _page_long_pt, get_settings().scan_target_dpi
+                        )
+                        _zoom_caps = [
+                            z
+                            for z in (
+                                _native_zoom,
+                                _dpi_cap if _native_zoom is not None else None,
+                            )
+                            if z is not None
+                        ]
+                        if _zoom_caps and page_zoom > min(_zoom_caps):
                             logger.info(
-                                "DeepDoc 原生位图页渲染 zoom 收敛到内嵌图分辨率",
+                                "DeepDoc 位图页渲染分辨率归一（native/DPI 双 cap）",
                                 page_index=page_index,
                                 requested_zoom=page_zoom,
-                                native_zoom=native_zoom,
+                                zoom_caps=_zoom_caps,
                             )
-                            page_zoom = native_zoom
+                            page_zoom = min(_zoom_caps)
                     img: np.ndarray | None = None
                     fused: list[dict[str, Any]] = []
                     while page_zoom <= 9:
@@ -1068,6 +1086,28 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
                         img = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
                         if pix.n == 4:
                             img = img[:, :, :3]
+                        # 扫描页小角 deskew（DEEPDOC_SCAN_DESKEW，默认开；仅无文字
+                        # 层页生效）：文字行水平时行投影方差最大（OCR 界标准预
+                        # 处理）。实测 0.8° 歪斜召回 88→75%、1.5°+低质 → 29%——
+                        # 歪斜是扫描件最大质量损失源。失败兜底跳过（不转只影响
+                        # 本已难识别的页）。数字原生页（有文字层）不经过此路径。
+                        if not page_chars and get_settings().scan_deskew:
+                            try:
+                                img, skew_angle = deskew_image(
+                                    img, max_deg=get_settings().scan_deskew_max_deg
+                                )
+                                if skew_angle:
+                                    logger.info(
+                                        "DeepDoc 扫描页 deskew 完成",
+                                        page_index=page_index,
+                                        angle=skew_angle,
+                                    )
+                            except Exception as exc:
+                                logger.warning(
+                                    "DeepDoc 扫描页 deskew 失败，跳过",
+                                    error=str(exc),
+                                    page_index=page_index,
+                                )
                         fused = self._fuse_page(img, page_chars, page_index, page_zoom)
                         if fused:
                             break

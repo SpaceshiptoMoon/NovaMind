@@ -37,6 +37,16 @@ def _env_int(env: Mapping[str, str], key: str, default: int) -> int:
         return default
 
 
+def _env_float(env: Mapping[str, str], key: str, default: float) -> float:
+    raw = (env.get(key) or "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
 def _env_bool(env: Mapping[str, str], key: str, default: bool, *, off: str = "false") -> bool:
     """「出现且 ≠ off 值」为开（TABLE_AUTO_ROTATE=false 关 等关开关型）。
 
@@ -108,6 +118,18 @@ class DeepDocSettings:
     # worker 单阶段结果等待上限（秒）：超时杀掉该 worker 进程（下次提交自动
     # 重建）并回退串行——防模型卡死拖死解析队列。
     multiproc_stage_timeout_s: int = 300                # DEEPDOC_STAGE_TIMEOUT_S
+
+    # ── 扫描页预处理（无文字层页生效；数字原生页不经过该路径）──
+    # 扫描页渲染分辨率归一：无文字层页固定 zoom=3 的上游假设针对小 pt 页
+    # （A4 595pt → 1785px ≈ 216DPI）；大 pt 扫描页（像素=1pt 的 300DPI 扫描，
+    # 页宽 3508pt）在 zoom=3 下是 3 倍上采样（10524×7440px/页）——OCR 前后
+    # 处理成本随渲染像素超线性增长（实测 V1 10 页 56.6s）。zoom 按页 pt 长
+    # 边收敛到目标 DPI 像素（300DPI·A4 长边 ≈ 3507px）。0 关闭归一。
+    scan_target_dpi: int = 300                          # DEEPDOC_SCAN_TARGET_DPI
+    # 小角 deskew：投影剖面方差法估计歪斜角（±max 内）并转正。实测 0.8°
+    # 歪斜召回 88→75%、1.5°+低质 → 29%——歪斜是扫描件最大质量损失源。
+    scan_deskew: bool = True                            # DEEPDOC_SCAN_DESKEW=false 关
+    scan_deskew_max_deg: float = 5.0                    # DEEPDOC_SCAN_DESKEW_MAX
     # PDF_PARSER_PAGE_BATCH_SIZE——注意：当前唯一消费者在 vendored
     # pdf_parser（vendor 豁免直读 env），本字段为接缝预留，注入暂无行为效果
     page_batch_size: int = 50
@@ -160,6 +182,9 @@ def load_settings(env: Mapping[str, str] | None = None) -> DeepDocSettings:
         crosspage_composite=_env_bool(e, "DEEPDOC_CROSSPAGE_COMPOSITE", True, off="false"),
         multiproc_stages=_env_bool(e, "DEEPDOC_MULTIPROC", True, off="false"),
         multiproc_stage_timeout_s=_env_int(e, "DEEPDOC_STAGE_TIMEOUT_S", 300),
+        scan_target_dpi=max(0, _env_int(e, "DEEPDOC_SCAN_TARGET_DPI", 300)),
+        scan_deskew=_env_bool(e, "DEEPDOC_SCAN_DESKEW", True, off="false"),
+        scan_deskew_max_deg=max(0.5, _env_float(e, "DEEPDOC_SCAN_DESKEW_MAX", 5.0)),
         page_batch_size=_env_int(e, "PDF_PARSER_PAGE_BATCH_SIZE", 50),
     )
 
