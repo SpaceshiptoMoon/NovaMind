@@ -140,6 +140,10 @@ def test_reference_entry_head_breaks_chunk(monkeypatch):
     （[8]头 与 danau 之间的条目边界丢失）；守卫生效后应在 [8]头 处断开。"""
     merger = UpDownConcatMerger()
     monkeypatch.setattr(merger, "load_model", lambda: _StubModel())
+    # 气密化：合并策略门控查的是模型文件存在性（model_available），不桩会在
+    # 无模型环境（CI/新机）回落 heuristic 使断言失效——本测试只需桩模型走
+    # 同一 xgb 代码路径，与真实权重无关
+    monkeypatch.setattr(merger, "model_available", lambda: True)
 
     boxes = [
         DeepDocPdfBox(page=1, x0=330, x1=548, top=185, bottom=199, text="pages 935–942,2017.", layout_type="text", layoutno="5"),
