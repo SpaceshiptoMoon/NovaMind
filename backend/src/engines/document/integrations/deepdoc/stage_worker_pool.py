@@ -45,8 +45,7 @@ class StageWorkerTimeout(StageWorkerError):
 
 
 def _formula_action(payload: dict[str, Any]) -> dict[str, Any]:
-    """公式识别：固定 CPU（官方 DEEPDOC_DEVICE 旋钮），与主进程 GPU 分设备。"""
-    os.environ["DEEPDOC_DEVICE"] = "cpu"
+    """公式识别：与全系统共用同一设备探针结论（不覆写 DEEPDOC_DEVICE）。"""
     from novamind.engines.document.integrations.deepdoc.parsers.pdf import RAGFlowPdfParser
 
     parser = RAGFlowPdfParser()
