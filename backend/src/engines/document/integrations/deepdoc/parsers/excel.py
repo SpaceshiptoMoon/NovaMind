@@ -105,7 +105,12 @@ class RAGFlowExcelParser:
                 dfs = pd.read_excel(file_like_object, sheet_name=None)
             except Exception:
                 file_like_object.seek(0)
-                dfs = pd.read_excel(file_like_object, engine="calamine")
+                try:
+                    dfs = pd.read_excel(file_like_object, engine="calamine")
+                except ImportError:
+                    # calamine 未部署：兜底链已尽——重抛 openpyxl 原始异常，
+                    # 文件真实病因比「缺可选依赖」的 ImportError 更有诊断价值
+                    raise exc from None
             return RAGFlowExcelParser._dataframe_to_workbook(dfs)
         RAGFlowExcelParser._render_percent_values(wb)
         RAGFlowExcelParser._expand_merged_cells(wb)

@@ -306,6 +306,42 @@ def test_excel_read_only_degradation_keeps_data():
     assert "项目编号59999" in big_text, "降级路径数据不完整"
 
 
+def test_excel_fallback_chain_rethrows_original_when_calamine_missing(monkeypatch):
+    """openpyxl 加载失败且 calamine 未部署时：重抛 openpyxl 原始异常。
+
+    兜底链（openpyxl → pandas 默认引擎 → calamine）全失败时，缺可选依赖的
+    ImportError 会掩盖文件真实病因——重抛原始异常（此前 calamine 的
+    ImportError 裸栈穿透）。
+    """
+    import pandas as pd
+
+    from novamind.engines.document.integrations.deepdoc.parsers.excel import (
+        RAGFlowExcelParser,
+    )
+
+    def _boom_load(*args, **kwargs):
+        raise ValueError("openpyxl 原始病因模拟")
+
+    def _fake_read_excel(*args, **kwargs):
+        if kwargs.get("engine") == "calamine":
+            raise ImportError("`Import python-calamine` failed.")
+        raise ValueError("pandas 兜底同样失败")
+
+    monkeypatch.setattr(
+        RAGFlowExcelParser, "_import_openpyxl",
+        staticmethod(lambda: (None, _boom_load)),
+    )
+    monkeypatch.setattr(pd, "read_excel", _fake_read_excel)
+
+    # 结构合法的 zip（过守卫）但内容非 OOXML——openpyxl 加载必然失败
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", "<Types></Types>")
+        zf.writestr("xl/workbook.xml", "<workbook></workbook>")
+    with pytest.raises(ValueError, match="原始病因"):
+        RAGFlowExcelParser()(buf.getvalue())
+
+
 # ---------- PPT 图表与备注 ----------
 
 def test_pptx_chart_and_notes_extracted():
