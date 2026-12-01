@@ -22,6 +22,10 @@ from novamind.engines.document.integrations.deepdoc.core.document_model import (
 
 ILLEGAL_CHARACTERS_RE = re.compile(r"[\000-\010]|[\013-\014]|[\016-\037]")
 
+# OOXML 关系命名空间（zip 级 drawing/批注解析用，ECMA-376 / MS-ODRAWXML）
+_PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_OFFDOC_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
 logger = logging.getLogger(__name__)
 
 
@@ -114,6 +118,7 @@ class RAGFlowExcelParser:
             return RAGFlowExcelParser._dataframe_to_workbook(dfs)
         RAGFlowExcelParser._render_percent_values(wb)
         RAGFlowExcelParser._expand_merged_cells(wb)
+        RAGFlowExcelParser._render_hyperlink_targets(wb)
         RAGFlowExcelParser._backfill_formula_values(wb, file_like_object)
         return wb
 
@@ -145,6 +150,32 @@ class RAGFlowExcelParser:
                 tail = section.split(".", 1)[1] if "." in section else ""
                 decimals = len(tail) - len(tail.lstrip("0"))
                 cell.value = f"{value * 100:.{decimals}f}%"
+
+    @staticmethod
+    def _render_hyperlink_targets(wb):
+        """超链接外链 target 渲染进格文本：「显示文本 (https://…)」后缀。
+
+        openpyxl 的 cell.hyperlink 已给出 target，但只渲染显示文本会让「链接
+        去哪」在检索产物里失真。只渲染 http/https 外链——内部定位链接
+        （#'Sheet'!A1）与 mailto 是导航噪音，不渲染。read_only 降级路径不
+        经过本函数（能力缺失方向安全）。
+        """
+        for ws in wb.worksheets:
+            cells = getattr(ws, "_cells", None)
+            iterator = (
+                cells.values() if cells is not None
+                else (cell for row in ws.iter_rows() for cell in row)
+            )
+            for cell in iterator:
+                link = getattr(cell, "hyperlink", None)
+                target = str(getattr(link, "target", "") or "") if link is not None else ""
+                if not target.lower().startswith(("http://", "https://")):
+                    continue
+                text = RAGFlowExcelParser.format_cell_value(cell.value)
+                if not text:
+                    cell.value = target
+                elif target not in text:
+                    cell.value = f"{text} ({target})"
 
     @staticmethod
     def _expand_merged_cells(wb):
@@ -512,7 +543,15 @@ class RAGFlowExcelParser:
 
         file_like_object = BytesIO(fnm) if not isinstance(fnm, str) else fnm
         # 内容绑定盐：占位符防正文同形伪造（见 document_model 协议注释）
-        figure_salt = document_salt(Path(fnm).read_bytes() if isinstance(fnm, str) else fnm)
+        raw = fnm if not isinstance(fnm, str) else Path(fnm).read_bytes()
+        figure_salt = document_salt(raw)
+        # openpyxl 视野外的内容（文本框/不可解码图片/新式批注）：zip 级解析，
+        # 与 openpyxl 加载解耦（read_only 降级路径同样可用），失败静默降级
+        try:
+            annotations, threaded_notes = RAGFlowExcelParser._parse_drawing_annotations(raw)
+        except Exception:
+            logger.warning("Excel drawing/notes parse degraded", exc_info=True)
+            annotations, threaded_notes = {}, {}
         wb = RAGFlowExcelParser._load_excel_to_workbook(
             file_like_object, max_loaded_mb=max_loaded_mb
         )
@@ -530,13 +569,19 @@ class RAGFlowExcelParser:
         grids: dict[str, Any] = {}
         for sheetname in wb.sheetnames:
             try:
-                grids[sheetname] = layout.build_grid(
+                grid = layout.build_grid(
                     wb[sheetname], RAGFlowExcelParser.format_cell_value
                 )
             except Exception:
                 logger.warning(
                     "Skip sheet '%s': grid build failed", sheetname, exc_info=True
                 )
+                continue
+            # 新式批注并入网格 comments：与旧式批注同形态内联到格尾
+            for row, col, note in threaded_notes.get(sheetname, []):
+                existing = grid.comments.get((row, col))
+                grid.comments[(row, col)] = f"{existing} {note}" if existing else note
+            grids[sheetname] = grid
 
         for sheet_index, sheetname in enumerate(wb.sheetnames):
             grid = grids.get(sheetname)
@@ -654,6 +699,47 @@ class RAGFlowExcelParser:
                     if table_open:
                         sheet_blocks.append(table_html + "</table>\n")
                 island_table_ranges.append((base, len(sheet_blocks), island))
+
+            # 文本框/不可解码图片占位：注释块插到锚点所在岛首块之前（与表
+            # 同 chunk 保上下文）；岛外浮注挂上方最近岛；无岛追加为独立块
+            insertions: list[tuple[int, str]] = []
+            for entry in annotations.get(sheetname, []):
+                line = f"[批注] {escape(entry['text'])}\n"
+                r0, c0 = entry["row"], entry["col"]
+                placed_at = None
+                if r0 is not None and c0 is not None:
+                    for base, end, island in island_table_ranges:
+                        if (
+                            island.top <= r0 <= island.bottom
+                            and island.left <= c0 <= island.right
+                            and end > base
+                        ):
+                            placed_at = base
+                            break
+                if placed_at is None and r0 is not None:
+                    above = [
+                        (base, end)
+                        for base, end, island in island_table_ranges
+                        if island.top <= r0 and end > base
+                    ]
+                    if above:
+                        placed_at = above[-1][0]
+                if placed_at is None:
+                    placed_at = len(sheet_blocks)
+                insertions.append((placed_at, line))
+            if insertions:
+                insertions.sort(key=lambda item: item[0])
+                merged_blocks: list[str] = []
+                cursor = 0
+                for idx, block in enumerate(sheet_blocks):
+                    while cursor < len(insertions) and insertions[cursor][0] <= idx:
+                        merged_blocks.append(insertions[cursor][1])
+                        cursor += 1
+                    merged_blocks.append(block)
+                while cursor < len(insertions):
+                    merged_blocks.append(insertions[cursor][1])
+                    cursor += 1
+                sheet_blocks = merged_blocks
 
             # 嵌入图片：占位符挂锚点所在岛的首块；岛外浮图挂锚点上方最近的岛
             # （表尾浮图通常注解该表）；上方无岛才独立成块。占位符必须是
@@ -838,6 +924,232 @@ class RAGFlowExcelParser:
                 "blob": png_bytes,
                 # artifact_id 由 runtime_parser 组装（需 sheet 序号，此处不含）
             })
+        return out
+
+    @staticmethod
+    def _xml_local(tag: str) -> str:
+        """XML 标签去命名空间：'{ns}sheet' → 'sheet'。"""
+        return tag.rsplit("}", 1)[-1]
+
+    @staticmethod
+    def _is_decodable_image(data: bytes) -> bool:
+        """图片 bytes 是否可被 Pillow 解码（EMF/WMF/SVG 均不可）。"""
+        from io import BytesIO
+
+        from PIL import Image as PILImage
+
+        try:
+            PILImage.open(BytesIO(data)).load()
+            return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def _parse_drawing_annotations(raw_bytes: bytes):
+        """zip 级解析 drawing part 与新式批注（openpyxl 视野边界外的内容）。
+
+        openpyxl 只消费 drawing 里的 xdr:pic 可解码图片，文本框（xdr:sp）整类
+        忽略、新式 threaded comment（Excel 365 评论，独立 part）不读——这些是
+        单元格网格之外的内容，只能直接解 OOXML part（ECMA-376 /
+        MS-ODRAWXML）。zip 级解析不依赖 openpyxl 加载，read_only 降级路径同样
+        可用。解析失败静默降级为空（能力缺失优于报错）。
+
+        Args:
+            raw_bytes: xlsx 文件完整字节流。
+
+        Returns:
+            (annotations, threaded_notes) 二元组：
+            - annotations: {sheet 名: [{row, col, text}]}——文本框文字与不可
+              解码图片占位（row/col 为 0-based 锚点，绝对锚为 None）；
+            - threaded_notes: {sheet 名: [(row, col, "[note(作者): 文本]")]}。
+        """
+        import io
+        import posixpath
+        import zipfile
+        import xml.etree.ElementTree as ET
+
+        from openpyxl.utils.cell import coordinate_to_tuple
+
+        def _resolve(base: str, target: str) -> str:
+            """OOXML rels Target 解析：'/' 开头为包根相对（openpyxl 写法），否则相对 base 目录。"""
+            if target.startswith("/"):
+                return posixpath.normpath(target.lstrip("/"))
+            return posixpath.normpath(posixpath.join(base, target))
+
+        annotations: dict[str, list[dict]] = {}
+        threaded_notes: dict[str, list[tuple[int, int, str]]] = {}
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(raw_bytes))
+        except Exception:
+            return annotations, threaded_notes
+        with zf:
+            names = set(zf.namelist())
+            try:
+                wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
+                wb_rels = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            except (KeyError, ET.ParseError):
+                return annotations, threaded_notes
+            rel_targets = {
+                rel.get("Id"): rel.get("Target", "")
+                for rel in wb_rels
+                if rel.get("TargetMode") != "External"
+            }
+            sheet_parts: dict[str, str] = {}
+            for element in wb_root.iter():
+                if RAGFlowExcelParser._xml_local(element.tag) != "sheet":
+                    continue
+                target = rel_targets.get(element.get(f"{{{_OFFDOC_REL_NS}}}id", ""), "")
+                if target and element.get("name"):
+                    sheet_parts[element.get("name")] = _resolve("xl", target)
+            for sheet_name, part in sheet_parts.items():
+                base = posixpath.dirname(part)
+                rels_path = f"{base}/_rels/{posixpath.basename(part)}.rels"
+                if rels_path not in names:
+                    continue
+                try:
+                    part_rels = ET.fromstring(zf.read(rels_path))
+                except ET.ParseError:
+                    continue
+                drawing_path = None
+                tc_paths = []
+                for rel in part_rels:
+                    if rel.get("TargetMode") == "External":
+                        continue
+                    rtype = rel.get("Type", "")
+                    if rtype.endswith("/drawing"):
+                        drawing_path = _resolve(base, rel.get("Target", ""))
+                    elif rtype.endswith("threadedComment"):
+                        tc_paths.append(_resolve(base, rel.get("Target", "")))
+                if drawing_path and drawing_path in names:
+                    entries = RAGFlowExcelParser._parse_drawing_part(
+                        zf, drawing_path, names
+                    )
+                    if entries:
+                        annotations.setdefault(sheet_name, []).extend(entries)
+                for tc_path in tc_paths:
+                    if tc_path not in names:
+                        continue
+                    for row, col, note in RAGFlowExcelParser._parse_threaded_comments(
+                        zf, tc_path, names
+                    ):
+                        threaded_notes.setdefault(sheet_name, []).append((row, col, note))
+        return annotations, threaded_notes
+
+    @staticmethod
+    def _parse_drawing_part(zf, part_path: str, names: set) -> list[dict]:
+        """单个 drawing part 解析：文本框文字 + 不可解码图片占位。
+
+        可解码图片仍由 openpyxl/_extract_sheet_images 走 figure 管线，此处只
+        捞 openpyxl 会静默跳过的内容：文本框（xdr:sp 的 txBody/a:t）与不可
+        解码图片（xdr:pic 引用的 EMF/WMF/SVG media）。
+        """
+        import posixpath
+        import xml.etree.ElementTree as ET
+
+        try:
+            root = ET.fromstring(zf.read(part_path))
+        except ET.ParseError:
+            return []
+        base = posixpath.dirname(part_path)
+        media_targets: dict[str, str] = {}
+        rels_path = f"{base}/_rels/{posixpath.basename(part_path)}.rels"
+        if rels_path in names:
+            try:
+                for rel in ET.fromstring(zf.read(rels_path)):
+                    media_targets[rel.get("Id")] = posixpath.normpath(
+                        posixpath.join(base, rel.get("Target", ""))
+                    )
+            except ET.ParseError:
+                pass
+        entries: list[dict] = []
+        for anchor in root:
+            if RAGFlowExcelParser._xml_local(anchor.tag) not in (
+                "twoCellAnchor", "oneCellAnchor", "absoluteAnchor",
+            ):
+                continue
+            row = col = None
+            frm = next(
+                (el for el in anchor if RAGFlowExcelParser._xml_local(el.tag) == "from"),
+                None,
+            )
+            if frm is not None:
+                for el in frm:
+                    kind = RAGFlowExcelParser._xml_local(el.tag)
+                    if kind == "row":
+                        row = int(el.text or 0)
+                    elif kind == "col":
+                        col = int(el.text or 0)
+            # 文本框（含组合形状 grpSp 内嵌的 sp）：a:t 串联，段落 a:p 间换行
+            for sp in (el for el in anchor.iter() if RAGFlowExcelParser._xml_local(el.tag) == "sp"):
+                paragraphs = [
+                    "".join(t.text or "" for t in p.iter() if RAGFlowExcelParser._xml_local(t.tag) == "t")
+                    for p in sp.iter() if RAGFlowExcelParser._xml_local(p.tag) == "p"
+                ]
+                text = "\n".join(seg for seg in paragraphs if seg).strip()
+                if text:
+                    entries.append({"row": row, "col": col, "text": text})
+            # 不可解码图片：可解码的不重复产（figure 管线专属）
+            for pic in (el for el in anchor.iter() if RAGFlowExcelParser._xml_local(el.tag) == "pic"):
+                blip = next(
+                    (el for el in pic.iter() if RAGFlowExcelParser._xml_local(el.tag) == "blip"),
+                    None,
+                )
+                rid = blip.get(f"{{{_OFFDOC_REL_NS}}}embed") if blip is not None else None
+                media = media_targets.get(rid, "")
+                if not media or media not in names:
+                    continue
+                if not RAGFlowExcelParser._is_decodable_image(zf.read(media)):
+                    entries.append({
+                        "row": row, "col": col,
+                        "text": "[图：不可解码的嵌入图片（EMF/WMF 等），已跳过]",
+                    })
+        return entries
+
+    @staticmethod
+    def _parse_threaded_comments(zf, part_path: str, names: set) -> list[tuple[int, int, str]]:
+        """新式 threaded comment part 解析：ref 单元格定位 + 作者名解析。
+
+        作者从 xl/persons/person.xml 的 personId→displayName 解析，缺失回退
+        personId；输出与旧式批注一致的 [note(作者): 文本] 内联形态，回复按
+        part 内文档序拼接。
+        """
+        import xml.etree.ElementTree as ET
+
+        from openpyxl.utils.cell import coordinate_to_tuple
+
+        try:
+            root = ET.fromstring(zf.read(part_path))
+        except ET.ParseError:
+            return []
+        persons: dict[str, str] = {}
+        persons_path = "xl/persons/person.xml"
+        if persons_path in names:
+            try:
+                for el in ET.fromstring(zf.read(persons_path)).iter():
+                    if el.get("personId"):
+                        persons[el.get("personId")] = (
+                            el.get("displayName") or el.get("personId")
+                        )
+            except ET.ParseError:
+                pass
+        out: list[tuple[int, int, str]] = []
+        for tc in root.iter():
+            if RAGFlowExcelParser._xml_local(tc.tag) != "threadedComment":
+                continue
+            ref = tc.get("ref", "")
+            text = "".join(
+                (el.text or "")
+                for el in tc
+                if RAGFlowExcelParser._xml_local(el.tag) == "text"
+            ).strip()
+            if not ref or not text:
+                continue
+            author = persons.get(tc.get("personId", ""), "") or "批注"
+            try:
+                row_1b, col_1b = coordinate_to_tuple(ref)
+            except (ValueError, TypeError):
+                continue
+            out.append((row_1b - 1, col_1b - 1, f"[note({author}): {text}]"))
         return out
 
     def __call__(self, fnm, max_loaded_mb: int = 0):

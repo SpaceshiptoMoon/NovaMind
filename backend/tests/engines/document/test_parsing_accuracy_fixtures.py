@@ -477,6 +477,179 @@ def test_excel_float_repr_noise_cleaned(tmp_path):
     assert "1e-13" in joined, "极小值不塌缩为 0"
 
 
+def _inject_excel_drawing_parts(xlsx: Path, textbox: str, note_ref: str, note_text: str) -> None:
+    """zip 注入 openpyxl 造不出的部件：文本框 + EMF 图片 + 新式批注。
+
+    形态对齐真实 Excel 保存结果（worksheet rels 引 drawing 与
+    threadedComments，drawing rels 引 media，persons part 提供作者名）。
+    """
+    import io
+    import zipfile
+
+    textbox_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff>'
+        "<xdr:row>3</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>"
+        "<xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff>"
+        "<xdr:row>5</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>"
+        '<xdr:sp macro="" textlink=""><xdr:nvSpPr><xdr:cNvPr id="2" name="TextBox 1"/>'
+        '<xdr:cNvSpPr txBox="1"/></xdr:nvSpPr><xdr:spPr><a:xfrm><a:off x="0" y="0"/>'
+        '<a:ext cx="1828800" cy="365760"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>'
+        f'<xdr:txBody><a:bodyPr/><a:p><a:r><a:t>{textbox}</a:t></a:r></a:p></xdr:txBody>'
+        "<xdr:clientData/></xdr:sp></xdr:twoCellAnchor>"
+        '<xdr:twoCellAnchor><xdr:from><xdr:col>4</xdr:col><xdr:colOff>0</xdr:colOff>'
+        "<xdr:row>3</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>"
+        "<xdr:to><xdr:col>6</xdr:col><xdr:colOff>0</xdr:colOff>"
+        "<xdr:row>6</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>"
+        '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="3" name="Picture 1"/><xdr:cNvPicPr/></xdr:nvPicPr>'
+        '<xdr:blipFill><a:blip r:embed="rIdImg1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
+        '<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="1828800"/></a:xfrm>'
+        '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic>'
+        "<xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>"
+    )
+    tc_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<tcm:threadedComments xmlns:tcm="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">'
+        f'<tcm:threadedComment ref="{note_ref}" personId="p1" startDate="2026-01-01T00:00:00Z" numberOfReplies="0">'
+        f"<tcm:text>{note_text}</tcm:text></tcm:threadedComment></tcm:threadedComments>"
+    )
+    drawing_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+        'Target="../media/image1.emf"/></Relationships>'
+    )
+    buf = io.BytesIO()
+    drawing_rel = ('<Relationship Id="rIdDrw1" Type="http://schemas.openxmlformats.org/'
+                   'officeDocument/2006/relationships/drawing" Target="../drawings/drawing2.xml"/>')
+    tc_rel = ('<Relationship Id="rIdTc1" Type="http://schemas.microsoft.com/office/2011/relationships/threadedComment" '
+              'Target="../threadedComments/threadedComment1.xml"/>')
+    with zipfile.ZipFile(str(xlsx)) as zin, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.namelist():
+            data = zin.read(item)
+            if item == "xl/worksheets/sheet1.xml":
+                data = data.decode("utf-8").replace(
+                    "</worksheet>",
+                    '<drawing xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rIdDrw1"/></worksheet>',
+                ).encode("utf-8")
+            elif item == "xl/worksheets/_rels/sheet1.xml.rels":
+                data = data.decode("utf-8").replace(
+                    "</Relationships>", drawing_rel + tc_rel + "</Relationships>"
+                ).encode("utf-8")
+            elif item == "[Content_Types].xml":
+                ov = ('<Override PartName="/xl/drawings/drawing2.xml" ContentType='
+                      '"application/vnd.openxmlformats-officedocument.drawing+xml"/>'
+                      '<Override PartName="/xl/threadedComments/threadedComment1.xml" ContentType='
+                      '"application/vnd.ms-excel.threadedcomments+xml"/>'
+                      '<Default Extension="emf" ContentType="image/x-emf"/>')
+                data = data.decode("utf-8").replace("</Types>", ov + "</Types>").encode("utf-8")
+            zout.writestr(item, data)
+        # 夹具无 sheet rels 时（无超链接/图片/旧批注）补建
+        if "xl/worksheets/_rels/sheet1.xml.rels" not in zin.namelist():
+            zout.writestr(
+                "xl/worksheets/_rels/sheet1.xml.rels",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                + drawing_rel + tc_rel + "</Relationships>",
+            )
+        zout.writestr("xl/drawings/drawing2.xml", textbox_xml)
+        zout.writestr("xl/drawings/_rels/drawing2.xml.rels", drawing_rels)
+        zout.writestr("xl/media/image1.emf", b"\x01\x00\x00\x00" + bytes(range(256)) * 4)
+        zout.writestr("xl/threadedComments/threadedComment1.xml", tc_xml)
+        zout.writestr(
+            "xl/persons/person.xml",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<pn:persons xmlns:pn="http://schemas.microsoft.com/office/spreadsheetml/2018/person">'
+            '<pn:person personId="p1" displayName="评审组"/></pn:persons>',
+        )
+    xlsx.write_bytes(buf.getvalue())
+
+
+def test_excel_textbox_and_undecodable_image_extracted(tmp_path):
+    """文本框文字与不可解码图片占位提取（openpyxl 视野外的 drawing 内容）。
+
+    文本框 xdr:sp 按锚点产 [批注] 块；EMF 图片 openpyxl 会静默跳过，此处
+    产占位留痕（检索端可见有一张图）。可解码图片不重复产。
+    """
+    from io import BytesIO
+
+    from novamind.engines.document.integrations.deepdoc.parsers.excel import (
+        RAGFlowExcelParser,
+    )
+    from openpyxl.drawing.image import Image as XLImage
+    from PIL import Image as PILImage
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "看板"
+    ws.append(["项目", "状态"])
+    ws.append(["甲项目", "进行中"])
+    buf = BytesIO()
+    PILImage.new("RGB", (80, 60), color=(30, 144, 255)).save(buf, format="PNG")
+    ws.add_image(XLImage(buf), "F2")
+    xlsx = tmp_path / "drawing.xlsx"
+    wb.save(xlsx)
+    _inject_excel_drawing_parts(xlsx, "评审结论：预算需复核RTX", "B2", "进度风险高TQR")
+
+    parser = RAGFlowExcelParser()
+    blocks, images = parser.parse_blocks(xlsx.read_bytes())
+    joined = "\n".join(blocks)
+    assert "[批注] 评审结论：预算需复核RTX" in joined, "文本框文字应产注释块"
+    assert "[图：不可解码的嵌入图片" in joined, "EMF 图片应占位留痕而非零痕迹"
+    assert len(images) == 1, "可解码 PNG 仍走 figure 管线且不重复产"
+
+
+def test_excel_threaded_comment_inlined(tmp_path):
+    """新式 threaded comment（Excel 365 评论）按 ref 内联进格文本。
+
+    与旧式批注同形态 [note(作者): 文本]，作者从 persons part 解析。
+    """
+    from novamind.engines.document.integrations.deepdoc.parsers.excel import (
+        RAGFlowExcelParser,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "看板"
+    ws.append(["项目", "状态"])
+    ws.append(["甲项目", "进行中"])
+    xlsx = tmp_path / "tc.xlsx"
+    wb.save(xlsx)
+    _inject_excel_drawing_parts(xlsx, "评审结论：预算需复核RTX", "B2", "进度风险高TQR")
+
+    joined = "\n".join(RAGFlowExcelParser().parse_blocks(xlsx.read_bytes())[0])
+    assert "[note(评审组): 进度风险高TQR]" in joined, "新式评论应与旧式批注同形态内联"
+
+
+def test_excel_hyperlink_target_rendered(tmp_path):
+    """超链接外链 target 渲染「显示文本 (https://…)」；内部定位链接不渲染。"""
+    from openpyxl.worksheet.hyperlink import Hyperlink
+
+    from novamind.engines.document.integrations.deepdoc.parsers.excel import (
+        RAGFlowExcelParser,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "看板"
+    ws.append(["项目", "门户", "内部跳转"])
+    ws.append(["甲项目", "文档门户", "回表头"])
+    ws["B2"].hyperlink = "https://portal.example.com/docs"
+    ws["C2"].hyperlink = Hyperlink(ref="C2", location="A1")
+    xlsx = tmp_path / "link.xlsx"
+    wb.save(xlsx)
+
+    parser = RAGFlowExcelParser()
+    joined = "\n".join(parser(xlsx.read_bytes()))
+    assert "文档门户 (https://portal.example.com/docs)" in joined, "外链 target 应渲染"
+    assert "回表头 (http" not in joined and "回表头 (#" not in joined, "内部定位链接是导航噪音不渲染"
+    joined_html = "".join(parser.parse_blocks(xlsx.read_bytes())[0])
+    assert "(https://portal.example.com/docs)" in joined_html
+
+
 # ---------- DOCX 夹具 ----------
 
 def _build_complex_docx(path: Path) -> None:
