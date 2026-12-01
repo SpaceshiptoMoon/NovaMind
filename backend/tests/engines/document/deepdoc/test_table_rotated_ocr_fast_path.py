@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import pytest
-
 from novamind.engines.document.integrations.deepdoc.parsers.pdf import DeepDocPdfBox
 from novamind.engines.document.integrations.deepdoc.pdf_artifacts import PdfArtifactExtractor
 

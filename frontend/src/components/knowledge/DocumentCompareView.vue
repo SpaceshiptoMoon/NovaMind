@@ -187,7 +187,7 @@ async function loadMarkdown(): Promise<void> {
     mdContent.value = await documentApi.getDocumentParsedText(
       props.spaceId, props.kbId, props.docId,
     )
-  } catch (e) {
+  } catch (_e) {
     mdError.value = '解析结果加载失败：该文档可能尚未完成解析'
   } finally {
     mdLoading.value = false

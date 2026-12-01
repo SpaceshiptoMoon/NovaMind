@@ -5,7 +5,6 @@
 from __future__ import annotations
 
 import pytest
-
 from novamind.engines.document.integrations.deepdoc.stage_worker_pool import (
     StageWorkerError,
     StageWorkerPool,

@@ -1050,10 +1050,9 @@ class RAGFlowExcelParser:
         """
         import io
         import posixpath
-        import zipfile
         import xml.etree.ElementTree as ET
+        import zipfile
 
-        from openpyxl.utils.cell import coordinate_to_tuple
 
         def _resolve(base: str, target: str) -> str:
             """OOXML rels Target 解析：'/' 开头为包根相对（openpyxl 写法），否则相对 base 目录。"""

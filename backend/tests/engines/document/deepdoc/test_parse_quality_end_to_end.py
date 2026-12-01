@@ -11,8 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from novamind.engines.document.integrations.deepdoc.parsers.pdf import RAGFlowPdfParser
-
 pytestmark = pytest.mark.unit
 
 SAMPLE = Path(__file__).resolve().parent.parent / "golden_samples" / "sample_arxiv_paper.pdf"

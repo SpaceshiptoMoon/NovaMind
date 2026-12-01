@@ -314,7 +314,6 @@ def test_excel_fallback_chain_rethrows_original_when_calamine_missing(monkeypatc
     ImportError 裸栈穿透）。
     """
     import pandas as pd
-
     from novamind.engines.document.integrations.deepdoc.parsers.excel import (
         RAGFlowExcelParser,
     )

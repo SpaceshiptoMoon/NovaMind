@@ -20,9 +20,8 @@ import queue
 import threading
 import time
 import uuid
-from typing import Any
-
 from collections import defaultdict
+from typing import Any
 
 from novamind.shared.logging import get_logger
 

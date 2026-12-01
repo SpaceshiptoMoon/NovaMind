@@ -626,11 +626,10 @@ def test_excel_threaded_comment_inlined(tmp_path):
 
 def test_excel_hyperlink_target_rendered(tmp_path):
     """超链接外链 target 渲染「显示文本 (https://…)」；内部定位链接不渲染。"""
-    from openpyxl.worksheet.hyperlink import Hyperlink
-
     from novamind.engines.document.integrations.deepdoc.parsers.excel import (
         RAGFlowExcelParser,
     )
+    from openpyxl.worksheet.hyperlink import Hyperlink
 
     wb = Workbook()
     ws = wb.active

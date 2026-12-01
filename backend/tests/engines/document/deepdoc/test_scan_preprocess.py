@@ -7,13 +7,12 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from PIL import Image
-
 from novamind.engines.document.integrations.deepdoc.scan_preprocess import (
     deskew_image,
     estimate_skew_angle,
     scan_zoom_cap,
 )
+from PIL import Image
 
 pytestmark = pytest.mark.unit
 

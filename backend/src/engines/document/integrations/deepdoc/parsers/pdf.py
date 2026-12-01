@@ -45,11 +45,11 @@ from novamind.engines.document.integrations.deepdoc.parsers._pdfplumber_sync imp
 from novamind.engines.document.integrations.deepdoc.parsers.pdf_plain import RAGFlowPlainPdfParser
 from novamind.engines.document.integrations.deepdoc.pdf_artifacts import PdfArtifactExtractor
 from novamind.engines.document.integrations.deepdoc.pdf_layout import PdfLayoutExtractor
+from novamind.engines.document.integrations.deepdoc.runtime_settings import get_settings
 from novamind.engines.document.integrations.deepdoc.scan_preprocess import (
     deskew_image,
     scan_zoom_cap,
 )
-from novamind.engines.document.integrations.deepdoc.runtime_settings import get_settings
 from novamind.engines.document.integrations.deepdoc.updown_concat import UpDownConcatMerger
 from novamind.engines.document.integrations.deepdoc.vendor.ragflow.pdf_parser import (
     RAGFlowPdfParser as _VendoredRAGFlowPdfParser,
@@ -800,17 +800,19 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
         # 漂移/失败 → 回退串行精确路径（区域漂移时投机结果不可信，必须重算）。
         _artifact_worker_pending = stage_handles.get("artifact") is not None
         if _artifact_worker_pending:
-            _entry_sig = lambda boxes: {
-                (
-                    b.page,
-                    round(b.x0, 1),
-                    round(b.x1, 1),
-                    round(b.top, 1),
-                    round(b.bottom, 1),
-                    (b.layout_type or "").lower(),
-                )
-                for b in boxes
-            }
+            def _entry_sig(boxes):
+                """投机候选入口签名：区域漂移检测的比对键（页号+坐标+类型）。"""
+                return {
+                    (
+                        b.page,
+                        round(b.x0, 1),
+                        round(b.x1, 1),
+                        round(b.top, 1),
+                        round(b.bottom, 1),
+                        (b.layout_type or "").lower(),
+                    )
+                    for b in boxes
+                }
             _regions_matched = (
                 stage_candidate_boxes is not None
                 and _entry_sig(stage_candidate_boxes) == _entry_sig(artifact_boxes)

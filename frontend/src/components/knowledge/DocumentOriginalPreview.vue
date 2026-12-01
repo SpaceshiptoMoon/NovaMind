@@ -178,7 +178,6 @@ import {
   Document,
   Headset,
   VideoCamera,
-  View,
   Search,
   ArrowUp,
   ArrowDown,
@@ -302,7 +301,7 @@ async function handleDownloadCommand(command: string) {
   }
 }
 
-async function handleViewOriginal() {
+async function _handleViewOriginal() {
   originalDialogVisible.value = true
   if (parsedText.value) return
 

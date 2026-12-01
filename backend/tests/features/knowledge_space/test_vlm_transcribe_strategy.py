@@ -18,13 +18,13 @@ BACKEND_ROOT = Path(__file__).resolve().parents[3]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from novamind.core.middleware.structured_logging import get_logger
 from novamind.features.knowledge_space.schemas.knowledge_base_schema import (
     PdfParsingConfig,
     PptParsingConfig,
     build_runtime_parsing_config,
 )
 from novamind.features.knowledge_space.services import document_pipeline
-from novamind.core.middleware.structured_logging import get_logger
 
 pytestmark = pytest.mark.unit
 
@@ -286,9 +286,8 @@ class TestPptVlmEntry:
     @pytest.mark.asyncio
     async def test_soffice_missing_permanent_with_hint(self, monkeypatch):
         """soffice 缺失 → 终态失败，文案带安装指引。"""
-        from novamind.features.knowledge_space.exceptions import PermanentProcessingError
-
         import novamind.engines.document.converters.doc_converter as dc
+        from novamind.features.knowledge_space.exceptions import PermanentProcessingError
 
         monkeypatch.setattr(dc, "find_soffice", lambda: None)
 
@@ -420,7 +419,6 @@ class TestScanOcrProxyTruth:
         """文字层全空 + OCR 代理有内容 → ocr_proxy 源 + 低覆盖重试（宽线 0.70）。"""
         import novamind.engines.document.media.ocr.qwen as qwen_mod
         import novamind.engines.document.media.vlm.vlm_utils as vutils
-        import novamind.engines.document.converters.doc_converter as dc
 
         monkeypatch.setattr(
             qwen_mod, "extract_pdf_page_texts", lambda content: ["", ""]
@@ -491,7 +489,6 @@ class TestScanOcrProxyTruth:
 
         monkeypatch.setattr(qwen_mod, "render_pdf_page_images", lambda content, dpi=144: [(b"jpg1", 0)])
 
-        from types import SimpleNamespace as SN
 
         class _Mcs:
             async def get_vlm_client_by_model(self, uid, model):

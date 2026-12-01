@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from novamind.engines.document.integrations.deepdoc.page_filter import PageNoiseFilter
 from novamind.engines.document.integrations.deepdoc.parsers.pdf import DeepDocPdfBox
 from novamind.engines.document.integrations.deepdoc.pdf_layout import PdfLayoutExtractor

@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from novamind.core.middleware.structured_logging import get_logger
 from novamind.engines.document.contracts import (
-    page_image_object_name,
     region_placeholder_of,
     replace_figure_placeholders,
 )
@@ -19,6 +18,9 @@ from novamind.engines.document.media.vlm import (
     build_vlm_image_messages,
     generate_vlm_text_with_fallback,
 )
+
+# 页级覆盖率及格线（与 vlm_utils._COVERAGE_PASS 同值；引用其常量）
+from novamind.engines.document.media.vlm import transcription_coverage as _vlm_cov_fn
 from novamind.engines.document.pipeline import DocumentProcessor
 from novamind.engines.document.pipeline.config_defaults import (
     DEFAULT_CHUNK_OVERLAP,
@@ -1653,8 +1655,6 @@ async def _parse_pdf_with_mineru_static(
 _VLM_TRANSCRIBE_CONCURRENCY = 4
 # 页标记契约与 mineru 产物一致（<!-- page N of M -->），入库前剥除
 _VLM_PAGE_MARK = re.compile(r"<!--\s*page\s+\d+\s+of\s+(\d+)\s*-->")
-# 页级覆盖率及格线（与 vlm_utils._COVERAGE_PASS 同值；此处引用其常量）
-from novamind.engines.document.media.vlm import transcription_coverage as _vlm_cov_fn
 
 # 页级覆盖率及格线（低于触发单页重试；重试后仍低于仅标记不失败）
 _VLM_COVERAGE_PASS = 0.95
@@ -1987,9 +1987,7 @@ async def _vlm_transcribe_pages(
     # 拼接（页标记与 mineru 产物同契约）→ 提页数 → 剥标记
     joined_parts = []
     for blob, num in pages:
-        page_block = "<!-- page {num} of {total} -->\n{text}".format(
-            num=num, total=total, text=by_page[num]
-        )
+        page_block = f"<!-- page {num} of {total} -->\n{by_page[num]}"
         joined_parts.append(page_block)
     full_text = "\n\n".join(joined_parts)
     page_count = total
