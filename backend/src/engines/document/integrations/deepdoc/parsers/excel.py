@@ -33,6 +33,9 @@ _OFFDOC_REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relation
 # 预算分段拆行，段间其余格值重复（检索友好冗余，同合并单元格展开哲学）。
 EXCEL_BLOCK_CHAR_BUDGET = 2000
 
+# 纯单位声明行（「单位：万元」整行）——已由 unit_suffix 承载，标题前缀剔除防重复
+_PURE_UNIT_LINE_RE = re.compile(r"^单位[：:]\s*[^\s（）()]{1,12}$")
+
 logger = logging.getLogger(__name__)
 
 
@@ -646,17 +649,26 @@ class RAGFlowExcelParser:
             island_table_ranges: list[tuple[int, int, Island]] = []  # (起, 止, 岛)
             for island in islands:
                 base = len(sheet_blocks)
-                for line in island.preamble:
-                    sheet_blocks.append(line)
                 if island.bottom >= island.data_top:
                     # 单位语义：前置区「单位：万元」挂到 caption，数值检索有量纲
                     unit = layout.extract_unit(island.preamble)
                     unit_suffix = f"（单位：{escape(unit)}）" if unit else ""
+                    # 前置标题并入 caption（不再产独立文本块）：标题随每个
+                    # 窗口块/每个 chunk 重复，杜绝「标题块与表块被聚合拆开」
+                    # 的上下文稀释；markdown 视图 caption 即斜体标题行
+                    title_prefix = " ｜ ".join(
+                        line for line in island.preamble
+                        if not _PURE_UNIT_LINE_RE.match(line.strip())
+                    )
                     transpose = layout.detect_transpose(grid, island, island.data_top)
                     sections = layout.section_rows(grid, island, island.data_top)
                     tl = f"{layout._column_letter(island.left)}{island.top + 1}"
                     br = f"{layout._column_letter(island.right)}{island.bottom + 1}"
-                    caption = f"{sheetname}!{tl}:{br}{unit_suffix}"
+                    caption = (
+                        f"{title_prefix}｜{sheetname}!{tl}:{br}{unit_suffix}"
+                        if title_prefix
+                        else f"{sheetname}!{tl}:{br}{unit_suffix}"
+                    )
                     if not island.has_header:
                         # 诚实标注：列字母是占位不是作者表头
                         caption += "（无表头，按列字母标注）"
@@ -767,6 +779,10 @@ class RAGFlowExcelParser:
                         ):
                             _close_window()
                     _close_window()
+                else:
+                    # 无表岛（纯前置区）：标题行照旧产独立文本块
+                    for line in island.preamble:
+                        sheet_blocks.append(line)
                 island_table_ranges.append((base, len(sheet_blocks), island))
 
             # 文本框/不可解码图片占位：注释块插到锚点所在岛首块之前（与表

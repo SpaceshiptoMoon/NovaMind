@@ -722,6 +722,52 @@ def test_excel_giant_cell_exploded_segments_no_loss(tmp_path):
             assert "季度报告" in block, "巨格每段都应携带行键上下文（自包含）"
 
 
+def test_excel_preamble_caption_follows_every_window(tmp_path):
+    """前置标题并入 caption：随每个窗口块重复，不再产独立标题块。
+
+    此前标题是独立文本块，chunk 聚合（chunk_size）可能把它与表块拆到相邻
+    chunk——后段行所在的 chunk 失去标题上下文。并入 caption 后每个 chunk
+    自带标题；纯单位声明行由 unit_suffix 承载不重复出现。
+    """
+    from novamind.engines.document.integrations.deepdoc.parsers.excel import (
+        RAGFlowExcelParser,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "运营"
+    ws["A1"] = "2024年度运营总表"
+    ws["A2"] = "项目"
+    ws["B2"] = "数值"
+    for r in range(3, 60):
+        ws.cell(row=r, column=1, value=f"项目{r}")
+        ws.cell(row=r, column=2, value=f"备注{r}" + "补充说明内容" * 3)
+    xlsx = tmp_path / "preamble.xlsx"
+    wb.save(xlsx)
+
+    blocks, _images = RAGFlowExcelParser().parse_blocks(xlsx.read_bytes())
+    table_blocks = [b for b in blocks if b.startswith("<table>")]
+    assert len(table_blocks) >= 2, "长表应切多窗"
+    for block in table_blocks:
+        assert "2024年度运营总表" in block, "标题应随每个窗口 caption 重复"
+    assert not any(
+        block.strip() == "2024年度运营总表" for block in blocks
+    ), "不再有独立标题块（标题并入 caption）"
+
+    # 纯单位行去重：『单位：万元』整行由 unit_suffix 承载，标题前缀不重复
+    wb2 = Workbook()
+    ws2 = wb2.active
+    ws2.title = "报表"
+    ws2["A1"] = "单位：万元"
+    ws2.append(["科目", "金额"])
+    ws2.append(["收入", 100])
+    unit_xlsx = tmp_path / "unit.xlsx"
+    wb2.save(unit_xlsx)
+    unit_blocks, _images = RAGFlowExcelParser().parse_blocks(unit_xlsx.read_bytes())
+    assert "（单位：万元）" in unit_blocks[0], "单位语义保留在 caption 尾"
+    assert "单位：万元｜" not in unit_blocks[0], "纯单位行不应在标题前缀重复出现"
+
+
 # ---------- DOCX 夹具 ----------
 
 def _build_complex_docx(path: Path) -> None:
