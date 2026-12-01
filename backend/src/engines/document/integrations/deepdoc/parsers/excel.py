@@ -42,8 +42,8 @@ class RAGFlowExcelParser:
         统一解码消毒后交给 pandas（分隔符自动探测）；OLE 头显式报错（加密
         容器或旧版 .xls）；PK 头过 zip 结构守卫后 openpyxl 加载。超过
         max_loaded_mb 切 read_only 流式加载——合并单元格展开/批注/嵌入图片/
-        图表提取/公式回填降级为不可用（能力缺失优于 OOM）。openpyxl 加载
-        失败再降级 pandas（calamine 引擎兜底），统一包成工作簿。
+        图表提取/公式回填/百分比渲染降级为不可用（能力缺失优于 OOM）。
+        openpyxl 加载失败再降级 pandas（calamine 引擎兜底），统一包成工作簿。
 
         Args:
             file_like_object: 文件路径、字节流或类文件对象。
@@ -91,7 +91,7 @@ class RAGFlowExcelParser:
         if size_limit and len(raw_bytes) > size_limit:
             logging.warning(
                 "Excel 文件 %d 字节超过全量加载上限 %d 字节，切换 read_only 流式解析："
-                "合并单元格展开/批注/嵌入图片/图表/公式回填降级为不可用",
+                "合并单元格展开/批注/嵌入图片/图表/公式回填/百分比渲染降级为不可用",
                 len(raw_bytes), size_limit,
             )
             return load_workbook(file_like_object, data_only=True, read_only=True)
@@ -107,9 +107,39 @@ class RAGFlowExcelParser:
                 file_like_object.seek(0)
                 dfs = pd.read_excel(file_like_object, engine="calamine")
             return RAGFlowExcelParser._dataframe_to_workbook(dfs)
+        RAGFlowExcelParser._render_percent_values(wb)
         RAGFlowExcelParser._expand_merged_cells(wb)
         RAGFlowExcelParser._backfill_formula_values(wb, file_like_object)
         return wb
+
+    @staticmethod
+    def _render_percent_values(wb):
+        """百分比数值格式单元格渲染为百分比文本（0.45+「0%」→"45%"）。
+
+        真实工作簿的百分比列普遍是数值 0.45 + 百分比格式——str() 默认输出
+        "0.45"，与作者意图量级差 100 倍（0.45 vs 45%），检索问答两端都失真。
+        千分位/货币格式只影响呈现、不改变值本身，不渲染；百分比改变值本身
+        （×100），必须渲染。须在合并展开前执行——展开只复制左上角值，先
+        渲染合并区各格才能拿到渲染后的文本。小数位取格式代码的位数为近似
+        （printf 舍入与 Excel 半上舍入在 .5 边界有 ±1 尾差，量级正确）。
+        """
+        for ws in wb.worksheets:
+            cells = getattr(ws, "_cells", None)
+            iterator = (
+                cells.values() if cells is not None
+                else (cell for row in ws.iter_rows() for cell in row)
+            )
+            for cell in iterator:
+                value = cell.value
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    continue
+                fmt = str(getattr(cell, "number_format", "") or "")
+                section = fmt.split(";")[0]
+                if "%" not in section:
+                    continue
+                tail = section.split(".", 1)[1] if "." in section else ""
+                decimals = len(tail) - len(tail.lstrip("0"))
+                cell.value = f"{value * 100:.{decimals}f}%"
 
     @staticmethod
     def _expand_merged_cells(wb):
@@ -188,17 +218,25 @@ class RAGFlowExcelParser:
 
     @staticmethod
     def format_cell_value(value):
-        """单元格值转展示文本：去浮点整尾、日期去零点时间、控制字符剔除。
+        """单元格值转展示文本：浮点噪音清理、日期去零点时间、控制字符剔除。
 
-        str(value) 的默认形态带检索噪音：1.0 显示「1.0」、日期显示
-        「2024-01-01 00:00:00」——对 BM25 与阅读都是噪音。
+        str(value) 的默认形态带检索噪音：1.0 显示「1.0」、二进制浮点尾差
+        显示「952.8499999999999」、日期显示「2024-01-01 00:00:00」——对
+        BM25 与阅读都是噪音。浮点对齐 Excel General 的显示语义（≤11 位
+        有效数字），极小/超大值回退 str() 诚实暴露。
         """
         if value is None:
             return ""
         if isinstance(value, bool):
             return "是" if value else "否"
-        if isinstance(value, float) and value.is_integer() and abs(value) < 1e15:
-            return str(int(value))
+        if isinstance(value, float):
+            if value.is_integer() and abs(value) < 1e15:
+                return str(int(value))
+            if 0 < abs(value) < 1e15:
+                text = f"{value:.11f}".rstrip("0").rstrip(".")
+                if text not in ("", "0"):
+                    return text
+            return str(value)
         if isinstance(value, datetime.datetime) and (
             value.hour == 0 and value.minute == 0 and value.second == 0
         ):
@@ -452,8 +490,8 @@ class RAGFlowExcelParser:
             fnm: 文件路径或字节流。
             chunk_rows: 每块包含的数据行数（超行窗口重复表头）。
             max_loaded_mb: 全量 DOM 加载的文件大小上限（MB），0 不限；超限
-                切 read_only 流式解析，合并展开/批注/图片/图表/公式回填降级
-                为不可用（见 _load_excel_to_workbook）。
+                切 read_only 流式解析，合并展开/批注/图片/图表/公式回填/百分
+                比渲染降级为不可用（见 _load_excel_to_workbook）。
 
         Returns:
             (blocks, images) 二元组：blocks 为 HTML 块列表（表格/前置文本/
@@ -601,6 +639,13 @@ class RAGFlowExcelParser:
                                     for c in range(island.left, island.right + 1)
                                 )
                                 table_html += f"<tr>{tds}</tr>"
+                        # 窗口收口：每 chunk_rows 行一个 <table> 块，下窗重复
+                        # caption+表头（docstring 契约）。不收口会把超大表聚成
+                        # 单个巨型块（下游按块聚合不拆原子，embedding 上限风险）
+                        if table_open:
+                            sheet_blocks.append(table_html + "</table>\n")
+                            table_open = False
+                            table_html = ""
                     if table_open:
                         sheet_blocks.append(table_html + "</table>\n")
                 island_table_ranges.append((base, len(sheet_blocks), island))

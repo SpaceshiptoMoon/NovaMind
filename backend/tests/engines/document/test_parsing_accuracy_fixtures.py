@@ -389,6 +389,94 @@ def test_excel_transpose_table_row_headers(tmp_path):
     assert "<td>100</td>" in transposed[0]
 
 
+def test_excel_percent_number_format_rendered(tmp_path):
+    """百分比数值格式渲染：0.45+「0%」→"45%"（量级还原，检索问答不失真）。
+
+    真实工作簿百分比列普遍是数值+格式而非文本；str() 输出 0.45 与作者
+    意图差 100 倍。千分位/货币只影响呈现不渲染。
+    """
+    from novamind.engines.document.integrations.deepdoc.parsers.excel import (
+        RAGFlowExcelParser,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "进度"
+    ws.append(["项目", "完成度", "完成度精确", "金额"])
+    ws.append(["AI插件", 0.45, 0.4567, 1250000])
+    ws["B2"].number_format = "0%"
+    ws["C2"].number_format = "0.0%"
+    ws.append(["负进度", -0.05, 0.0, 500])
+    ws["B3"].number_format = "0%"
+    ws["C3"].number_format = "0.0%"
+    xlsx = tmp_path / "pct.xlsx"
+    wb.save(xlsx)
+
+    parser = RAGFlowExcelParser()
+    joined = "\n".join(parser(xlsx.read_bytes()))
+    assert "完成度：45%" in joined and "完成度精确：45.7%" in joined
+    assert "完成度：-5%" in joined and "完成度精确：0.0%" in joined
+    assert "金额：1250000" in joined, "非百分比数值不受影响"
+
+    joined_html = "".join(parser.parse_blocks(xlsx.read_bytes())[0])
+    assert "<td>45%</td>" in joined_html
+    assert "<td>0.45</td>" not in joined_html, "两出口都不残留原始数值形态"
+
+
+def test_excel_long_table_windowed_with_repeated_header(tmp_path):
+    """长表按 chunk_rows 窗口切多块、每窗重复 caption+表头（parse_blocks 契约）。
+
+    此前 table_open 不在窗口边界收口，超大表聚成单个巨型块——下游按块
+    聚合不拆原子，embedding 上限风险。
+    """
+    from novamind.engines.document.integrations.deepdoc.parsers.excel import (
+        RAGFlowExcelParser,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "大表"
+    ws.append(["订单号", "金额"])
+    for i in range(300):
+        ws.append([f"ORD-{i:03d}", 100 + i])
+    xlsx = tmp_path / "big.xlsx"
+    wb.save(xlsx)
+
+    blocks, _images = RAGFlowExcelParser().parse_blocks(xlsx.read_bytes())
+    table_blocks = [b for b in blocks if b.startswith("<table>")]
+    assert len(table_blocks) >= 2, "300 行应切出多个窗口块"
+    for block in table_blocks:
+        assert "<th>订单号</th>" in block, "每窗都应重复表头"
+    joined = "\n".join(table_blocks)
+    assert "ORD-000" in joined and "ORD-299" in joined, "首尾行都不丢"
+    assert joined.count("ORD-") == 300, "行数完整"
+
+
+def test_excel_float_repr_noise_cleaned(tmp_path):
+    """浮点 repr 噪音清理：952.8499999999999 → "952.85"（对齐 General 显示）。
+
+    二进制浮点尾差直接进检索产物是噪音；极小值回退 str() 诚实暴露不归零。
+    """
+    from novamind.engines.document.integrations.deepdoc.parsers.excel import (
+        RAGFlowExcelParser,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["项目", "净额"])
+    ws.append(["甲", 1003 * (1 - 0.05)])  # 952.8499999999999
+    ws.append(["乙", 1 / 3])  # 0.3333333333333333
+    ws.append(["丙", 1e-13])  # 超小值
+    xlsx = tmp_path / "float.xlsx"
+    wb.save(xlsx)
+
+    joined = "\n".join(RAGFlowExcelParser()(xlsx.read_bytes()))
+    assert "净额：952.85" in joined
+    assert "9528499999999999" not in joined and "9499999999999" not in joined
+    assert "0.3333333333333333" not in joined
+    assert "1e-13" in joined, "极小值不塌缩为 0"
+
+
 # ---------- DOCX 夹具 ----------
 
 def _build_complex_docx(path: Path) -> None:
