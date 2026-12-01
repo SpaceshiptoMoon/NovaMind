@@ -29,9 +29,17 @@ REFERENCE_ENTRY_HEAD_PATTERN = re.compile(r"^\[\d{1,3}\]")
 class UpDownConcatMerger:
     """Adapted from RAGFlow deepdoc/parser/pdf_parser.py paragraph concat logic."""
 
+    # tokenizer/tag 结果缓存：dfs 同一个 up 框会被反复与多个 down 候选配对，
+    # 每次 _updown_concat_features 都调 tokenize（jieba Python 级，慢）——
+    # 同一段 6 字符切片在多次配对中重复出现，缓存消除 90%+ 的 tokenizer 调用。
+    _tok_cache: dict[str, list[str]]
+    _tag_cache: dict[str, str]
+
     def __init__(self):
         """初始化合并器；xgb 模型引用惰性绑定。"""
         self._model = None
+        self._tok_cache = {}
+        self._tag_cache = {}
 
     def model_status(self) -> dict[str, Any]:
         """查询段落合并模型可用性状态（路径/缺失项）。"""
@@ -181,12 +189,12 @@ class UpDownConcatMerger:
         length = 6
         up_text = up.get("text", "") or ""
         down_text = down.get("text", "") or ""
-        tks_down = rag_tokenizer.tokenize(down_text[:length]).split()
-        tks_up = rag_tokenizer.tokenize(up_text[-length:]).split()
+        tks_down = self._cached_tokenize(down_text[:length])
+        tks_up = self._cached_tokenize(up_text[-length:])
         up_tail = up_text[-length:].strip()
         down_head = down_text[:length].strip()
         joiner = " " if up_tail and down_head and re.match(r"[a-zA-Z0-9]+", up_tail[-1] + down_head[0]) else ""
-        tks_all = rag_tokenizer.tokenize(up_tail + joiner + down_head).split()
+        tks_all = self._cached_tokenize(up_tail + joiner + down_head)
         up_layout = up.get("layout_type", "") or ""
         down_layout = down.get("layout_type", "") or ""
         return [
@@ -220,9 +228,21 @@ class UpDownConcatMerger:
             tks_down[-1] == tks_up[-1] if tks_down and tks_up else False,
             max(int(down.get("in_row", 0)), int(up.get("in_row", 0))),
             abs(int(down.get("in_row", 0)) - int(up.get("in_row", 0))),
-            len(tks_down) == 1 and rag_tokenizer.tag(tks_down[0]).find("n") >= 0,
-            len(tks_up) == 1 and rag_tokenizer.tag(tks_up[0]).find("n") >= 0,
+            len(tks_down) == 1 and self._cached_tag(tks_down[0]).find("n") >= 0,
+            len(tks_up) == 1 and self._cached_tag(tks_up[0]).find("n") >= 0,
         ]
+
+    def _cached_tokenize(self, text: str) -> list[str]:
+        """tokenize 结果按输入缓存（同文本不重复调 jieba）。"""
+        if text not in self._tok_cache:
+            self._tok_cache[text] = rag_tokenizer.tokenize(text).split()
+        return self._tok_cache[text]
+
+    def _cached_tag(self, token: str) -> str:
+        """tag 结果按 token 缓存。"""
+        if token not in self._tag_cache:
+            self._tag_cache[token] = rag_tokenizer.tag(token)
+        return self._tag_cache[token]
 
     def _xgb_merge(self, boxes: Sequence[Any], model) -> list[Any]:
         """xgboost 路径：页码清理 → 排序 → in_row 标注 → 模型逐对裁决合并。"""
