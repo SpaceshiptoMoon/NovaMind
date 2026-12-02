@@ -35,9 +35,8 @@
 
 ### DeepDoc
 
-- [`deepdoc/deepdoc-integration.md`](./deepdoc/deepdoc-integration.md)：DeepDoc 集成说明
-- [`deepdoc/deepdoc-acceptance-checklist.md`](./deepdoc/deepdoc-acceptance-checklist.md)：DeepDoc 验收清单
-- [`deepdoc/ragflow-deepdoc-analysis.md`](./deepdoc/ragflow-deepdoc-analysis.md)：RAGFlow DeepDoc 深度解析与 NovaMind 对比（2026-07 时点调研，历史文档）
+- [`deepdoc/deepdoc-integration.md`](./deepdoc/deepdoc-integration.md)：DeepDoc 集成说明（2026-12 已对齐单策略 PDF/23 格式/容器递归/全格式修复批次；文末含验收证据节）
+- [`deepdoc/ragflow-deepdoc-analysis.md`](./deepdoc/ragflow-deepdoc-analysis.md)：RAGFlow DeepDoc 深度解析与 NovaMind 对比（2026-07 时点调研，历史文档；对比表 NovaMind 侧已过时）
 
 ### 平台级架构
 
@@ -68,10 +67,9 @@
 
 以下目录更多用于保留研发背景，不建议作为首次阅读入口：
 
-- `handover/`：阶段性交接记录（[`cache-optimization-handover-2026-11-14.md`](./handover/cache-optimization-handover-2026-11-14.md) 在 handover/ 根目录，本批次已全部完成落地；其余已归档至 [`handover/historical/`](./handover/historical/)），入口见 [`handover/README.md`](./handover/README.md)
-- `plans/`：重构、清理和执行计划，入口见 [`plans/README.md`](./plans/README.md)，并已分为 `active/` 与 `historical/`
-- `superpowers/`：专项实验与方案草稿
-- `knowledge-space/process/`：知识模块重组和改造过程文档
+- `handover/`：阶段性交接记录（根目录不保留未归档交接；全部已归档至 [`handover/historical/`](./handover/historical/)，其中缓存优化的键/TTL 速查表已提炼至 [`knowledge-space/current/knowledge-architecture-navigation.md`](./knowledge-space/current/knowledge-architecture-navigation.md)），入口见 [`handover/README.md`](./handover/README.md)
+- `plans/`：重构、清理和执行计划，入口见 [`plans/README.md`](./plans/README.md)，分为 `active/`（当前为空）与 `historical/`（2026-12 整理后重复变体已合并为存根，原 `superpowers/` 专项亦并入其中）
+- `knowledge-space/process/`：知识模块重组和改造过程文档（重组三部曲已合并为 `knowledge-reorg-record.md`）
 
 如果你需要追溯设计演进、评估历史决策，或者接手某一项尚未完成的工作，再进入这些目录会更合适。
 

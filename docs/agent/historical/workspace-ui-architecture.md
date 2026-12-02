@@ -3,7 +3,7 @@
 > **[已归档]** 本文描述的能力已于 2026-11-15 工作台剥离中整体移除，代码现状见 [workbench-stripdown-and-knowledge-service-pivot.md](../../workbench-stripdown-and-knowledge-service-pivot.md)；本文仅作设计决策的历史存档保留。
 
 > 状态：**已失效**（成文时自标"当前有效，2026-11-11 核对源码"，但所述前端已随 2026-11-15 工作台剥离整体删除）。描述 2026-11 工作台 UI 两轮收敛与「单聊 / 协作对话」入口统一之后的前端结构，以及配套的后端会话端点。
-> 取代：[`group-chat-frontend-design.md`](./group-chat-frontend-design.md) 中的入口、路由、组件布局三节（该文保留为历史方案）。
+> 取代：group-chat-frontend-design.md 中的入口、路由、组件布局三节（该文未随剥离归档，已不在仓库中）。
 > 配套：群聊数据模型与编排见 [`group-chat-multi-agent-design.md`](./group-chat-multi-agent-design.md)；本地工作区见 [`local-workspace-runner-design.md`](./local-workspace-runner-design.md)。
 > 设计语言：Neutral Minimal，token 唯一权威是 `frontend/src/assets/base.css`，改色须 light / dark 成对改。
 

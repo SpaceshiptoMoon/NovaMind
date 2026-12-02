@@ -8,26 +8,34 @@
 - 描述较早期的目标结构、命名或兼容层策略
 - 对理解历史决策有帮助，但不适合作为当前实现状态的直接依据
 
+2026-12-03 文档整理：重复变体已合并为存根（原文件见 git 历史），原 `docs/superpowers/` 目录（2 plans + 1 spec，均已完结）并入本目录。
+
 ## 当前文档
 
-- [`knowledge-reorg-commit-checklist.md`](./knowledge-reorg-commit-checklist.md)：知识重组的暂存与提交清单
-- [`knowledge-reorg-commit-messages.md`](./knowledge-reorg-commit-messages.md)：建议提交信息
-- [`backend-shared-knowledge-restructure-finalization.md`](./backend-shared-knowledge-restructure-finalization.md)：共享知识结构最终说明
-- [`refactoring-plan-readable-summary.md`](./refactoring-plan-readable-summary.md)：更早期文档处理重构计划的可读摘要
-- [`refactoring-plan.md`](./refactoring-plan.md)：更完整的早期历史计划原文
-- [`repository-structure-cleanup-plan.md`](./repository-structure-cleanup-plan.md)：仓库结构清理整体方向（已完成，结论吸收进 CLAUDE.md 与导航文档）
-- [`repository-structure-cleanup-implementation.md`](./repository-structure-cleanup-implementation.md)：清理实施指南
-- [`repository-structure-cleanup-execution-plan.md`](./repository-structure-cleanup-execution-plan.md)：按批次展开的清理执行计划
-- [`repository-structure-cleanup-thorough-implementation.md`](./repository-structure-cleanup-thorough-implementation.md)：更彻底的清理版本
+### 合并存根（原多篇压缩为一篇）
+
+- [`repository-structure-cleanup-summary.md`](./repository-structure-cleanup-summary.md)：仓库结构清理（原四篇合并——方向/执行/实施/彻底版；已完成，三分类法与 compat 文档化原则沉淀于此）
+- [`REFACTOR-ragflow-style-record.md`](./REFACTOR-ragflow-style-record.md)：ragflow 务实单体风格迁移记录（原 migration + round2 两篇合并；✅ 2026-09-21 完成，ADR-1..8 原文保留；R1-R6 规则权威在 backend/AGENTS.md §import 依赖规则）
+- [`agent-plans-invalidated-2026-11-15.md`](./agent-plans-invalidated-2026-11-15.md)：Agent 能力三计划失效存根（原 enhancement/pluggable/mem0 三篇合并；随 2026-11-15 工作台剥离失效，mem0 PoC 实测结论保留）
+- [`frontend-development-plan-2026-07.md`](./frontend-development-plan-2026-07.md)：前端开发计划存根（原 461 行正文因编码损坏不可还原，存根保留审计结论与技术决策表）
+
+### 单篇计划/记录
+
+- [`refactoring-plan.md`](./refactoring-plan.md)：2026-07 文档处理管道重构计划原文（三层模型、Markdown 统一桥梁的决策记录）
+- [`refactoring-plan-readable-summary.md`](./refactoring-plan-readable-summary.md)：上篇的指定优先阅读摘要
+- [`REFACTOR-qa-rag-pipeline.md`](./REFACTOR-qa-rag-pipeline.md)：QA 检索增强问答管道重构（已实施；QA 对话面已清退，作架构史保留）
+- [`2026-10-07-workspace-unification-plan.md`](./2026-10-07-workspace-unification-plan.md)：工作台统一重构方案（统一对话面已随剥离移除；§5 开源架构调研仍有参考价值）
+- [`engine-restructure-6x-revert-and-reorganize.md`](./engine-restructure-6x-revert-and-reorganize.md)：引擎抽库方案变更与 6x 批次执行记录（engines/ 分层已落地；文末四条关键教训永久有效；架构图为端口化时代快照）
 - [`fix-upload-chunk-media-issues-2026-07.md`](./fix-upload-chunk-media-issues-2026-07.md)：上传 500 / 分块分页 / ASR 路径 / VLM 降级 / 坐标泄漏修复记录（2026-07，已全部修复）
-- [`frontend-development-plan-2026-07.md`](./frontend-development-plan-2026-07.md)：前端开发计划（2026-07）
-- [`REFACTOR-ragflow-style-migration.md`](./REFACTOR-ragflow-style-migration.md)：ragflow 务实单体风格迁移方案（✅ 2026-09-21 批次 0-6 全部合并 main，R1-R6 生效；详版规则见 backend/CLAUDE.md §import 依赖规则）
-- [`REFACTOR-ragflow-style-alignment-round2.md`](./REFACTOR-ragflow-style-alignment-round2.md)：第二轮 ragflow 对齐（✅ 2026-09-21 全部批次完成；第三轮仪式清除未单独成文）
-- [`engine-restructure-6x-revert-and-reorganize.md`](./engine-restructure-6x-revert-and-reorganize.md)：引擎抽库方案变更与 6x 批次执行记录（engines/ 目录分层已落地）
-- [`REFACTOR-qa-rag-pipeline.md`](./REFACTOR-qa-rag-pipeline.md)：QA 检索增强问答管道重构（已实施，作架构记录保留）
-- [`knowledge-operations-loop-plan.md`](./knowledge-operations-loop-plan.md)：知识运营闭环开发计划（✅ 2026-10-02 八批次全部完成——O1/O2/A1/A2/B1/B2/C/D + 前端批次；当前事实见 [`../../knowledge-space/current/kb-ops-loop-summary.md`](../../knowledge-space/current/kb-ops-loop-summary.md)）
-- [`agent-capability-enhancement-plan.md`](./agent-capability-enhancement-plan.md) / [`agent-capability-pluggable-plan.md`](./agent-capability-pluggable-plan.md) / [`agent-mem0-integration-plan.md`](./agent-mem0-integration-plan.md)：Agent 能力增强/可插拔化/Mem0 集成（2026-11-15 agent 工作台整体剥离后失效归档）
-- [`2026-10-07-workspace-unification-plan.md`](./2026-10-07-workspace-unification-plan.md)：工作台统一重构方案（其统一对话面已随 2026-11-15 剥离移除）
+- [`knowledge-operations-loop-plan.md`](./knowledge-operations-loop-plan.md)：知识运营闭环计划存根（✅ 2026-10-02 八批次全部完成；保留「O1 落地修正」差异记录；当前事实见 [`../../knowledge-space/current/kb-ops-loop-summary.md`](../../knowledge-space/current/kb-ops-loop-summary.md)）
+- [`backend-shared-knowledge-restructure-finalization.md`](./backend-shared-knowledge-restructure-finalization.md)：shared/knowledge 终态存根（该终态后被 engines/document 二次重构取代）
+- [`knowledge-reorg-commit-checklist.md`](./knowledge-reorg-commit-checklist.md)：知识重组提交清单存根（迁移已完成；记录见 [`../../knowledge-space/process/knowledge-reorg-record.md`](../../knowledge-space/process/knowledge-reorg-record.md)；原 commit-messages 篇已删除，git log 即权威）
+
+### 自 superpowers/ 并入（已完结专项）
+
+- [`2026-07-10-deepdoc-source-port.md`](./2026-07-10-deepdoc-source-port.md)：DeepDoc 上游源码移植计划（✅ 完成；vendored 位置现属 `engines/document/integrations/deepdoc/`）
+- [`2026-08-26-system-rbac.md`](./2026-08-26-system-rbac.md)：系统级 RBAC 实施计划存根（✅ 2026-10-07 实施合并；任务级细节见 git 历史）
+- [`2026-08-26-system-rbac-design.md`](./2026-08-26-system-rbac-design.md)：RBAC 设计定稿（§10 资源级 RBAC 通用化等后续议题仍有效；现行权威见 [`../../permission-architecture.md`](../../permission-architecture.md)）
 
 ## 使用约定
 
