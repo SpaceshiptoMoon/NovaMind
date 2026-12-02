@@ -777,6 +777,7 @@ async def generate_questions_for_chunks(
     user_id: int | None = None,
     session: AsyncSession | None = None,
     model_config_port: ModelConfigService | None = None,
+    contexts: list[str | None] | None = None,
 ) -> tuple:
     """
     为所有分块生成假设问题，并生成问题向量
@@ -831,8 +832,12 @@ async def generate_questions_for_chunks(
     )
     qg_service = QuestionGenerationService(llm_client=llm_client, config=engine_config)
 
-    # generate_questions_batch 接受 List[Tuple[str, Optional[str]]] 格式
-    chunk_tuples = [(chunk, document_title) for chunk in chunks]
+    # generate_questions_batch 接受 (content, title, context) 三元组格式
+    # （context=表格元数据上下文，None 兼容旧形态）
+    chunk_tuples = [
+        (chunk, document_title, (contexts[i] if contexts and i < len(contexts) else None))
+        for i, chunk in enumerate(chunks)
+    ]
     batch_results, qg_stats = await qg_service.generate_questions_batch(
         chunks=chunk_tuples,
     )
@@ -1236,8 +1241,20 @@ async def run_post_parse_tail(inputs: TailInputs) -> dict[str, Any]:
         chunk["question_embeddings"] = []
     if should_generate:
         try:
+            qg_chunks = [es_chunks[i]["content"] for i in qg_positions]
+            # 表格块构建结构化上下文（sheet/分片覆盖/列类型/聚合标注），
+            # 约束 LLM 只对分片覆盖范围提问，不生成越界聚合问题
+            try:
+                from novamind.engines.document.integrations.deepdoc.parsers.excel import (
+                    RAGFlowExcelParser,
+                )
+
+                qg_contexts = RAGFlowExcelParser.build_table_context(qg_chunks)
+            except Exception:
+                qg_contexts = [None] * len(qg_chunks)
             questions_list, question_embeddings_list, qg_stats = await generate_questions_for_chunks(
-                chunks=[es_chunks[i]["content"] for i in qg_positions],
+                chunks=qg_chunks,
+                contexts=qg_contexts,
                 document_title=document.filename,
                 kb_config=pipeline_config,
                 embedding_config=embedding_config,

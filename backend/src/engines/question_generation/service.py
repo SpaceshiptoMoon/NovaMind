@@ -58,6 +58,20 @@ MAX_BATCH_ATTEMPTS = 3
 EMPTY_RESPONSE_MAX_TOKENS_SCALE = 0.5
 
 
+def _format_context_block(context: str | None) -> str:
+    """结构化上下文 → 提示词区段（含标界头与尾部空行；空上下文返回空串）。"""
+    if not context or not context.strip():
+        return ""
+    return f"[表格上下文]\n{context.strip()}\n\n"
+
+
+def _normalize_chunk_item(item: tuple) -> tuple[str, str | None, str | None]:
+    """chunk 元组归一化为 (content, title, context)；兼容旧 2 元组调用方。"""
+    if len(item) >= 3:
+        return item[0], item[1], item[2]
+    return item[0], item[1], None
+
+
 @dataclass
 class BatchGenerationStats:
     """批量生成的批次级统计，供节点 metrics 透出降级覆盖信息。
@@ -131,6 +145,7 @@ class QuestionGenerationService:
         chunk_content: str,
         document_title: str | None = None,
         raise_on_error: bool = False,
+        context: str | None = None,
     ) -> list[GeneratedQuestion]:
         """
         为单个分块生成假设问题
@@ -139,6 +154,7 @@ class QuestionGenerationService:
             chunk_content: 分块内容
             document_title: 文档标题（可选，用于提供上下文）
             raise_on_error: 是否在错误时抛出异常
+            context: 结构化上下文块（如表格元数据区段，可选）
 
         Returns:
             生成的问题列表
@@ -156,7 +172,7 @@ class QuestionGenerationService:
             llm_client = self.llm_client
 
             # 构建提示词
-            prompt = self._build_prompt(chunk_content, document_title)
+            prompt = self._build_prompt(chunk_content, document_title, context)
 
             # 获取 LLM 配置参数，约束上限确保输出稳定。
             # 上限 8192（schema 允许的最大值）：thinking 模型（qwen3.8 系列）的
@@ -216,7 +232,7 @@ class QuestionGenerationService:
 
     async def generate_questions_batch(
         self,
-        chunks: list[tuple[str, str | None]],
+        chunks: list[tuple[str, str | None]] | list[tuple[str, str | None, str | None]],
         raise_on_error: bool = False,
         batch_size: int = 3,
         max_concurrent_batches: int = 4,
@@ -238,7 +254,9 @@ class QuestionGenerationService:
         3. 留空：逐块降级也失败的 chunk 保持空列表，由 metrics 记录批次失败数。
 
         Args:
-            chunks: 分块列表，每个元素是 (content, title) 元组
+            chunks: 分块列表，每个元素是 (content, title) 或
+                (content, title, context) 元组（context 为结构化上下文块，
+                如表格元数据；旧 2 元组兼容，context 视为 None）
             raise_on_error: 是否在错误时抛出异常
             batch_size: 每次 LLM 调用包含的 chunk 数量
             max_concurrent_batches: 批间并发上限
@@ -248,6 +266,9 @@ class QuestionGenerationService:
         """
         if not chunks:
             return [], BatchGenerationStats()
+
+        # 归一化为 (content, title, context)：旧 2 元组调用方 context=None
+        chunks = [_normalize_chunk_item(item) for item in chunks]
 
         llm_client = self.llm_client
         llm_config = self.config
@@ -347,7 +368,7 @@ class QuestionGenerationService:
     async def _degrade_to_single_chunks(
         self,
         llm_client: BaseLLM,
-        batch: list[tuple[str, str | None]],
+        batch: list[tuple[str, str | None, str | None]],
         temperature: float,
         top_p: float,
         max_tokens: int,
@@ -359,16 +380,19 @@ class QuestionGenerationService:
 
         Args:
             llm_client: LLM 客户端。
-            batch: 该批的 (content, title) 元组列表。
+            batch: 该批的 (content, title, context) 元组列表。
             temperature/top_p/max_tokens: 生成参数（沿用批内配置）。
 
         Returns:
             与 batch 等长的问题列表；失败的 chunk 为空列表。
         """
         results: list[list[GeneratedQuestion]] = []
-        for content, _title in batch:
+        for content, _title, context in (
+            _normalize_chunk_item(item) for item in batch
+        ):
             questions = await self._generate_single_with_retry(
                 llm_client, content, temperature, top_p, max_tokens,
+                context=context,
             )
             results.append(questions)
         return results
@@ -380,6 +404,7 @@ class QuestionGenerationService:
         temperature: float,
         top_p: float,
         max_tokens: int,
+        context: str | None = None,
     ) -> list[GeneratedQuestion]:
         """单 chunk 生成 + 解析重试；全部失败返回空列表（不抛异常）。
 
@@ -387,6 +412,7 @@ class QuestionGenerationService:
             llm_client: LLM 客户端。
             chunk_content: 分块内容。
             temperature/top_p/max_tokens: 生成参数。
+            context: 结构化上下文块（可选）。
 
         Returns:
             问题列表；持续失败为空列表。
@@ -395,7 +421,7 @@ class QuestionGenerationService:
             try:
                 response = await asyncio.wait_for(
                     llm_client.generate_text(
-                        prompt=self._build_prompt(chunk_content),
+                        prompt=self._build_prompt(chunk_content, context=context),
                         max_tokens=max_tokens,
                         temperature=temperature,
                         top_p=top_p,
@@ -427,7 +453,7 @@ class QuestionGenerationService:
     async def _generate_batch_questions(
         self,
         llm_client: BaseLLM,
-        batch: list[tuple[str, str | None]],
+        batch: list[tuple[str, str | None]] | list[tuple[str, str | None, str | None]],
         temperature: float,
         top_p: float,
         max_tokens: int,
@@ -441,6 +467,7 @@ class QuestionGenerationService:
             (每 chunk 的问题列表, 批次信号 dict)；全部轮次解析为空时返回
             空 placeholder 列表（非 None），由调用方触发逐块降级。
         """
+        batch = [_normalize_chunk_item(item) for item in batch]
         prompt = self._build_batch_prompt(batch)
         self.logger.info(
             "批量问题生成：开始调用 LLM",
@@ -520,16 +547,19 @@ class QuestionGenerationService:
 
     def _build_batch_prompt(
         self,
-        batch: list[tuple[str, str | None]],
+        batch: list[tuple[str, str | None]] | list[tuple[str, str | None, str | None]],
     ) -> str:
         """为多个 chunk 构建合并的提示词"""
         count = self.config.max_questions_per_chunk
         sections = []
-        for i, (content, _) in enumerate(batch):
+        for i, (content, _title, context) in (
+            (_i, _normalize_chunk_item(item)) for _i, item in enumerate(batch)
+        ):
             # 截取前 3000 字符，与单块降级路径（_build_prompt）同上限——
             # 超 1000 字符的分块尾部信息点也能进问题（1000 上限曾造成
             # 「批量生成的覆盖面反而比逐块降级更窄」的质量倒挂）
-            sections.append(f"### 分块 {i + 1}\n{content[:3000]}")
+            context_block = _format_context_block(context)
+            sections.append(f"### 分块 {i + 1}\n{context_block}{content[:3000]}")
 
         chunks_text = "\n\n".join(sections)
 
@@ -537,10 +567,13 @@ class QuestionGenerationService:
 
 要求：
 1. 问题必须且只能基于对应分块中实际出现的文字信息，禁止使用分块内容之外的信息
-2. 问题应该覆盖分块的核心信息点
-3. 问题应该是用户真实可能提出的查询
-4. 问题表述要清晰、简洁
-5. 只输出 JSON，不要输出任何其他文字
+2. 若分块带 [表格上下文]，以其为准理解该分片的覆盖边界（行/键值范围）与列类型：
+   只针对覆盖范围内的行提问，禁止对整表范围生成聚合类问题（如全表求和/总数）
+3. 上下文中的单位与列类型应体现在问题表述里（如金额带「万元」、日期问具体区间）
+4. 问题应该覆盖分块的核心信息点
+5. 问题应该是用户真实可能提出的查询
+6. 问题表述要清晰、简洁
+7. 只输出 JSON，不要输出任何其他文字
 
 输出格式：
 {{"chunks": [{{"questions": [{{"question": "问题内容", "category": "factual"}}]}}]}}
@@ -601,6 +634,7 @@ category 可选值: factual(事实性), conceptual(概念性), procedural(操作
         self,
         chunk_content: str,
         document_title: str | None = None,
+        context: str | None = None,
     ) -> str:
         """
         构建提示词
@@ -610,13 +644,22 @@ category 可选值: factual(事实性), conceptual(概念性), procedural(操作
         Args:
             chunk_content: 分块内容
             document_title: 文档标题
+            context: 结构化上下文块（如表格元数据，含头尾标界的完整区段；
+                None/空串表示无上下文——模板槽位渲染为空段，自定义模板
+                无槽位时前置于正文）
 
         Returns:
             构建好的提示词
         """
+        context_block = _format_context_block(context)
         # 获取模板（用户自定义模板使用 .format()，默认模板使用 PromptManager）
         if self.config.prompt_template:
             template = self.config.prompt_template
+            if "{{context}}" in template:
+                template = template.replace("{{context}}", context_block)
+            elif context_block:
+                # 自定义模板无槽位时前置于正文（不静默丢弃上下文）
+                template = context_block + template
             prompt = template.replace("{{content}}", chunk_content[:3000])
             prompt = prompt.replace("{{count}}", str(self.config.max_questions_per_chunk))
         else:
@@ -624,6 +667,7 @@ category 可选值: factual(事实性), conceptual(概念性), procedural(操作
                 "kb_default_question",
                 content=chunk_content[:3000],
                 count=str(self.config.max_questions_per_chunk),
+                context=context_block,
             )
 
         # 注意：不再注入文档标题到提示词中

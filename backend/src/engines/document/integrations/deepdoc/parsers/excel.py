@@ -1016,6 +1016,144 @@ class RAGFlowExcelParser:
         """XML 标签去命名空间：'{ns}sheet' → 'sheet'。"""
         return tag.rsplit("}", 1)[-1]
 
+    # 块内联批注（格尾 [note(作者): 文本]）——列类型采样时剥除，避免把
+    # 批注词当列值参与类型投票
+    _NOTE_INLINE_RE = re.compile(r"\[note\([^)]*\):[^\]]*\]")
+    _CAPTION_ROW_RE = re.compile(r"<tr>(.*?)</tr>", re.S)
+    _CELL_RE = re.compile(r"<t[hd]>(.*?)</t[hd]>", re.S)
+
+    @classmethod
+    def build_table_context(cls, blocks: list[str]) -> list[str | None]:
+        """表格块 → 假设问题生成的结构化上下文（每块一段，非表格块为 None）。
+
+        从机器生成的块串反解（caption 形态稳定）：sheet/区域/标题/单位、
+        本片覆盖（数据行数 + 首列键值范围）、列类型签名（数值/日期/文本
+        投票，采样前 50 行）、日期范围、聚合与批注/图片标注。用途：caption
+        里的区域是**整岛范围**，LLM 无分片信息会生成越界聚合问题（全表
+        求和）或指向不在本块的行——上下文显式约束提问边界。
+
+        Args:
+            blocks: parse_blocks 产出的块串列表（HTML 表格块/文本块混排）。
+
+        Returns:
+            与 blocks 等长的上下文串列表；非表格块为 None。
+        """
+        from html import unescape
+
+        from novamind.engines.document.integrations.deepdoc.parsers import (
+            excel_layout as layout,
+        )
+
+        def _cells(row_html: str) -> list[str]:
+            cells = []
+            for raw in cls._CELL_RE.findall(row_html):
+                text = unescape(re.sub(r"<[^>]+>", "", raw)).strip()
+                text = cls._NOTE_INLINE_RE.sub("", text).strip()
+                # 渲染层给聚合行首格打的 [小计] 标记是标注不是数据
+                text = re.sub(r"^\[小计\]\s*", "", text).strip()
+                cells.append(text)
+            return cells
+
+        def _type_label(counter: dict[str, int]) -> str:
+            total = sum(counter.values())
+            if not total:
+                return "文本"
+            if counter["n"] / total >= 0.6:
+                return "数值"
+            if counter["d"] / total >= 0.6:
+                return "日期"
+            return "文本"
+
+        out: list[str | None] = []
+        for block in blocks:
+            text = block or ""
+            cap_match = re.search(r"<caption>(.*?)</caption>", text, re.S)
+            if "<table" not in text or not cap_match:
+                out.append(None)
+                continue
+            caption = unescape(cap_match.group(1)).strip()
+            # caption 形态：{标题前缀｜}{sheet}!{区域}{（单位：x）}{标注}；
+            # 标题内可能含｜，从右侧切一次（sheet!区域段必不含｜）
+            title_part, sep, loc_part = caption.rpartition("｜")
+            if not sep or "!" not in loc_part:
+                loc_part, title_part = caption, ""
+            sheet_name = loc_part.split("!")[0].strip()
+            region_m = re.search(r"!([A-Za-z]+\d+:[A-Za-z]+\d+)", loc_part)
+            region = region_m.group(1) if region_m else ""
+            unit_m = re.search(r"（单位：([^）]*)）", loc_part)
+            unit = unit_m.group(1) if unit_m else ""
+
+            rows = cls._CAPTION_ROW_RE.findall(text)
+            data_rows = rows[1:] if rows else []  # 首行恒为注入的表头行
+            header_cells = _cells(rows[0]) if rows else []
+            n_cols = len(header_cells) or max(
+                (len(_cells(r)) for r in data_rows[:5]), default=0
+            )
+            counters: list[dict[str, int]] = [
+                {"n": 0, "d": 0, "s": 0} for _ in range(n_cols)
+            ]
+            date_values: dict[int, list[str]] = {}
+            first_cell = last_cell = ""
+            for r_index, row_html in enumerate(data_rows[:50]):
+                cells = _cells(row_html)
+                if cells:
+                    if r_index == 0:
+                        first_cell = cells[0]
+                    last_cell = cells[0]
+                for ci, cell in enumerate(cells[:n_cols]):
+                    if not cell:
+                        continue
+                    sig = layout._type_sig(cell)
+                    if sig:
+                        counters[ci][sig] += 1
+                        if sig == "d":
+                            date_values.setdefault(ci, []).append(cell)
+
+            col_parts: list[str] = []
+            date_range = ""
+            for ci in range(min(n_cols, 12)):
+                name = header_cells[ci] if ci < len(header_cells) else f"列{ci + 1}"
+                label = _type_label(counters[ci]) if ci < len(counters) else "文本"
+                col_parts.append(f"{name or '列' + str(ci + 1)}:{label}")
+                if label == "日期" and ci in date_values and not date_range:
+                    values = sorted(set(date_values[ci]))
+                    if values:
+                        date_range = f"{values[0]} ~ {values[-1]}"
+            if n_cols > 12:
+                col_parts.append("…")
+
+            head = f"sheet={sheet_name or '未知'}"
+            if region:
+                head += f"; 区域={region}"
+            if title_part.strip():
+                head += f"; 标题={title_part.strip()}"
+            if unit:
+                head += f"; 单位={unit}"
+            lines = [head]
+            coverage = f"本片={len(data_rows)}行"
+            if first_cell and first_cell != last_cell:
+                coverage += f"；首列键值: {first_cell} ~ {last_cell}"
+            elif first_cell:
+                coverage += f"；首列键值: {first_cell}"
+            lines.append(coverage)
+            if col_parts:
+                col_line = "列类型=" + ", ".join(col_parts)
+                if date_range:
+                    col_line += f"; 日期范围={date_range}"
+                lines.append(col_line)
+            markers = []
+            if "[小计]" in text:
+                markers.append("含聚合行（[小计]）")
+            note_count = text.count("[note(")
+            if note_count:
+                markers.append(f"含{note_count}条批注")
+            if "__FIGURE_URL__" in text:
+                markers.append("含图片占位")
+            if markers:
+                lines.append("标注=" + "；".join(markers))
+            out.append("\n".join(lines))
+        return out
+
     @staticmethod
     def _is_decodable_image(data: bytes) -> bool:
         """图片 bytes 是否可被 Pillow 解码（EMF/WMF/SVG 均不可）。"""

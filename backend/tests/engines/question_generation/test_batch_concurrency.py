@@ -57,7 +57,7 @@ def _mock_batch_generation(service, *, batch_delay_s: float = 0.0, delay_probe=N
             [
                 type("GQ", (), {"index": 0, "question": f"q-{content.split('-')[1]}", "category": None})
             ]
-            for (content, _) in batch
+            for (content, _, *_) in batch
         ], {}
 
     service._generate_batch_questions = fake_generate_batch_questions
@@ -115,7 +115,7 @@ async def test_degrade_semantics_preserved_under_concurrency():
     async def fake_degrade(llm_client, batch, temperature, top_p, max_tokens):
         # 降级按 chunk 内容标记回填，前 3 块救回、其余留空
         out = []
-        for i, (content, _) in enumerate(batch):
+        for i, (content, _, *_) in enumerate(batch):
             idx = int(content.split("-")[1])
             if idx % 2 == 0:
                 from novamind.engines.question_generation.service import GeneratedQuestion

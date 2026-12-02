@@ -51,14 +51,19 @@ TEMPLATES = {
         "Requirements:\n"
         "1. Questions must be based ONLY on information actually present in the Document Content below — "
         "never use entities (names, places, organizations) not mentioned in the document\n"
-        "2. Questions should cover the core information points of the document\n"
-        "3. Questions should be ones that real users would actually ask\n"
-        "4. Questions should be clear and concise\n"
-        "5. Output JSON array only — no other text, markers, or explanations\n\n"
+        "2. If a Table Context block is provided, treat it as authoritative for this fragment's scope: "
+        "only ask about rows/keys within its coverage; never generate whole-table aggregates "
+        "(totals/counts) that the fragment alone cannot answer\n"
+        "3. When Table Context provides units or column types, reflect them in the questions "
+        "(e.g. include the unit with monetary values, ask date ranges for date columns)\n"
+        "4. Questions should cover the core information points of the document\n"
+        "5. Questions should be ones that real users would actually ask\n"
+        "6. Questions should be clear and concise\n"
+        "7. Output JSON array only — no other text, markers, or explanations\n\n"
         "Output format:\n"
         '[{{"question": "Question content", "category": "factual"}}]\n\n'
         "Category options: factual, conceptual, procedural\n\n"
-        "Document content:\n{content}\n\nGenerate {count} questions:"
+        "{context}Document content:\n{content}\n\nGenerate {count} questions:"
     ),
 
     "search_answer": (
