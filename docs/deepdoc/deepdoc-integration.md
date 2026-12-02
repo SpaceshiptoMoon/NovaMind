@@ -9,6 +9,14 @@ document pipeline through `parsing.strategy = "deepdoc"`.
 The current upstream comparison baseline was pulled from RAGFlow commit
 `4060cd144003602dd227d8aab2b1dc1b9d740cdc`.
 
+> Status note (2026-12): RAGFlow upstream has since removed the deepdoc module
+> from its main branch entirely (verified in the 2026-10 OSS landscape
+> research, see `docs/parsing-oss-landscape-2026-10.md` §2.6). Upstream
+> alignment is therefore no longer a viable strategy — this module is now a
+> fully self-owned asset that merely *originated* from that vendored snapshot.
+> `compat/upstream.py` and the snapshot sections below are kept as provenance
+> records, not as an active alignment target.
+
 ## Vendored PDF Parser Architecture (2026-09)
 
 The PDF path used to be a parallel re-implementation of the upstream
@@ -43,14 +51,28 @@ vendor + thin adaptation architecture:
 ## Current Structure
 
 - `core/` — runtime entrypoints (`engine.py`, `runtime_parser.py`,
-  `factory.py`, `capabilities.py`, `models.py`)
+  `factory.py`, `capabilities.py`, `models.py`) plus the parse-result model
+  (`document_model.py`) and the chunk quality gate (`quality.py`)
 - `parsers/` — format parsers (`pdf.py`, `docx.py`, `epub.py`, `excel.py`,
   `ppt.py`, `figure.py`, `text.py`, `txt.py`, `html.py`, `json.py`,
-  `pdf_plain.py`)
+  `eml.py`, `msg.py`, `ofd.py`, `pdf_plain.py`)
+  - `excel_layout.py` — Excel sheet-layout analysis (header detection with
+    quantity-unit evidence gate, multi-island stitching) shared with
+    `excel.py`
+  - `_pdfplumber_sync.py` — synchronous pdfplumber extraction helper for the
+    PDF fusion path
   - `parsers/upstream/` — retained upstream mirrors only (figure_parser,
     html_parser, markdown_parser, utils); the docx/epub/excel/json/ppt/txt
     mirrors were removed in the 2026-09 cleanup because the fork versions
     under `parsers/` are the live implementations
+- module-root helpers — `pdf_layout.py` (column assignment),
+  `pdf_artifacts.py` (table/figure grouping), `page_filter.py`,
+  `updown_concat.py`, `text_concat_model.py`, `formula_recognition.py`,
+  `figure_support.py`, `vision_runtime.py`, `runtime_settings.py` (the
+  single device-probe authority for GPU/CPU policy),
+  `scan_preprocess.py` (scanned-page deskew/zoom preprocessing),
+  `stage_worker_pool.py` (resident process pool isolating CPU-stage formula
+  decoding from GPU artifacts work)
 - `vendor/ragflow/` — verbatim vendored `pdf_parser.py` + idempotent stub layer
 - `diagnostics/`, `compat/`, `vision/` — diagnostics, upstream compat, vision
   runtime
@@ -61,25 +83,17 @@ vendor + thin adaptation architecture:
 
 ## Supported Formats
 
-- `pdf`
-- `docx`
-- `txt`
-- `md`
-- `markdown`
-- `csv`
-- `json`
-- `html`
-- `epub`
-- `xls`
-- `xlsx`
-- `ppt`
-- `pptx`
-- `jpg`
-- `jpeg`
-- `png`
-- `gif`
-- `webp`
-- `bmp`
+23 extensions (see `DeepDocParser.supported_extensions()` in
+`core/runtime_parser.py`):
+
+- Documents: `pdf`, `docx`, `txt`, `md`, `markdown`, `csv`, `json`, `html`,
+  `epub`, `xls`, `xlsx`, `ppt`, `pptx`
+- Images: `jpg`, `jpeg`, `png`, `gif`, `webp`, `bmp`
+- Containers (2026-10-31 container-recursion batch): `zip`, `eml`, `msg`,
+  `ofd` — archives and mail containers are unpacked recursively
+  (`_parse_container_sync`) and each nested member is dispatched to its own
+  format parser; OFD pages route through `parsers/text.py` to
+  `RAGFlowOfdParser`
 
 ## What Is Vendored vs Local
 
@@ -199,20 +213,24 @@ Vision vendoring progress:
 - the fitz-based progressive vision path is folded into the `full` PDF mode
   rather than being a separately selectable standalone parser
 
-Current PDF mode selection:
+Current PDF strategy (single `full` fusion mode):
 
-- `deepdoc_pdf_mode = "full"`: default, the upstream-aligned per-box fusion
-  pipeline (local layout enhancement included)
-- `deepdoc_pdf_mode = "plain"`: closer to RAGFlow `PlainParser`
-- legacy aliases `layout` / `vision` are mapped to `full` inside the runtime
-  parser for old persisted configs
+- `full` is the only PDF mode: the upstream-aligned per-box fusion pipeline
+  (fitz rendering + OCR/layout/TSR when models are present, pdfplumber
+  text-layer enhancement, multi-column ordering, page filtering, artifact
+  extraction)
+- the text-layer-only `plain` mode was removed in the 2026-11 single-strategy
+  convergence (commit `923fa4d8`); pure text-layer extraction that does not
+  need deepdoc goes through the loader's `default` strategy (library readers)
+  instead of this engine. `parsers/pdf_plain.py` remains in the tree as the
+  plain-flow implementation module but is no longer a selectable parser id
+- legacy aliases `layout` / `vision` map to `full` inside the runtime parser
+  for old persisted configs
 - legacy remote parser ids (`pdf_docling` / `pdf_opendataloader` /
   `pdf_paddleocr` / `pdf_somark` / `pdf_tcadp`) are accepted by
   `LegacyDeepDocParserId` in the KB schema and migrated to `full` — the
   remote parser implementations themselves were removed in the 2026-09
   cleanup (schema-level verdict: production was unreachable)
-- the previously listed `pdf_vision` standalone parser id has been folded into
-  the `full` mode
 
 Current vision-mode behavior:
 
@@ -316,8 +334,7 @@ Knowledge-base text documents now choose parsing strategy through:
 {
   "parsing": {
     "strategy": "deepdoc",
-    "deepdoc_parser_id": "pdf_full",
-    "deepdoc_pdf_mode": "full"
+    "deepdoc_parser_id": "pdf_full"
   }
 }
 ```
@@ -348,7 +365,7 @@ The vendored module is no longer tied only to the knowledge-base pipeline.
 - `DeepDocEngine.download_vision_models(group=None)`
 - `DeepDocEngine.download_text_concat_model()`
 - `DeepDocEngine.download_formula_model()`
-- `DeepDocEngine.parse_with_parser_id(parser_id="pdf_plain", ...)`
+- `DeepDocEngine.parse_with_parser_id(parser_id="pdf_full", ...)`
 
 This makes it easier to reuse for upload streams, MinIO downloads, and future
 service-level integrations outside the current document pipeline.
@@ -428,7 +445,6 @@ The standalone module exposes RAGFlow-style parser selection through a small
 factory layer (`core/factory.py`).
 
 - `pdf_full`
-- `pdf_plain`
 - `docx`
 - `epub`
 - `excel`
@@ -439,6 +455,9 @@ factory layer (`core/factory.py`).
 - `markdown`
 - `html`
 - `json`
+
+(11 ids; `pdf_plain` was removed as a selectable spec in the 2026-11
+single-strategy convergence — see "Current PDF strategy" above.)
 
 The historical `pdf_layout` / `pdf_vision` ids are no longer separate specs;
 old values are treated as legacy aliases of `pdf_full` at the KB config layer
@@ -462,6 +481,73 @@ resume product and `engines/resume/` engine were removed in the 2026-11-15
 workbench strip-down); the `refactor` entrypoint and its entity resource
 files are gone, and `SimpleSurnameHelper` compat helpers were removed
 alongside the mirror.
+
+## 2026-11~12 Parsing Quality Hardening
+
+A full-format boundary-test and fix campaign (2026-11-26 through 2026-12-03,
+~25 commits, ending at `a8b38b70`) hardened every format parser. Each fix is
+general-purpose (first-principles criteria, not sample-specific), safe on
+failure, and guarded by regression tests in
+`backend/tests/engines/document/`. Highlights:
+
+- Excel: header over-detection fixed with a quantity-unit evidence gate plus
+  group-header evidence and whole-sheet safety valve (`65274b2b`); percent
+  number-format rendering; float-repr noise cleanup; long-table windowing
+  with repeated headers and a dual close axis (row window + character
+  budget); giant-cell splitting with segment repetition; formula inline
+  rendering; OLE object / threaded-comment / drawing-textbox extraction at
+  the zip level (bypassing openpyxl); hyperlink target rendering; numbering
+  prefixes; pseudo-heading promotion
+- DOCX: OMML math to LaTeX conversion (m:f/sSup/sSub/d/rad), comments /
+  footnotes / endnotes inline, numbering prefixes via numId→abstractNum
+  multi-hop resolution, nested tables, grid-span column fidelity (kept
+  origin-cell repeats; removed an unsafe `id()`-based dedup whose lxml
+  proxy GC address reuse silently skipped cells), giant-cell splitting,
+  pseudo-heading promotion
+- PPT: table type voting with multi-level header detection, giant-cell
+  splitting, semicolon escaping, hyperlink URL rendering, oversized-slide
+  text splitting
+- HTML: form-control noise stripping (`input`/`button`/`textarea`/...),
+  zero-width character stripping, character-count fallback splitting for
+  blocks the tokenizer under-counts
+- JSON: JSONL detection threshold relaxed (first-line-valid-JSON rule
+  tolerates bad lines, `a8b38b70`)
+- PDF: plain mode removal (single `full` strategy), TOC evidence gate,
+  multi-column center correction, scanned-page deskew/zoom preprocessing
+  (`scan_preprocess.py`), stage worker pool for CPU/GPU isolation
+- Tokenizer: full/half-width normalization (`914255a1`)
+
+Execution records live in `docs/parsing-test-matrix.md` (2026-11-30 batch).
+
+## Acceptance Evidence
+
+What the module's test suite proves (consolidated from the former
+acceptance checklist, updated 2026-12-03):
+
+- Module structure and public facade: covered by vendored contract tests
+  (attribute coverage / laziness / real inheritance / bridge round-trip) —
+  `test_deepdoc_upstream_mapping.py`, `test_deepdoc_imports.py` under
+  `backend/tests/engines/document/deepdoc/`
+- Runtime parser routing: parser-id dispatch, legacy alias migration,
+  unsupported-extension rejection, and container recursion covered by
+  `test_deepdoc_runtime.py` and `test_deepdoc_integration_light.py`, plus
+  the bad-payload defense tests; KB schema wiring covered through
+  `features/knowledge_space` schema/service tests
+- Format parsers: per-format boundary suites — Excel header detection
+  (`test_excel_header_detection.py`, 9 cases), parsing-accuracy fixtures
+  (`test_parsing_accuracy_fixtures.py`, 30+ injected-fixture cases across
+  xlsx/docx/ppt/html/json), plus QA benchmarks (two-layer parse-recall +
+  chunk-retrieval BM25) for Excel and DOCX
+- CLI and packaging: `capabilities` / `doctor` / `prepare` / `parse`
+  subcommands covered by `test_deepdoc_cli.py`,
+  `test_deepdoc_entrypoint.py`, `test_deepdoc_installed_cli.py`,
+  `test_deepdoc_packaging.py`
+- Not fully proven (environment-dependent): real-model OCR/layout/TSR
+  inference quality on production hardware remains validated only on the
+  dev machines (scanned-page OCR and formula/layout worker pools were
+  exercised on real models in the 2026-11-30~12-03 regression, commit
+  `212afacb`); GPU-device behavior follows the single device probe in
+  `runtime_settings.py` (`resolve_device_policy()`)
 
 
 ## Snapshot Accuracy

@@ -1,5 +1,7 @@
 # Agent 工具体系
 
+> **[已归档]** 本文描述的能力已于 2026-11-15 工作台剥离中整体移除，代码现状见 [workbench-stripdown-and-knowledge-service-pivot.md](../../workbench-stripdown-and-knowledge-service-pivot.md)；本文仅作设计决策的历史存档保留。
+
 > 适用于 2026-10-19 主线（commit `cc97c5ef`，工具路由工程化三件套）。
 > 核心代码：`backend/src/engines/agent/tool/`（引擎层：基类/注册表/执行器/校验）、
 > `backend/src/features/agent/tool/registry_setup.py`（装配清单）、

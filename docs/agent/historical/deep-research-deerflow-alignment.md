@@ -1,5 +1,7 @@
 # 深度研究模块：与 deer-flow 全流程对齐说明（2026-09）
 
+> **[已归档]** 本文描述的能力已于 2026-11-15 工作台剥离中整体移除，代码现状见 [workbench-stripdown-and-knowledge-service-pivot.md](../../workbench-stripdown-and-knowledge-service-pivot.md)；本文仅作设计决策的历史存档保留。
+
 > 考证基线：bytedance/deer-flow `main-1.x` 分支（经典 Planner/Researcher/Reporter
 > LangGraph 架构，2025-09 快照 commit `79ab7365`）。deer-flow 2.0 已重写为
 > super-agent harness，不在对齐范围。

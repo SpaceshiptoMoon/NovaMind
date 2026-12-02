@@ -689,7 +689,7 @@ NovaMind 对模型供应方没有强绑定，只要实现 OpenAI 兼容接口，
 
 音频文档的 ASR 模型有两条路径，可在知识库解析配置的音频分节中选择：
 
-- **本地 Whisper（默认，免费）**：基于 faster-whisper 的本地推理（专用单进程隔离，不阻塞其它任务），模型档位按推理设备自动选择并在部署期预装：没有 GPU 用 `small` 档走 CPU（INT8），有 NVIDIA 显卡并[启用 GPU](#可选启用-nvidia-gpu-加速本地语音转写) 后用 `large-v3` 档；无需任何 API Key。适合对隐私敏感或不希望产生调用费用的场景；追求更高中文准确率可自行换用其他档位（下载后把路径填入 `knowledge_base.parsing.local_whisper_model_dir`）
+- **本地 Whisper（默认，免费）**：基于 faster-whisper 的本地推理（专用单进程隔离，不阻塞其它任务），模型档位按推理设备自动选择并在部署期预装：没有 GPU 用 `small` 档走 CPU（INT8），有 NVIDIA 显卡并[启用 GPU](#可选启用-nvidia-gpu-加速本地模型) 后用 `large-v3` 档；无需任何 API Key。适合对隐私敏感或不希望产生调用费用的场景；追求更高中文准确率可自行换用其他档位（下载后把路径填入 `knowledge_base.parsing.local_whisper_model_dir`）
 - **云端 ASR（可选）**：使用「模型管理」中配置的 OpenAI Whisper 或 DashScope Paraformer，效果通常更好但按量计费；选择云端模型前请先通过连接测试确认凭证可用
 
 如果你的场景偏中文、多工具调用或长上下文任务，优先选择在这些维度表现稳定的模型。

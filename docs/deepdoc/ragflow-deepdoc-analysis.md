@@ -2,6 +2,7 @@
 
 > 调研日期：2026-07-08
 > **历史文档**：本篇是对上游 RAGFlow 的时点调研，不代表本仓库现状；当前集成事实见 [deepdoc-integration.md](./deepdoc-integration.md)。
+> 注意：第五/六节对比表中的「NovaMind 当前」一列为 2026-07 现状，其中标注 ❌ 的能力（EPUB/PPT/Excel 解析、类型化切分等）现已全部实现——对比结论请勿当作当前差距阅读；第六节借鉴清单已基本落地，接棒调研见 [parsing-oss-landscape-2026-10.md](../parsing-oss-landscape-2026-10.md)（其 §2.6 证实 ragflow 上游已整体删除 deepdoc，本模块转为完全自有资产）。
 >
 > 来源：[RAGFlow GitHub](https://github.com/infiniflow/ragflow)、[DeepDoc README](https://huggingface.co/datasets/pandaall/ragflow/blob/main/ragflow-main/deepdoc/README.md)、源码分析
 

@@ -1,5 +1,7 @@
 # Agent 核心框架设计文档
 
+> **[已归档]** 本文描述的能力已于 2026-11-15 工作台剥离中整体移除，代码现状见 [workbench-stripdown-and-knowledge-service-pivot.md](../../workbench-stripdown-and-knowledge-service-pivot.md)；本文仅作设计决策的历史存档保留。
+
 ## 概述
 
 本文档描述 Agent 模块的核心框架实现，包含三个子系统：**记忆系统**、**工具系统**、**LLM 交互层**，以及 **ReAct 引擎**。

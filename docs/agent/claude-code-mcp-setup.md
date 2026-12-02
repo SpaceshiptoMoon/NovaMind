@@ -12,23 +12,12 @@
 
 ## 第零步：创建 API key（两种方式共用）
 
-登录 NovaMind 后调用 key 管理接口（或请管理员创建）：
+登录 NovaMind 后调用 key 管理接口（或请管理员创建）——**完整 curl 步骤、
+key 列表与吊销见 [api-reference.md](./api-reference.md) 的「API key 管理」节**，
+此处不再重复维护该命令块。
 
-```bash
-# 1. 登录拿 JWT
-TOKEN=$(curl -s -X POST http://127.0.0.1:8100/api/v1/user/users/login \
-  -H "Content-Type: application/json" \
-  -d '{"username": "<你的用户名>", "password": "<你的密码>"}' | jq -r .access_token)
-
-# 2. 创建 API key（明文 nvm_xxx 仅此一次返回，妥善保存）
-curl -s -X POST http://127.0.0.1:8100/api/v1/agent-api/keys \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"name": "claude-code"}'
-```
-
-响应里的 `api_key` 字段就是凭证。key 继承你的完整权限链
-（空间成员 + 文档级可见性），吊销即时失效。
+要点：响应里的 `api_key` 字段就是凭证（明文仅此一次返回，妥善保存）。
+key 继承你的完整权限链（空间成员 + 文档级可见性），吊销即时失效。
 
 ## 方式一：skill（推荐——配置一次，直接问）
 
@@ -110,16 +99,9 @@ MCP 不可用时的自动降级路径。互不冲突，凭证同源。
 
 ## 管理 key
 
-```bash
-# 列出我的 key（脱敏）
-curl -s http://127.0.0.1:8100/api/v1/agent-api/keys -H "Authorization: Bearer $TOKEN"
-
-# 吊销（即时失效；泄露时立即执行）
-curl -s -X DELETE http://127.0.0.1:8100/api/v1/agent-api/keys/<key_id> \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-吊销后：MCP 需换新 key 重注册；skill 改 config.json 的 `api_key` 字段。
+key 的列出与吊销命令统一见 [api-reference.md](./api-reference.md) 的
+「API key 管理」节（本文不重复维护）。吊销后：MCP 需换新 key 重注册；
+skill 改 config.json 的 `api_key` 字段。
 
 ---
 

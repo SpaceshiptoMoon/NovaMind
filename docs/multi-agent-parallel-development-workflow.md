@@ -10,7 +10,7 @@
 正确做法:每个 agent 窗口启动前,先给它分配一个独立的 git worktree + 独立分支。worktree 让一个仓库同时拥有多个工作目录,各自 checkout 不同分支,背后共享同一份 `.git`(历史、对象库共用,无需重复 clone)。
 
 ```
-intelligent/                      ← 仓库根(.git 在此)
+NovaMind/                        ← 仓库根(.git 在此,目录名以实际 clone 为准)
 ├── backend/                      ← 主工作目录(通常留给集成 / 主干同步)
 └── ../intelligent-agentA/        ← agent A 的 worktree,分支 feat/agentA-xxx
 └── ../intelligent-agentB/        ← agent B 的 worktree,分支 feat/agentB-yyy

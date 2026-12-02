@@ -170,7 +170,7 @@ runner：`backend/test_data/_probe/probe_config_matrix.py`，结果 JSON 同目�
 
 切分维度 8 策略统一缩写：`REC`=recursive / `SEM`=semantic / `FIX`=fixed_size / `MD`=markdown / `DEL`=delimiter / `SW`=sentence_window / `PC`=parent_child / `HIE`=hierarchical。
 
-### 1.1 PDF（3 解析路径 × 8 切分 = 24 + 变体 8）
+### 1.1 PDF（4 解析策略 × 8 切分 = 32；原 plain 文字层模式已于 2026-11-26 移除，纯文字层走 default 策略，见 commit `923fa4d8`）
 
 | 编号 | 组合 | 验证要点 | 状态 |
 |---|---|---|---|
@@ -353,3 +353,28 @@ VLM 协议 openai）。验证中发现 video_native 在 VLM 协议非 `openai_vi
 **口径修正**：2026-10-30 批次记录的「frame_seq 需帧数 ≥4」与「video_native 缺配置
 告警 + 降级链正确」两条结论分别被 987bcf46（补帧后短片不再被拒）与 57a554e3
 （URL 400 路径当时并不降级）修正，以本批次为准。
+
+## 全格式解析器边界测试与修复批次（2026-11-30~12-03）
+
+全格式逐格式「边界探针 → 归因 → 通用性修复 → 回归」campaign（Excel → Word → PPT → HTML → PDF → EML/MSG → EPUB/OFD/JSON/TXT，约 25 个提交，收口 `a8b38b70`）。方法论：每格式先构造边界探针证实问题存在，再以第一性原理判据修复（禁止样例特例化），每修复配正反两用例回归。
+
+**Excel**（含两轮 QA 两层基准：parse recall + chunk BM25 检索自包含，24/25 案全绿）：
+- 表头过度判定吞数据行：`_NUMERIC_LIKE_RE` 弱判据把 `+64%`/`5,000万元`/`45万` 判成表头 → 量纲词表 + 组头证据门 + 整表安全阀（65274b2b，`test_excel_header_detection.py` 9 例）
+- 百分比格式渲染（0.45+`0%` → `45%`）、浮点 repr 噪音清理（≤11 有效位）
+- 长表窗口收口：3000 行表曾产出 300KB 单块 → 行窗口 + `EXCEL_BLOCK_CHAR_BUDGET=2000` 双轴收口、窗口重复表头与前缀 caption（10bc36a4）
+- 巨格拆段（段重复防丢）、分号转义 `\;`、OLE 对象/批注回复/画布文本框 zip 级解析（绕过 openpyxl 视野边界）、超链接目标渲染、numbering 序号前缀、伪标题晋升
+- 修复中揪出的隐藏 bug：lxml 代理 `id()` GC 地址复用导致跨行去重静默跳格（改持引用 + `is` 恒等）；Clark 花括号漏写致 OMML 命名空间恒 False
+
+**DOCX**：OMML 公式 LaTeX 化（m:f/sSup/sSub/d/rad， Clark 花括号 ×3 处）、批注/脚注/尾注内联、numId→abstractNum 多跳编号前缀、嵌套表提取、gridSpan 列保真（保留 origin-cell 重复——删去重导致「华东区,成本」列错位）、巨格拆段、伪标题晋升（447e931a / 88679ff0 / 2ca4f001；QA 基准 25 案）
+
+**PPT**：表格类型投票（数值主导 → 多级表头检测）、巨格拆段、分号转义、超链接 URL 渲染、>8000 字符 slide 拆分（690fa893）
+
+**HTML**：表单噪音剔除（input/button/textarea/select/nav 等）、零宽字符剥离（ZWSP/ZWNJ/BOM）、分词器低估 token 时的字符数兜底切分（100k 重复字符曾计 1 token 不触发切分）（b33eea4b）
+
+**JSON**：JSONL 检测阈值放宽——80% 好行比过严 → 首行有效 JSON 即判定、容忍坏行（a8b38b70）
+
+**PDF**：TOC 证据门、分栏中心校正、扫描页 deskew/zoom 预处理（`scan_preprocess.py`）、公式 CPU/artifact GPU 常驻进程池（`stage_worker_pool.py`）、plain 模式移除单策略收敛（923fa4d8，2026-11-26）
+
+**EML/MSG/EPUB/OFD/TXT**：边界探针 36 项全过或显式报错（转发嵌套/GB2312/quoted-printable/DRM 拒收/损坏 OLE 等均符合失败方向安全），JSONL 外无新缺陷
+
+**回归**：探针脚本沉淀于 `test_data/deepdoc_models/test_*_probe.py` / `test_*_qa_bench.py`；单测回归 `test_parsing_accuracy_fixtures.py`（30+ 注入夹具）、`test_excel_header_detection.py`、真机边界回归 14 例（212afacb）。口径备注：本批次后 Excel/DOCX/PPT/HTML 的块输出契约变化（caption 重复、巨格拆段）会影响下游切分实测数据时点（见 splitting-strategy-matrix 局限节）。

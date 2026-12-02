@@ -83,6 +83,7 @@ schemas/
 - `backend/src/engines/document/splitters/`：切分器
 - `backend/src/engines/document/media/`：音频、视频、VLM、OCR 处理
 - `backend/src/engines/document/integrations/deepdoc/`：DeepDoc（vendored，自包含）
+- `backend/src/engines/document/integrations/mineru/`：MinerU 集成（PDF external 解析，2026-10 接入）
 - `backend/src/shared/document/`：跨 feature 读取器与文件校验
 - `backend/src/shared/utils/`：通用工具
 

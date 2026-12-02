@@ -217,6 +217,11 @@ faster-whisper 仍是多语种首选；中文优先生态：**SenseVoice-Small**
 
 ## 四、可借鉴清单（按优先级）
 
+> 落地进度注记（2026-12-03）：清单发布后部分条目已实施，请勿把下表整体当作待办重复执行——
+> 第七节 Excel 专项（表头检测/一表多岛/缝合）已落地为 `parsers/excel_layout.py` 并经 2026-12
+> excel 修复批次加固；页级 triage 思路已成型为 default/deepdoc/external_ocr/mineru 四策略路由
+> （见 knowledge-config-structure-design.md）。其余条目以代码现状为准。
+
 ### P0——低成本高收益，直接可做
 
 | # | 项 | 出处 | 落点 |

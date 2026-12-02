@@ -10,7 +10,8 @@ NovaMind 对外暴露的接口共三个消费面，全部收敛在 `agent_api` f
 
 > 本文是接口面总参考（契约 / 参数 / 错误）。按工作流的专题指南：
 > Claude Code 接入看 [`claude-code-mcp-setup.md`](./claude-code-mcp-setup.md)，
-> 网关 SDK 用法看 [`openai-gateway.md`](./openai-gateway.md)。
+> 网关 SDK 用法、语义说明与完整错误码表看 [`openai-gateway.md`](./openai-gateway.md)；
+> Claude Code skill 分发包见 [`skill-package/novamind-kb/`](../skill-package/novamind-kb/SKILL.md)。
 
 ## 认证
 
@@ -77,29 +78,9 @@ curl -s -X POST http://127.0.0.1:8100/mcp \
 
 ## OpenAI 兼容网关
 
-把你在 NovaMind「模型配置页」配好的 LLM 以 OpenAI 协议暴露。base_url = `http://<host>:8100/v1`。
+把你在 NovaMind「模型配置页」配好的 LLM 以 OpenAI 协议暴露。base_url = `http://<host>:8100/v1`，端点 `POST /v1/chat/completions`（stream:true 时 SSE 流式）与 `GET /v1/models`。请求 / 响应 / 流式行为对齐 OpenAI Chat Completions 规范，模型名直传你在 NovaMind 配置的原始模型名，不做别名映射。
 
-```bash
-# 模型清单（= 你的已配 LLM 列表）
-curl -s http://127.0.0.1:8100/v1/models -H "Authorization: Bearer nvm_xxxx"
-
-# 对话补全（stream:true 时 SSE 流式）
-curl -s -X POST http://127.0.0.1:8100/v1/chat/completions \
-  -H "Authorization: Bearer nvm_xxxx" -H "Content-Type: application/json" \
-  -d '{"model":"<已配模型名>","messages":[{"role":"user","content":"你好"}]}'
-```
-
-```python
-from openai import AsyncOpenAI
-
-client = AsyncOpenAI(api_key="nvm_xxxx", base_url="http://localhost:8100/v1")
-r = await client.chat.completions.create(
-    model="Moonshot-Kimi-K2-Instruct",   # 直连已配模型名，不做别名映射
-    messages=[{"role": "user", "content": "你好"}],
-)
-```
-
-请求 / 响应 / 流式行为对齐 OpenAI Chat Completions 规范，模型名传你在 NovaMind 配置的原始模型名。
+**本文只保留契约与错误信封**；SDK 快速开始（curl + openai-python）、语义说明（模型名直连 / 能力协商 / thinking / reasoning）、完整错误码表与参数透传口径统一见专题页 [`openai-gateway.md`](./openai-gateway.md)，不在此重复维护。
 
 ## 错误格式与状态码
 

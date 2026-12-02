@@ -1,5 +1,7 @@
 # 本地工作区（Local Workspace）设计文档：伴生 Runner 模式
 
+> **[已归档]** 本文描述的能力已于 2026-11-15 工作台剥离中整体移除，代码现状见 [workbench-stripdown-and-knowledge-service-pivot.md](../../workbench-stripdown-and-knowledge-service-pivot.md)；本文仅作设计决策的历史存档保留。
+
 > 状态：草案，待评审
 > 日期：2026-10-21
 > 关联：`group-chat-multi-agent-design.md`（群聊编排与信件模型）、`tool-system.md`（工具体系）
