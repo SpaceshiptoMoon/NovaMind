@@ -4,18 +4,15 @@ RAG 全链路测试脚本
 完整测试离线（上传→切分→向量化→ES索引）和在线（全部 9 种检索策略 + LLM 生成）过程
 使用真实 PDF 文档，打印每一步的中间结果
 
-使用方式:
-    python tests/test_rag_pipeline.py
+使用方式（手动脚本，不经 pytest 收集——文件名不匹配 test_*）:
+    python tests/integration/manual_rag_pipeline.py
 """
 
 import os
 import sys
 import time
 
-import pytest
 import requests
-
-pytestmark = pytest.mark.integration
 
 # ======================== 配置 ========================
 BASE_URL = "http://127.0.0.1:8100"
@@ -23,7 +20,7 @@ ADMIN_USERNAME = "admin"
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "change-me-admin-password")
 TIMEOUT = 120
 
-# 测试用 PDF 文件
+# 测试用 PDF 文件（backend/test_data/ 为本地 gitignore 目录，放任意同名 PDF）
 PDF_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "test_data", "sample.pdf")
 
 # 全部 9 种检索模式
