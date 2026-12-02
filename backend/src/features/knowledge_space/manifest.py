@@ -7,6 +7,13 @@ from novamind.core.middleware.manifest import API_V1_PREFIX, FeatureManifest, Ro
 def _import_models() -> None:
     """导入全部 ORM 模型以注册建表元数据（仅副作用，无返回值）。"""
     from novamind.features.knowledge_space.models.document import Document  # noqa: F401
+    from novamind.features.knowledge_space.models.document_task import DocumentTask  # noqa: F401
+    from novamind.features.knowledge_space.models.document_task_batch import (
+        DocumentTaskBatch,  # noqa: F401
+    )
+    from novamind.features.knowledge_space.models.document_task_item import (
+        DocumentTaskItem,  # noqa: F401
+    )
     from novamind.features.knowledge_space.models.knowledge_base import KnowledgeBase  # noqa: F401
     from novamind.features.knowledge_space.models.knowledge_space import (
         KnowledgeSpace,  # noqa: F401

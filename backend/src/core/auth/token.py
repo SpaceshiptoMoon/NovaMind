@@ -19,7 +19,8 @@ class TokenClaims(BaseModel):
     """Access Token 解码后的载荷声明（字段对齐 user 的 TokenData）。
 
     安全语义：``is_admin`` / ``status`` 来自 JWT payload，**不可信**——权限判断
-    必须以数据库实时状态为准（由 ``UserStatusResolver`` 端口在认证依赖中补齐）。
+    必须以数据库实时状态为准（认证依赖经 ``UserService.get_auth_status`` 补齐，
+    原 ``UserStatusResolver`` 端口已随 ragflow 风格迁移上移为 service 方法）。
     """
 
     user_id: int | None = None

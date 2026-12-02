@@ -21,7 +21,7 @@ from novamind.features.knowledge_space.api.startup import (
 from novamind.features.notification.api.exception_handlers import (
     setup_notification_exception_handlers,
 )
-from novamind.features.user.api.startup import setup_user_exception_handlers
+from novamind.features.user.api.exception_handlers import setup_user_exception_handlers
 
 logger = get_logger(__name__)
 

@@ -1,8 +1,9 @@
 """带运营埋点的检索服务：SearchService 的用户行为观测包装。
 
 在 search() 外围记录 query 事件到 kb-ops 事件账本（回路 A 消费信号的
-总线级采集点）——所有用户触发的检索消费方（QA/Agent/MCP/检索页/
-deep_research）换用本类后自动进账本，埋点不再依赖调用方自觉。
+总线级采集点）——所有用户触发的检索消费方（MCP kb_search/网关/检索页）
+换用本类后自动进账本，埋点不再依赖调用方自觉。（QA/Agent/deep_research
+消费方已随 2026-11-15 工作台剥离删除。）
 系统内部重放（kb-ops 归因 worker、evaluation 重放）不是用户行为，
 继续直接用 SearchService，避免污染消费统计。
 """

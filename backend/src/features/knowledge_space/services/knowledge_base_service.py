@@ -649,7 +649,8 @@ class KnowledgeBaseService:
 
 
 # ==================== 模块级轻查询（跨 feature 公共面） ====================
-# agent/deep_research 等消费方不持 KnowledgeBaseService 实例（其构造需 ES/MinIO），
+# 跨 feature 消费方（evaluation/knowledge_ops、历史 agent/deep_research——已随
+# 2026-11-15 工作台剥离）不持 KnowledgeBaseService 实例（其构造需 ES/MinIO），
 # 经这两个函数按空间边界查询 KB——repository 直查已被门禁禁止
 # （test_no_cross_feature_repository_imports），本组函数即其服务面替身。
 

@@ -13,7 +13,8 @@ __all__ = ["Logger", "StdLogger", "get_logger"]
 class Logger(Protocol):
     """结构化日志协议，对齐 structlog BoundLogger 的调用形态。
 
-    引擎内模块级不再直接 `get_logger(...)`，而是在构造器接收一个 Logger 实例。
+    引擎内模块级原则上不再直接 `get_logger(...)`，而是在构造器接收一个 Logger 实例
+    （vendored deepdoc 的少量工具模块为历史豁免，仍模块级直取）。
     宿主侧把 `structured_logging.get_logger(name)` 返回的 BoundLogger 直接注入
     （structlog BoundLogger 满足该 Protocol 的方法签名，duck-type 兼容）。
 

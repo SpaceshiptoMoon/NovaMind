@@ -17,17 +17,22 @@ WS_CLOSE_UNAUTHENTICATED = 4401
 WS_CLOSE_FORBIDDEN = 4403
 
 
-def ws_extract_token(websocket: WebSocket) -> str | None:
-    """从 ``Sec-WebSocket-Protocol`` 子协议解析 bearer token。
+def bearer_token_from_subprotocols(sub: str) -> str | None:
+    """从 ``Sec-WebSocket-Protocol`` 子协议串解析 bearer token（唯一实现点）。
 
     客户端可传多个子协议（逗号分隔），取首个 ``bearer.`` 前缀的。
+    app_gate 中间件对裸 ASGI scope 复用本函数，避免两处解析逻辑漂移。
     """
-    sub = websocket.headers.get("sec-websocket-protocol") or ""
-    for piece in sub.split(","):
+    for piece in (sub or "").split(","):
         piece = piece.strip()
         if piece.lower().startswith(_BEARER_PREFIX):
             return piece[len(_BEARER_PREFIX):]
     return None
+
+
+def ws_extract_token(websocket: WebSocket) -> str | None:
+    """从 WebSocket 的 ``Sec-WebSocket-Protocol`` 头解析 bearer token。"""
+    return bearer_token_from_subprotocols(websocket.headers.get("sec-websocket-protocol") or "")
 
 
 async def ws_authenticate(
@@ -82,4 +87,5 @@ __all__ = [
     "ws_authenticate",
     "WS_CLOSE_UNAUTHENTICATED",
     "WS_CLOSE_FORBIDDEN",
+    "bearer_token_from_subprotocols",
 ]

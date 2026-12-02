@@ -1,10 +1,12 @@
-"""Wiki slug 规范化纯函数（中立位）：repository/services/api/agent
-工具四方单向引用，消除 repository 到 services 的回边
-（R1 无环门禁）。
+"""Wiki slug 规范化纯函数（中立位）：repository/services 两方单向引用，
+消除 repository 到 services 的回边（R1 无环门禁）。
+（api 与 agent 工具两方消费已随 2026-11-15 工作台剥离删除。）
 """
 from __future__ import annotations
 
 import re
+
+from novamind.engines.wiki.linkify import extract_wiki_slug
 
 _SLUG_RE = re.compile(r"[^\w一-鿿/-]+")
 
@@ -29,17 +31,13 @@ _WIKI_LINK_RE = re.compile(r"\[\[([^\]|]+)(?:\|[^\]]*)?\]\]")
 def extract_wiki_link_slugs(content: str, *, self_slug: str = "", valid_slugs: set[str] | None = None) -> list[str]:
     """从正文提取 ``[[slug|title]]`` 形式的有效链接 slug（去重、去自指、剔无效）。
 
-    ``[[...]]`` 内文的解析规则与 wiki_linkify._extract_wiki_slug 一致
-    （``slug|display`` 取 slug 部分）；slug 清洗走 normalize_slug。
+    ``[[...]]`` 内文的解析复用 linkify.extract_wiki_slug（``slug|display``
+    取 slug 部分，唯一实现点）；slug 清洗走 normalize_slug。
     ``valid_slugs`` 缺省时不过滤（全部提取）。
     """
     links: list[str] = []
     for m in _WIKI_LINK_RE.finditer(content):
-        inner = m.group(1)
-        pipe = inner.find("|")
-        if pipe >= 0:
-            inner = inner[:pipe]
-        slug = normalize_slug(inner.strip())
+        slug = normalize_slug(extract_wiki_slug(m.group(1)))
         if slug and slug != self_slug and slug not in links:
             if valid_slugs is None or slug in valid_slugs:
                 links.append(slug)

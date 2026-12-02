@@ -1,7 +1,9 @@
 """
 Evaluation module prompt templates
 
-Covers: retrieval evaluation, generation evaluation, claim decomposition, answer generation
+Covers: retrieval evaluation, generation evaluation, claim decomposition, answer
+generation, kb_ops contradiction check（消费方 knowledge_ops/services/contradiction_detector，
+键寄存本模块属历史归属——shared/prompts 枚举同步收录）, attribution 判定辅助模板
 """
 
 TEMPLATES = {

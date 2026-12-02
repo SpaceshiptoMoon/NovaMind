@@ -18,4 +18,7 @@ class EmbeddingError(RagError):
 
 
 class SearchError(RagError):
-    """检索执行/缓存失效相关错误（中立）。"""
+    """知识库（ES）检索执行/缓存失效相关错误（中立）。
+
+    与 engines/search 的 WebSearchError（联网搜索）名字相近但语义无关。
+    """

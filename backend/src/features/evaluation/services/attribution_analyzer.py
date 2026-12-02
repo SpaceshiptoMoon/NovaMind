@@ -34,6 +34,7 @@ import re
 from typing import Any
 
 from novamind.core.middleware.structured_logging import get_logger
+from novamind.features.evaluation.services.retrieval_match import chunk_matches_expected
 from novamind.features.evaluation.schemas.evaluation_schema import EvaluationConfig
 
 logger = get_logger(__name__)
@@ -84,16 +85,6 @@ _REPLAY_FALLBACK_MODES = ["content_hybrid", "question_hybrid", "all_hybrid", "co
 
 # LLM 判定的 JSON 提取兜底（模型输出可能带 markdown 围栏或前后杂文）
 _JSON_OBJECT_RE = re.compile(r"\{.*\}", re.DOTALL)
-
-
-def _chunk_matches_expected(chunk: dict[str, Any], expected: set[str]) -> bool:
-    """单条检索结果是否命中期望来源（chunk_id 或 document_id 相等即命中）。"""
-    if str(chunk.get("chunk_id", "")) in expected:
-        return True
-    doc_id = chunk.get("document_id")
-    if doc_id is None and isinstance(chunk.get("source"), dict):
-        doc_id = chunk["source"].get("document_id")
-    return doc_id is not None and str(doc_id) in expected
 
 
 class AttributionAnalyzer:
@@ -206,13 +197,13 @@ class AttributionAnalyzer:
 
         # L0 权限旁路
         chunks = await self._replay(test_set_obj, user_id, question, config, bypass=True)
-        if expected and any(_chunk_matches_expected(c, expected) for c in chunks):
+        if expected and any(chunk_matches_expected(c, expected) for c in chunks):
             return self._result("permission_boundary", "权限旁路重放命中目标来源")
 
         # L1 扩窗 + 去阈值
         wide_k = max(config.top_k * 3, 15)
         chunks = await self._replay(test_set_obj, user_id, question, config, top_k=wide_k, threshold=0.0)
-        if expected and any(_chunk_matches_expected(c, expected) for c in chunks):
+        if expected and any(chunk_matches_expected(c, expected) for c in chunks):
             return self._result("ranking_issue", f"扩窗重放（top_k={wide_k}，阈值 0）命中目标来源")
 
         # L2 换候选模式
@@ -220,7 +211,7 @@ class AttributionAnalyzer:
             if mode == config.search_mode:
                 continue
             chunks = await self._replay(test_set_obj, user_id, question, config, mode=mode, threshold=0.0)
-            if expected and any(_chunk_matches_expected(c, expected) for c in chunks):
+            if expected and any(chunk_matches_expected(c, expected) for c in chunks):
                 return self._result("mode_mismatch", f"切换检索模式 {mode} 后命中目标来源")
 
         # Q3 query 表述：归一化重搜（零 LLM）
@@ -233,7 +224,7 @@ class AttributionAnalyzer:
             chunks = await self._replay(
                 test_set_obj, user_id, normalized, config, mode="content_bm25", threshold=0.0
             )
-            if any(_chunk_matches_expected(c, expected) for c in chunks):
+            if any(chunk_matches_expected(c, expected) for c in chunks):
                 return self._result("query_quality", "query 归一化后 BM25 重放命中目标来源")
 
         # L3 索引存在性直查

@@ -16,6 +16,7 @@ from novamind.engines.eval import (
     GenerationEvaluator,
     RetrievalEvaluator,
 )
+from novamind.features.evaluation.services.retrieval_match import chunk_matches_expected
 from novamind.features.evaluation.exceptions import (
     EvaluationTaskNotCancellableError,
     EvaluationTaskNotComparableError,
@@ -72,20 +73,6 @@ EVALUATION_CONCURRENCY = 5
 _running_tasks: dict[int, asyncio.Task] = {}
 
 
-def _chunk_matches_expected(chunk: dict[str, Any], expected: set[str]) -> bool:
-    """判断单条检索结果是否命中期望来源（chunk_id 或 document_id 相等即命中）。
-
-    document_id 比对统一转字符串，兼容测试集里的整数/字符串写法；
-    检索结果若透传 source 层（ES _source），document_id 藏在 source 内。
-    """
-    if str(chunk.get("chunk_id", "")) in expected:
-        return True
-    doc_id = chunk.get("document_id")
-    if doc_id is None and isinstance(chunk.get("source"), dict):
-        doc_id = chunk["source"].get("document_id")
-    return doc_id is not None and str(doc_id) in expected
-
-
 def _apply_expected_sources_benchmark(
     retrieval_result: dict[str, Any],
     chunk_list: list[dict[str, Any]],
@@ -99,7 +86,7 @@ def _apply_expected_sources_benchmark(
     兼容测试集里的整数/字符串写法。
     """
     expected = {str(s) for s in expected_sources}
-    hit_positions = [i + 1 for i, chunk in enumerate(chunk_list) if _chunk_matches_expected(chunk, expected)]
+    hit_positions = [i + 1 for i, chunk in enumerate(chunk_list) if chunk_matches_expected(chunk, expected)]
     retrieval_result["hit"] = bool(hit_positions)
     retrieval_result["precision_at_k"] = (
         round(len(hit_positions) / len(chunk_list), 4) if chunk_list else 0.0

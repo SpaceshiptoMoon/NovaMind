@@ -4,6 +4,9 @@ import re
 from novamind.engines.document.splitters.base_splitter import BaseSplitter
 
 
+from novamind.engines.document.splitters.sentence_segment import SENTENCE_BOUNDARY
+
+
 class MarkdownSplitter(BaseSplitter):
     """Markdown文档切分器，按Markdown结构进行切分"""
 
@@ -257,16 +260,13 @@ class MarkdownSplitter(BaseSplitter):
 
     def _split_by_sentences(self, text: str) -> list[str]:
         """按中英文句读标点切句并组合短句，无标点段整段保留不丢弃。"""
-        # 匹配中文和英文的句子结束标点
-        # 复用 sentence_segment 权威边界正则（裸 [.!?。！？] 会把 3.14/e.g. 切碎——红队 P2）
-        sentence_endings = (
-            r'(?<=[。！？])|(?<=[.!?！？])(?=\s|$)'
-        )
+        # 复用 sentence_segment 的权威编译正则（裸 [.!?。！？] 会把 3.14/e.g. 切碎——
+        # 红队 P2）；import 共享单点，权威正则再修 bug 时此处不漂移
 
         
         # 重构句子，把标点符号加回去
         sentence_list = []
-        matches = list(re.finditer(sentence_endings, text))
+        matches = list(SENTENCE_BOUNDARY.finditer(text))
         start_idx = 0
         
         for i, match in enumerate(matches):

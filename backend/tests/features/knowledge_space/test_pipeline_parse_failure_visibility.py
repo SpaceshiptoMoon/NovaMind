@@ -29,21 +29,11 @@ from novamind.engines.document.pipeline.document_loader import DocumentProcessor
 from novamind.features.knowledge_space.exceptions import DocumentProcessingError
 from novamind.features.knowledge_space.services import document_pipeline, pipeline_steps
 from novamind.shared.storage import elasticsearch_client as es_module
+from _factories import make_document
 
 pytestmark = pytest.mark.unit
 
 
-def _make_document() -> SimpleNamespace:
-    return SimpleNamespace(
-        id=61,
-        space_id=1,
-        kb_id=1,
-        file_hash="h",
-        filename="x.png",
-        file_type="png",
-        storage={"minio_object_name": "obj"},
-        uploader_id=1,
-    )
 
 
 def _silent_logger() -> SimpleNamespace:
@@ -73,7 +63,7 @@ async def test_image_deepdoc_ocr_missing_deps_raises():
     with patch.object(engine_mod, "DeepDocParser", _BrokenDeepDocParser):
         with pytest.raises(DocumentProcessingError, match="DeepDoc OCR 解析失败"):
             await document_pipeline._process_image_ocr_static(
-                document=_make_document(),
+                document=make_document(),
                 file_content=b"\x89PNG fake",
                 session=None,
                 _logger=_silent_logger(),
@@ -95,7 +85,7 @@ async def test_image_deepdoc_ocr_calls_parse_bytes_without_parser_id():
 
     with patch.object(engine_mod, "DeepDocParser", _SpyDeepDocParser):
         text = await document_pipeline._process_image_ocr_static(
-            document=_make_document(),
+            document=make_document(),
             file_content=b"\x89PNG fake",
             session=None,
             _logger=_silent_logger(),
@@ -145,7 +135,7 @@ async def test_image_vlm_raises_when_vlm_model_empty(monkeypatch):
 
     with pytest.raises(DocumentProcessingError, match="VLM"):
         await document_pipeline._process_image_document_static(
-            document=_make_document(),
+            document=make_document(),
             file_content=b"\x89PNG fake",
             session=None,
             _logger=_silent_logger(),

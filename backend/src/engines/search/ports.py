@@ -11,8 +11,8 @@ from typing import Protocol, runtime_checkable
 class WebSearchResult:
     """联网搜索单条结果。
 
-    ``content`` / ``score`` 为可选字段（向后兼容：resume/agent 等消费方不读它们；
-    deep_research 外部路径用 ``content`` 排序/去重与上下文格式化、用 ``score`` 排序）。
+    ``content`` / ``score`` 为可选字段（向后兼容：部分消费方只读 title/url/snippet；
+    需要全文与排序信号的消费方经 shared/search/web_search_factory 组装后读取）。
     """
 
     title: str
@@ -24,9 +24,10 @@ class WebSearchResult:
 
 @runtime_checkable
 class WebSearchPort(Protocol):
-    """联网搜索端口：切断消费方对 deep_research 服务的直接依赖。
+    """联网搜索端口：消费方经依赖注入使用，不直接绑定具体搜索供应商。
 
-    供 agent ``web_search`` 工具与 resume 公司背景补充等消费方经依赖注入使用。
+    唯一装配入口在 shared/search/web_search_factory（历史上曾服务 agent 工具与
+    resume/deep_research 消费方，均已随 2026-11-15 工作台剥离）。
     """
 
     async def search(

@@ -17,6 +17,9 @@ _SENTENCE_BOUNDARY = re.compile(
     r"(?<=[。！？])|(?<=[.!?！？])(?=\s|$)"
 )
 
+# 公共导出名（跨模块复用走它；下划线原名保留模块内语义）
+SENTENCE_BOUNDARY = _SENTENCE_BOUNDARY
+
 
 def split_sentences(text: str, max_sentence_length: int = 1000) -> list[str]:
     """把文本切成句序列，句读保留在前句尾部，不丢任何字符。
@@ -46,6 +49,6 @@ def split_sentences(text: str, max_sentence_length: int = 1000) -> list[str]:
             sentences.extend(
                 FixedSizeSplitter(
                     chunk_size=max_sentence_length, chunk_overlap=0
-                )._split_text_fixed_size(seg)
+                ).split_text_fixed_size(seg)
             )
     return sentences

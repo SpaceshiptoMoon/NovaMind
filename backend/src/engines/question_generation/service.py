@@ -11,7 +11,7 @@ import re
 import time as _time
 from dataclasses import dataclass
 
-from novamind.core.middleware.structured_logging import get_logger
+from novamind.shared.logging import get_logger
 from novamind.shared.ai_models.llm import BaseLLM
 from novamind.shared.prompts import PromptManager
 from novamind.shared.utils.llm_response import extract_json_obj

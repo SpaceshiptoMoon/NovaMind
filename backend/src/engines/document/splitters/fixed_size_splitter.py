@@ -35,7 +35,7 @@ class FixedSizeSplitter(BaseSplitter):
             original_doc_id = doc.get('doc_id', '')
             doc_type = doc.get('type', 'unknown')
 
-            chunks = self._split_text_fixed_size(text)
+            chunks = self.split_text_fixed_size(text)
 
             for i, chunk in enumerate(chunks):
                 split_docs.append({
@@ -48,7 +48,7 @@ class FixedSizeSplitter(BaseSplitter):
 
         return split_docs
 
-    def _split_text_fixed_size(self, text: str) -> list[str]:
+    def split_text_fixed_size(self, text: str) -> list[str]:
         """按固定步长滑动窗口切分单篇文本，窗口步长为 chunk_size - chunk_overlap。
 
         chunk_overlap 为 0 退化为等宽切块；overlap > 0 时相邻块共享尾部内容。

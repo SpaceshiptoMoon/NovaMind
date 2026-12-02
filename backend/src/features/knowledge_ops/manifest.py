@@ -35,7 +35,7 @@ def manifest() -> FeatureManifest:
                 "知识运营",
             ),
         ],
-        depends_on=["knowledge_space"],
+        depends_on=["knowledge_space", "evaluation"],
         order=45,
         route_order=11,
         models_loader=_import_models,

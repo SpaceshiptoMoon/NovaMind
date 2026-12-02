@@ -5,7 +5,7 @@
 from collections.abc import Sequence
 from typing import Any
 
-from novamind.core.middleware.structured_logging import get_logger
+from novamind.shared.logging import get_logger
 from novamind.shared.prompts.prompt_manager import PromptManager
 
 logger = get_logger(__name__)

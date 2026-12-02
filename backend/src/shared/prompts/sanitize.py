@@ -8,8 +8,12 @@ import re
 from typing import Any
 
 # 已知的结构性分隔标签（唯一实现——qa 的本地 _sanitize 已于批次 5.3 删除收敛到本模块）。
-# 与 _build_retrieval_context / _format_attachments_prompt 实际使用的块边界标签
-# 保持同步：检索内容与附件正文可能含字面标签，缺一个就能伪造对应块边界。
+# 与现存消费方的块边界标签保持同步（knowledge_space 检索面的 <document> 系列等，
+# 见 features/knowledge_space/services/search_service.py 与 prompts/templates.py）：
+# 第三方检索内容可能含字面标签，缺一个就能伪造对应块边界。
+# 历史消费方 <web-search-results>/<knowledge-base-context>/<wiki-pages> 所属的
+# qa/deep_research 面已随 2026-11-15 工作台剥离删除，标签保留为防御纵深
+#（外部网页/工具输出仍可能携带这些字样）。
 _STRUCTURE_TAGS = (
     "<web-search-results>", "</web-search-results>",
     "<knowledge-base-context>", "</knowledge-base-context>",

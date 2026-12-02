@@ -76,7 +76,7 @@ class DelimiterSplitter(BaseSplitter):
                     # 超长段固定窗口硬切：滑动窗口不变量（overlap>=chunk_size
                     # 退化、末块整块输出防死循环）由 FixedSizeSplitter 承载
                     # 并有专项测试，复用而非复制实现。
-                    raw.extend(hard_splitter._split_text_fixed_size(seg))
+                    raw.extend(hard_splitter.split_text_fixed_size(seg))
                 else:
                     raw.append(seg)
 

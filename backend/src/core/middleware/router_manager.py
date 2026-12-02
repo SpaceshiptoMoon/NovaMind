@@ -18,7 +18,7 @@ class RouterManager:
     # ==================== manifest 聚合路径（默认） ====================
 
     def get_router(self, name: str) -> APIRouter:
-        """获取指定名字的路由（仅 legacy 路径填充 self.routers；manifest 路径返回 None）。
+        """获取指定名字的路由（manifest 聚合路径下无独立路由表，返回 None）。
 
         Args:
             name: 路由名（manifest RouterSpec 的注册名）。
@@ -47,6 +47,4 @@ class RouterManager:
             for spec in m.routers:
                 router_configs.append((spec.router, spec.prefix, [spec.tag]))
         return router_configs
-
-    # ==================== legacy 硬编码路径（回滚用） ====================
 

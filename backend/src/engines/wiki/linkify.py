@@ -177,7 +177,7 @@ def compute_forbidden_spans(s: str) -> tuple[list[_Span], dict[str, bool]]:
                 if close >= 0:
                     end = close + 2
                     inner = s[i + 2:close]
-                    slug = _extract_wiki_slug(inner)
+                    slug = extract_wiki_slug(inner)
                     if slug:
                         used[slug] = True
                     spans.append(_Span(i, end))
@@ -222,8 +222,11 @@ def compute_forbidden_spans(s: str) -> tuple[list[_Span], dict[str, bool]]:
     return spans, used
 
 
-def _extract_wiki_slug(inner: str) -> str:
-    """[[...]] 内文 → slug 部分（"slug|display" 取 slug）。空串=不像真 slug。"""
+def extract_wiki_slug(inner: str) -> str:
+    """[[...]] 内文 → slug 部分（"slug|display" 取 slug）。空串=不像真 slug。
+
+    wiki/slug.py 的链接提取复用本函数（唯一解析实现点）。
+    """
     pipe = inner.find("|")
     if pipe >= 0:
         inner = inner[:pipe]

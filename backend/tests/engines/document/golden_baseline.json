@@ -1,41 +1,37 @@
 {
   "sample_001": {
+    "full_text_sha256": "bc4ee4f5a2a610a69f1aec1b422103b25530ed6400d60df8d0bc52c468d9ee30",
+    "markdown_sha256": "7adc5d08424b75db9228de95fd695c85016a717803029e0638748ed562b274dc",
+    "chunk_count": 68,
+    "char_count": 59012,
     "block_kinds": {
       "figure": 8,
       "text": 68
-    },
-    "char_count": 59010,
-    "chunk_count": 68,
-    "full_text_sha256": "522e2b99918b949831c56f02e1ea77cc165a4dff44cf462427b15b9ca959ab67",
-    "markdown_sha256": "c7fdcc37e0577299864921405c61acef0b66b201a7cf4fa2d3a4e7f0d8be8213",
-    "sample": "sample_001"
+    }
   },
   "sample_002": {
-    "block_kinds": {
-      "text": 1
-    },
-    "char_count": 185,
-    "chunk_count": 1,
     "full_text_sha256": "ccd6baf49c7a1aedce1e61bf197011a7d715124cd0b07a134f31a2ba075cd394",
     "markdown_sha256": "ccd6baf49c7a1aedce1e61bf197011a7d715124cd0b07a134f31a2ba075cd394",
-    "sample": "sample_002"
+    "chunk_count": 1,
+    "char_count": 185,
+    "block_kinds": {
+      "text": 1
+    }
   },
   "sample_003": {
-    "block_kinds": {},
-    "char_count": 804,
-    "chunk_count": 1,
     "full_text_sha256": "045315d876d3af20274a5ca9041269101346273ea38654764ed2632867531bc6",
     "markdown_sha256": "045315d876d3af20274a5ca9041269101346273ea38654764ed2632867531bc6",
-    "sample": "sample_003"
+    "chunk_count": 1,
+    "char_count": 804,
+    "block_kinds": {}
   },
   "sample_004": {
-    "block_kinds": {
-      "text": 2
-    },
-    "char_count": 1255,
-    "chunk_count": 2,
     "full_text_sha256": "0e9dba06fcac59668d4259dc1f627994529c8907f8d3c16e955df6c6fbf6203c",
     "markdown_sha256": "0e9dba06fcac59668d4259dc1f627994529c8907f8d3c16e955df6c6fbf6203c",
-    "sample": "sample_004"
+    "chunk_count": 2,
+    "char_count": 1255,
+    "block_kinds": {
+      "text": 2
+    }
   }
 }

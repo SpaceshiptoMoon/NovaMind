@@ -24,6 +24,7 @@ from novamind.features.knowledge_space.schemas.knowledge_base_schema import (
     build_runtime_parsing_config,
 )
 from novamind.features.knowledge_space.services import document_pipeline
+from _factories import make_document
 
 pytestmark = pytest.mark.unit
 
@@ -130,17 +131,6 @@ def test_no_signal_when_ocr_empty_or_entities_none():
 # ---------------------------------------------------------------------------
 
 
-def _make_document() -> SimpleNamespace:
-    return SimpleNamespace(
-        id=81,
-        space_id=1,
-        kb_id=1,
-        file_hash="h",
-        file_type="png",
-        filename="a.png",
-        storage={"minio_object_name": "obj"},
-        uploader_id=1,
-    )
 
 
 def _patch_inner_calls(monkeypatch, *, ocr_text: str | Exception, caption: str | Exception):
@@ -176,7 +166,7 @@ async def test_combined_merges_caption_and_exclusive_ocr(monkeypatch):
     _patch_inner_calls(monkeypatch, ocr_text=ocr, caption=caption)
 
     result = await document_pipeline._process_image_combined_static(
-        document=_make_document(),
+        document=make_document(doc_id=81, filename="a.png", file_type="png"),
         file_content=b"\x89PNG",
         session=None,
         _logger=_SILENT_LOGGER,
@@ -203,7 +193,7 @@ async def test_combined_skips_ocr_section_when_covered(monkeypatch):
     _patch_inner_calls(monkeypatch, ocr_text=ocr, caption=caption)
 
     result = await document_pipeline._process_image_combined_static(
-        document=_make_document(),
+        document=make_document(doc_id=81, filename="a.png", file_type="png"),
         file_content=b"\x89PNG",
         session=None,
         _logger=_SILENT_LOGGER,
@@ -225,7 +215,7 @@ async def test_combined_degrades_to_pure_ocr_on_vlm_failure(monkeypatch):
     )
 
     result = await document_pipeline._process_image_combined_static(
-        document=_make_document(),
+        document=make_document(doc_id=81, filename="a.png", file_type="png"),
         file_content=b"\x89PNG",
         session=None,
         _logger=_SILENT_LOGGER,
@@ -246,7 +236,7 @@ async def test_combined_degrades_to_pure_caption_on_ocr_failure(monkeypatch):
     )
 
     result = await document_pipeline._process_image_combined_static(
-        document=_make_document(),
+        document=make_document(doc_id=81, filename="a.png", file_type="png"),
         file_content=b"\x89PNG",
         session=None,
         _logger=_SILENT_LOGGER,
@@ -267,7 +257,7 @@ async def test_combined_both_fail_returns_empty(monkeypatch):
     )
 
     result = await document_pipeline._process_image_combined_static(
-        document=_make_document(),
+        document=make_document(doc_id=81, filename="a.png", file_type="png"),
         file_content=b"\x89PNG",
         session=None,
         _logger=_SILENT_LOGGER,

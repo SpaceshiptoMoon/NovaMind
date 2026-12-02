@@ -14,10 +14,9 @@ from novamind.core.middleware.structured_logging import get_logger
 
 logger = get_logger(__name__)
 
-# 门禁拒绝 close code（与 ws_authenticate 的 4403 语义对齐：认证通过但状态/权限不允许）
-WS_CLOSE_APP_DENIED = 4403
-
-_BEARER_PREFIX = "bearer."
+# 门禁拒绝 close code：认证通过但应用被 deny-list 拒绝，与 ws_authenticate
+# 的「状态/权限不允许」同一语义，复用 auth 侧唯一常量（历史双常量已收敛）
+from novamind.core.auth.ws_auth import WS_CLOSE_FORBIDDEN as WS_CLOSE_APP_DENIED
 
 
 class AppGateMiddleware:
@@ -110,12 +109,9 @@ class AppGateMiddleware:
             if auth.startswith("Bearer "):
                 return auth[7:]
             return None
-        sub = headers.get("sec-websocket-protocol", "")
-        for piece in sub.split(","):
-            piece = piece.strip()
-            if piece.lower().startswith(_BEARER_PREFIX):
-                return piece[len(_BEARER_PREFIX):]
-        return None
+        from novamind.core.auth.ws_auth import bearer_token_from_subprotocols
+
+        return bearer_token_from_subprotocols(headers.get("sec-websocket-protocol", ""))
 
     @staticmethod
     async def _send_http_forbidden(send) -> None:

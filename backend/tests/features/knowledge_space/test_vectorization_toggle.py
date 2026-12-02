@@ -12,7 +12,6 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
 
 import pytest
 
@@ -27,37 +26,15 @@ from novamind.features.knowledge_space.schemas.knowledge_base_schema import (
 )
 from novamind.features.knowledge_space.services import pipeline_steps
 from novamind.features.knowledge_space.services.pipeline_steps import TailInputs
+from _factories import make_document, make_task
 
 pytestmark = pytest.mark.unit
 
 _TEST_LOGGER = get_logger("test.vectorization")
 
 
-def _make_document() -> SimpleNamespace:
-    return SimpleNamespace(
-        id=71,
-        space_id=1,
-        kb_id=1,
-        file_hash="h",
-        filename="doc.md",
-        file_type="md",
-        storage={"minio_object_name": "obj"},
-        uploader_id=1,
-    )
 
 
-def _make_task() -> SimpleNamespace:
-    finish_metrics: dict[str, Any] = {}
-
-    def _finish(name, metrics=None, *a, **k):
-        finish_metrics[name] = metrics or {}
-
-    return SimpleNamespace(
-        start_step=lambda *a, **k: None,
-        finish_step=_finish,
-        mark_completed=lambda *a, **k: None,
-        _finish_metrics=finish_metrics,
-    )
 
 
 class _FakeSession:
@@ -95,9 +72,9 @@ def _patch_tail_deps(monkeypatch):
 async def _run_tail(pipeline_config: dict) -> dict:
     return await pipeline_steps.run_post_parse_tail(
         TailInputs(
-            document=_make_document(),
+            document=make_document(doc_id=71, filename="doc.md", file_type="md"),
             session=_FakeSession(),
-            task=_make_task(),
+            task=make_task(),
             model_config_port=None,
             logger=_TEST_LOGGER,
             chunk_type=ChunkType.TEXT,

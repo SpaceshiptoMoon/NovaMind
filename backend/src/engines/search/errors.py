@@ -13,6 +13,7 @@ class WebSearchError(Exception):
     """联网搜索引擎中立异常基类。
 
     引擎内部一切预期错误继承此类。宿主装配点捕获后映射为对应宿主 ``BaseAPIError``。
+    与 engines/rag 的 SearchError（知识库 ES 检索）名字相近但语义无关。
     """
 
 

@@ -22,7 +22,7 @@ class TestOverlapTermination:
         """正例：overlap=100、len=2323（原 MemoryError 触发尺寸）正常终止。"""
         splitter = FixedSizeSplitter(chunk_size=600, chunk_overlap=100)
         text = "x" * 2323
-        chunks = splitter._split_text_fixed_size(text)
+        chunks = splitter.split_text_fixed_size(text)
         assert 2 <= len(chunks) <= 10
         # 覆盖无损：首块从 0 起、末块含最后一个字符
         assert text.startswith(chunks[0])
@@ -34,7 +34,7 @@ class TestOverlapTermination:
         """反例（历史临界）：len 恰为步长整数倍时恰好 2 块、含 overlap、不挂死。"""
         splitter = FixedSizeSplitter(chunk_size=600, chunk_overlap=100)
         text = "x" * 1000  # 步长 500 → 2 块：[0,600) 与 [500,1000)
-        chunks = splitter._split_text_fixed_size(text)
+        chunks = splitter.split_text_fixed_size(text)
         assert len(chunks) == 2
         assert chunks[0] == "x" * 600
         assert chunks[1] == "x" * 500  # 含 100 字符 overlap
@@ -43,7 +43,7 @@ class TestOverlapTermination:
     def test_degenerate_overlap_does_not_hang(self):
         """反例：overlap >= chunk_size 的非法配置降级为零重叠，不挂死。"""
         splitter = FixedSizeSplitter(chunk_size=100, chunk_overlap=100)
-        chunks = splitter._split_text_fixed_size("x" * 350)
+        chunks = splitter.split_text_fixed_size("x" * 350)
         assert sum(len(c) for c in chunks) >= 350
         assert all(len(c) <= 100 for c in chunks)
         # 不改写调用方可见的实例配置（就地改写会让后续读取发现配置漂移）
@@ -53,12 +53,12 @@ class TestOverlapTermination:
         """反例：chunk_size <= 0 的非法配置整篇单块返回，不挂死不丢内容。"""
         for size in (0, -100):
             splitter = FixedSizeSplitter(chunk_size=size, chunk_overlap=0)
-            assert splitter._split_text_fixed_size("abc") == ["abc"]
-            assert splitter._split_text_fixed_size("") == []
+            assert splitter.split_text_fixed_size("abc") == ["abc"]
+            assert splitter.split_text_fixed_size("") == []
 
     @pytest.mark.parametrize("size", [0, 1, 599, 600, 601, 1200])
     def test_zero_overlap_lossless(self, size):
         """回归锚：overlap=0 各长度切分必须无损还原。"""
         splitter = FixedSizeSplitter(chunk_size=600, chunk_overlap=0)
-        chunks = splitter._split_text_fixed_size("x" * size)
+        chunks = splitter.split_text_fixed_size("x" * size)
         assert "".join(chunks) == "x" * size

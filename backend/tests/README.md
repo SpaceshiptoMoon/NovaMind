@@ -7,7 +7,7 @@
 ```text
 tests/
 ├── conftest.py        # sys.path 引导、tmp_db fixture、integration 跳过逻辑（对子目录自动生效）
-├── fixtures/          # 共享测试数据（openapi_baseline.json、test_set.csv/json）
+├── fixtures/          # 共享测试数据（openapi_baseline.json）
 ├── architecture/      # 全局结构门禁与 API 契约快照（AST 扫描、openapi 逐键比对、跨层接缝不变式）
 ├── core/              # 被测对象在 src/core/（database、middleware、auth、authorization、ws）
 ├── shared/            # 被测对象在 src/shared/（ai_models 等）

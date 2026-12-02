@@ -24,6 +24,7 @@ from novamind.features.knowledge_space.services.media_processing import (
     _is_vlm_quota_or_auth_error,
 )
 from pydantic import ValidationError
+from _factories import make_document
 
 pytestmark = pytest.mark.unit
 
@@ -84,18 +85,6 @@ def test_consumer_reads_nested_image_config():
 # 3. fallback / skip 语义（端到端：_process_image_document_static）
 # ---------------------------------------------------------------------------
 
-
-def _make_document() -> SimpleNamespace:
-    return SimpleNamespace(
-        id=71,
-        space_id=1,
-        kb_id=1,
-        file_hash="h",
-        file_type="png",
-        filename="a.png",
-        storage={"minio_object_name": "obj"},
-        uploader_id=1,
-    )
 
 
 async def _drive(
@@ -179,7 +168,7 @@ async def _drive(
     raised = None
     try:
         await document_pipeline._process_image_document_static(
-            document=_make_document(),
+            document=make_document(doc_id=71, filename="a.png", file_type="png"),
             file_content=b"\x89PNG",
             session=_Session(),
             _logger=_SILENT_LOGGER,
@@ -293,7 +282,7 @@ async def test_skip_on_quota_off_reraises(monkeypatch):
     raised = None
     try:
         await document_pipeline._process_image_document_static(
-            document=_make_document(),
+            document=make_document(doc_id=71, filename="a.png", file_type="png"),
             file_content=b"\x89PNG",
             session=_Session(),
             _logger=_SILENT_LOGGER,

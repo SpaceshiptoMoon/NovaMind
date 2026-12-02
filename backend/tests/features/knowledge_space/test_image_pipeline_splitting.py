@@ -30,29 +30,13 @@ from novamind.features.knowledge_space.services import (
     pipeline_steps,
 )
 from novamind.features.knowledge_space.services.pipeline_steps import TailInputs
+from _factories import make_document, make_task
 
 pytestmark = pytest.mark.unit
 
 
-def _make_document() -> SimpleNamespace:
-    return SimpleNamespace(
-        id=61,
-        space_id=1,
-        kb_id=1,
-        file_hash="h",
-        filename="x.png",
-        file_type="png",
-        storage={"minio_object_name": "obj"},
-        uploader_id=1,
-    )
 
 
-def _make_task() -> SimpleNamespace:
-    return SimpleNamespace(
-        start_step=lambda *a, **k: None,
-        finish_step=lambda *a, **k: None,
-        mark_completed=lambda *a, **k: None,
-    )
 
 
 class _FakeSession:
@@ -96,9 +80,9 @@ async def test_image_dirty_image_subkey_does_not_break_split(monkeypatch):
 
     result = await pipeline_steps.run_post_parse_tail(
 TailInputs(
-        document=_make_document(),
+        document=make_document(),
         session=_FakeSession(),
-        task=_make_task(),
+        task=make_task(),
         model_config_port=None,
         logger=None,
         chunk_type=ChunkType.IMAGE,
@@ -125,9 +109,9 @@ async def test_image_description_is_splittable_into_multiple_chunks(monkeypatch)
 
     result = await pipeline_steps.run_post_parse_tail(
 TailInputs(
-        document=_make_document(),
+        document=make_document(),
         session=_FakeSession(),
-        task=_make_task(),
+        task=make_task(),
         model_config_port=None,
         logger=None,
         chunk_type=ChunkType.IMAGE,
@@ -158,9 +142,9 @@ async def test_full_text_with_dirty_top_level_strategy_still_raises(monkeypatch)
     with pytest.raises(ValueError, match="不支持的切分策略"):
         await pipeline_steps.run_post_parse_tail(
 TailInputs(
-            document=_make_document(),
+            document=make_document(),
             session=_FakeSession(),
-            task=_make_task(),
+            task=make_task(),
             model_config_port=None,
             logger=None,
             chunk_type=ChunkType.IMAGE,
@@ -182,9 +166,9 @@ async def test_image_delimiter_strategy_with_separators_passthrough(monkeypatch)
 
     result = await pipeline_steps.run_post_parse_tail(
 TailInputs(
-        document=_make_document(),
+        document=make_document(),
         session=_FakeSession(),
-        task=_make_task(),
+        task=make_task(),
         model_config_port=None,
         logger=None,
         chunk_type=ChunkType.IMAGE,

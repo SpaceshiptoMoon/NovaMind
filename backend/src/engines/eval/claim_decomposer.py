@@ -19,7 +19,7 @@ class ClaimDecomposer:
         self._prompt_provider = prompt_provider
         self._logger = logger
 
-    async def decompose(self, generated_answer: str) -> list[str]:
+    async def decompose(self, generated_answer: str) -> list[str] | None:
         """
         将 AI 回答拆解为独立 claims
 

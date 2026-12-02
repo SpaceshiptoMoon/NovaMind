@@ -13,9 +13,11 @@ from types import SimpleNamespace
 
 import pytest
 from novamind.features.evaluation.schemas.evaluation_schema import EvaluationConfig
+from novamind.features.evaluation.services.retrieval_match import (
+    chunk_matches_expected,
+)
 from novamind.features.evaluation.services.evaluation_service import (
     EvaluationService,
-    _chunk_matches_expected,
 )
 
 
@@ -62,10 +64,10 @@ async def _diagnose(service, es_client=None):
 def test_chunk_matches_expected_by_doc_and_chunk_id():
     """匹配函数：chunk_id 与 document_id 双通道，source 层透传兼容。"""
     expected = {"576", "chunk_x"}
-    assert _chunk_matches_expected({"chunk_id": "c1", "document_id": 576}, expected)
-    assert _chunk_matches_expected({"chunk_id": "chunk_x"}, expected)
-    assert _chunk_matches_expected({"chunk_id": "c1", "source": {"document_id": "576"}}, expected)
-    assert not _chunk_matches_expected({"chunk_id": "c1", "document_id": 100}, expected)
+    assert chunk_matches_expected({"chunk_id": "c1", "document_id": 576}, expected)
+    assert chunk_matches_expected({"chunk_id": "chunk_x"}, expected)
+    assert chunk_matches_expected({"chunk_id": "c1", "source": {"document_id": "576"}}, expected)
+    assert not chunk_matches_expected({"chunk_id": "c1", "document_id": 100}, expected)
 
 
 @pytest.mark.asyncio

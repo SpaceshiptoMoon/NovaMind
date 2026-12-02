@@ -3,7 +3,7 @@
 网关把用户已配置的 LLM（ModelConfigService 公共面）以 OpenAI 协议对外暴露。
 职责边界：
 - 错误翻译收敛于此：ModelProviderError → OpenAI 错误信封（HTTP 语义归 feature 层）；
-- 能力协商与工作台同语义（resolve_capabilities），失败方向安全；
+- 能力协商走 resolve_capabilities（按已配模型聚合能力面），失败方向安全；
 - 直连已配模型名，不做别名映射。
 """
 from __future__ import annotations
@@ -161,7 +161,7 @@ class OpenAiGatewayService:
         """能力协商裁决：tools 不支持显式报错，thinking 不支持静默关闭。
 
         tools 静默剥离 = 外部客户端期待 tool_calls 却永远等不到（错误结果）；
-        thinking 静默关闭 = 纯能力缺失退化（安全方向）——与工作台同语义。
+        thinking 静默关闭 = 纯能力缺失退化（安全方向）。
 
         Raises:
             GatewayRequestError: 请求 tools 但模型不支持（400）。
