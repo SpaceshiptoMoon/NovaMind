@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from io import BytesIO
 from pathlib import Path
 
@@ -79,7 +80,14 @@ class RAGFlowPptParser:
                 texts = []
                 for paragraph in text_frame.paragraphs:
                     if paragraph.text.strip():
-                        texts.append(self._get_bulleted_text(paragraph))
+                        line = self._get_bulleted_text(paragraph)
+                        # 超链接 URL 渲染：run 含 hyperlink.address 时追加
+                        # （仅 http/https 外链；内链是导航噪音）
+                        for run in paragraph.runs:
+                            addr = getattr(run.hyperlink, "address", None) if run.hyperlink else None
+                            if addr and addr.startswith(("http://", "https://")) and addr not in line:
+                                line = f"{line} ({addr})"
+                        texts.append(line)
                 return "\n".join(texts)
 
             # 原生图表（GraphicFrame.chart）：系列数据存独立 chart part，
@@ -96,17 +104,7 @@ class RAGFlowPptParser:
                 return shape.text.strip() if hasattr(shape, "text") else ""
 
             if shape_type == 19:
-                table = shape.table
-                rows = []
-                for row_idx in range(1, len(table.rows)):
-                    rows.append(
-                        "; ".join(
-                            f"{table.cell(0, col_idx).text}: {table.cell(row_idx, col_idx).text}"
-                            for col_idx in range(len(table.columns))
-                            if table.cell(row_idx, col_idx)
-                        )
-                    )
-                return "\n".join(rows)
+                return "\n".join(self._table_to_lines(shape.table))
 
             # 图片形状（MSO_SHAPE_TYPE.PICTURE=13）：blob 进 figure 契约，
             # markdown 占位符进文本流——此前整图静默丢失
@@ -138,6 +136,109 @@ class RAGFlowPptParser:
         except Exception as exc:
             logging.error("Error processing PPT shape: %s", exc)
             return ""
+
+    def _table_to_lines(self, table) -> list[str]:
+        """PPT 表格转「表头: 值」行列表（带类型投票表头检测）。
+
+        判据与 docx _compose_table_content 同源：数据格类型投票定主导类型
+        （数值/日期/文本），数值主导时非主导行识别为表头。非数值主导表
+        （纯文本表）不启用表头假设——全行按数据输出（首行可能是数据不是
+        列名）。
+
+        Args:
+            table: python-pptx Table 对象。
+
+        Returns:
+            「表头: 值; …」行文本列表（每行自包含）。
+        """
+        if len(table.rows) < 1:
+            return []
+        # 网格提取（合并格 python-pptx 返回原格重复——保留网格位对齐）
+        grid = [
+            [table.cell(r_i, c_i).text.strip() for c_i in range(len(table.columns))]
+            for r_i in range(len(table.rows))
+        ]
+
+        def block_type(text: str) -> str:
+            if not text:
+                return ""
+            if re.match(r"^(20|19)\d{2}[年/-]", text):
+                return "Dt"
+            if re.match(r"^[0-9.,+%/ -]+$", text):
+                return "Nu"
+            return "Tx"
+
+        column_count = len(grid[0]) if grid else 0
+        data_rows = grid[1:] if len(grid) > 1 else []
+
+        # 类型投票：数据格主导类型
+        type_counts: dict[str, int] = {}
+        for row in data_rows:
+            for cell in row:
+                t = block_type(cell)
+                if t:
+                    type_counts[t] = type_counts.get(t, 0) + 1
+        dominant = max(type_counts.items(), key=lambda x: x[1])[0] if type_counts else "Tx"
+
+        # 表头行：数值主导表的非主导行
+        header_rows = set()
+        if dominant == "Nu":
+            for r_i, row in enumerate(grid):
+                row_types = {}
+                for cell in row:
+                    t = block_type(cell)
+                    if t:
+                        row_types[t] = row_types.get(t, 0) + 1
+                row_type = max(row_types.items(), key=lambda x: x[1])[0] if row_types else "Tx"
+                if row_type != "Nu":
+                    header_rows.add(r_i)
+        elif dominant != "Nu" and len(grid) > 1:
+            # 非数值主导：首行仍为表头（PPT 表格通常有首行表头）
+            first_types = {block_type(c) for c in grid[0]}
+            if first_types <= {"Tx", ""} and dominant == "Tx":
+                # 纯文本表首行也是文本 → 首行是表头还是数据不可判——
+                # 保守取首行为表头（PPT 表格首行几乎总是表头）
+                header_rows.add(0)
+
+        lines: list[str] = []
+        budget = 2000
+        for r_i in range(len(grid)):
+            if r_i in header_rows:
+                continue
+            cells = []
+            for c_i in range(min(column_count, len(grid[r_i]))):
+                value = grid[r_i][c_i]
+                if not value:
+                    continue
+                # 分号转义
+                value = value.replace(";", "\\;")
+                header_parts = []
+                for h_i in sorted(header_rows):
+                    hv = grid[h_i][c_i].strip() if h_i < len(grid) else ""
+                    if hv and hv not in header_parts:
+                        header_parts.append(hv)
+                prefix = (",".join(header_parts) + ": ") if header_parts else ""
+                cells.append(prefix + value)
+            if not cells:
+                continue
+            # 巨格拆行：最长 cell 超预算时分段、其余列重复（对齐 excel 哲学）
+            max_cell = max(len(c) for c in cells)
+            if max_cell > budget:
+                import math as _math
+
+                n_seg = _math.ceil(max_cell / budget)
+                seg_cols = []
+                for c in cells:
+                    if len(c) > budget:
+                        step = _math.ceil(len(c) / n_seg)
+                        seg_cols.append([c[i : i + step] for i in range(0, len(c), step)])
+                    else:
+                        seg_cols.append([c] * n_seg)
+                for si in range(n_seg):
+                    lines.append(";".join(col[si] for col in seg_cols))
+            else:
+                lines.append(";".join(cells))
+        return lines
 
     @staticmethod
     def _chart_to_text(chart) -> str:
@@ -234,5 +335,11 @@ class RAGFlowPptParser:
                 notes_text = slide.notes_slide.notes_text_frame.text.strip()
                 if notes_text:
                     texts.append(f"[备注] {notes_text}")
-            texts_by_slide.append("\n".join(texts))
+            slide_text = "\n".join(texts)
+            # 超长 slide 拆为多条（embedding 上限约束；8k 对齐 bge 类模型）
+            # 按 8000 字符硬切，保证每条有界
+            while len(slide_text) > 8000:
+                texts_by_slide.append(slide_text[:8000])
+                slide_text = slide_text[8000:]
+            texts_by_slide.append(slide_text)
         return texts_by_slide, figures
