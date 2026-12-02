@@ -1077,9 +1077,13 @@ class RAGFlowExcelParser:
             title_part, sep, loc_part = caption.rpartition("｜")
             if not sep or "!" not in loc_part:
                 loc_part, title_part = caption, ""
-            sheet_name = loc_part.split("!")[0].strip()
             region_m = re.search(r"!([A-Za-z]+\d+:[A-Za-z]+\d+)", loc_part)
-            region = region_m.group(1) if region_m else ""
+            if not region_m:
+                # 非 Excel caption（如 docx 表格的所属标题路径）：整体作标题
+                out.append(f"标题={caption}" if caption else None)
+                continue
+            sheet_name = loc_part.split("!")[0].strip()
+            region = region_m.group(1)
             unit_m = re.search(r"（单位：([^）]*)）", loc_part)
             unit = unit_m.group(1) if unit_m else ""
 

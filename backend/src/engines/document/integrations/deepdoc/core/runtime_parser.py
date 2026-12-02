@@ -505,14 +505,19 @@ class DeepDocParser:
                 doc_blocks.append(
                     UnifiedBlock(kind=KIND_FIGURE, text=figure_id, caption=f"图片{image_count}")
                 )
-            # 表格占位项：把对应表格文本插回文档原位（body 序），不再堆尾
+            # 表格占位项：把对应表格文本插回文档原位（body 序），不再堆尾。
+            # caption 带所属标题路径——表格行与所属章节拆进不同 chunk 时，
+            # 每个 chunk 仍自带「这张表属于哪一章」的语境（同 excel caption 哲学）
             table_index = section.get("table_index")
             if table_index is not None and 0 <= table_index < len(tables):
+                table_caption = " > ".join(heading_stack)
                 for item in tables[table_index]:
                     item = item.strip()
                     if item:
                         flattened_tables.append(item)
-                        html = self._table_text_to_html(item)
+                        html = self._table_text_to_html(
+                            item, caption=table_caption or None
+                        )
                         blocks.append(html)
                         doc_blocks.append(
                             UnifiedBlock(kind=KIND_TABLE, text=html, is_html=True)
@@ -776,16 +781,24 @@ class DeepDocParser:
             return 1
 
     @staticmethod
-    def _table_text_to_html(table_text: str) -> str:
+    def _table_text_to_html(table_text: str, caption: str | None = None) -> str:
         """「a: b; c: d」行文本转简单 HTML 表格。
 
         单元格文本必须 escape：该 HTML 同时是 chunk 正文、embedding 输入与前端
         渲染内容，cell 来自 docx 原始解码文本，裸拼可注入任意标签（对齐
         parsers/html.py、parsers/excel.py 的 cell 级 escape 惯例）。
+
+        Args:
+            table_text: 「表头: 值; …」行文本（\n 分隔多行）。
+            caption: 表格标题（所属标题路径），进 <caption> 随每 chunk 重复。
+
+        Returns:
+            HTML 表格串；空行文本返回空串。
         """
         rows = [row.strip() for row in table_text.split("\n") if row.strip()]
         if not rows:
             return ""
+        caption_html = f"<caption>{html.escape(caption)}</caption>" if caption else ""
         html_rows = []
         for row in rows:
             cells = [cell.strip() for cell in row.split(";") if cell.strip()]
@@ -794,7 +807,7 @@ class DeepDocParser:
                 + "".join(f"<td>{html.escape(cell)}</td>" for cell in cells)
                 + "</tr>"
             )
-        return "<table>" + "".join(html_rows) + "</table>"
+        return "<table>" + caption_html + "".join(html_rows) + "</table>"
 
     @staticmethod
     def _chunk_blocks(blocks: Sequence[str], chunk_size: int) -> list[str]:

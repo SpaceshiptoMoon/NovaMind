@@ -42,6 +42,8 @@ _OLE_HEADER_MAGIC = b"\xd0\xcf\x11\xe0"
 # 工具链与公式对象 fallback 中仍常见；注册类元素的 .xpath 只认这张表，缺前缀
 # 直接查不到元素，模块加载期注入一次
 _DOCX_NSMAP.setdefault("v", "urn:schemas-microsoft-com:vml")
+# OMML 公式（m:oMath/m:t）同款：注册类元素 .xpath 只认这张表
+_DOCX_NSMAP.setdefault("m", "http://schemas.openxmlformats.org/officeDocument/2006/math")
 
 
 class RAGFlowDocxParser:
@@ -105,25 +107,83 @@ class RAGFlowDocxParser:
         return LazyImage(image_blobs)
 
     def _extract_table_content(self, table: Any) -> list[str]:
-        """把表格对象转为二维文本行，交由 _compose_table_content 拼装。"""
-        # 合并单元格去重：python-docx 对 spanned 网格位返回同一 cell，
-        # 不去重会让合并表头/单元格文本重复 N 遍（红队 P1-2）
-        rows = []
-        for row in table.rows:
-            seen_tc = set()
-            row_texts = []
-            for cell in row.cells:
-                if id(cell._tc) in seen_tc:
-                    continue
-                seen_tc.add(id(cell._tc))
-                row_texts.append(cell.text)
-            rows.append(row_texts)
+        """把表格对象转为二维文本行，交由 _compose_table_content 拼装。
+
+        单元格按网格位保留（python-docx 对 gridSpan/vMerge 返回原格对象重复
+        占位）：组头/类别必须按列位对齐，按行去重会把合并列整体左移一位
+        （实测「华东区,成本: 1200」错位）。合并重复在拼装层语义化处理：组头
+        按列去重拼复合表头，数据行连续同值并一格。
+        """
+        rows = [
+            [self._cell_text_with_comments(cell) for cell in row.cells]
+            for row in table.rows
+        ]
+        # 行式拼装以 \n 分行，单元格内换行（vMerge 合并段落的必然产物）
+        # 必须归一为空格，否则一个格的换行会把一行撕成两行
+        rows = [[" ".join(text.split()) for text in row] for row in rows]
         lines = self._compose_table_content(rows)
         # 表格单元格内嵌的原生图表/SmartArt：cell.text 不含（走独立 part），
         # 追加在表格文本尾部避免整块丢失
         lines.extend(self._chart_texts(table._tbl))
         lines.extend(self._smartart_texts(table._tbl))
+        # 嵌套表格：cell.text 不含 cell.tables，递归提取（内容保全优先于
+        # 精确锚位，追加在表尾）
+        lines.extend(self._nested_table_rows(table))
         return lines
+
+    def _cell_text_with_comments(self, cell: Any) -> str:
+        """单元格文本 + 其内锚定的批注（表格内批注不随 body 遍历丢失）。
+
+        Args:
+            cell: python-docx _Cell 对象。
+
+        Returns:
+            单元格文本；锚有批注时以「 [批注(作者): 文本]」追加在尾部。
+        """
+        text = " ".join(cell.text.split())
+        try:
+            comment_ids = cell._tc.xpath(
+                ".//w:commentRangeStart/@w:id | .//w:commentReference/@w:id"
+            )
+        except Exception:
+            return text
+        seen: set[str] = set()
+        for cid in comment_ids:
+            if cid in seen:
+                continue
+            seen.add(cid)
+            author, note = self._comments.get(str(cid), ("", ""))
+            if note:
+                label = f"批注({author})" if author else "批注"
+                text = f"{text} [{label}: {note}]" if text else f"[{label}: {note}]"
+        return text
+
+    def _nested_table_rows(self, table: Any, _depth: int = 0) -> list[str]:
+        """递归提取嵌套表格（cell.tables）的文本行（拍平的行串列表）。
+
+        深度防护 3 层（真实文档嵌套极少超过 2 层）；tc 去重防止合并格重复
+        展开同一张内嵌表。
+        """
+        if _depth >= 3:
+            return []
+        out: list[str] = []
+        seen_tc: set[int] = set()
+        for row in table.rows:
+            for cell in row.cells:
+                if id(cell._tc) in seen_tc:
+                    continue
+                seen_tc.add(id(cell._tc))
+                for inner in cell.tables:
+                    inner_rows = [
+                        [self._cell_text_with_comments(inner_cell) for inner_cell in inner_row.cells]
+                        for inner_row in inner.rows
+                    ]
+                    inner_rows = [
+                        [" ".join(text.split()) for text in inner_row] for inner_row in inner_rows
+                    ]
+                    out.extend(self._compose_table_content(inner_rows))
+                    out.extend(self._nested_table_rows(inner, _depth + 1))
+        return out
 
     def _compose_table_content(self, rows: Sequence[Sequence[str]]) -> list[str]:
         """按表头-数据行关系把表格行拼装为「表头: 值」文本。
@@ -213,7 +273,10 @@ class RAGFlowDocxParser:
             for column_index in range(column_count):
                 value = str(normalized_rows[row_index][column_index]).strip()
                 if value:
-                    cells.append(headers[column_index] + value)
+                    entry = headers[column_index] + value
+                    if cells and entry == cells[-1]:
+                        continue  # gridSpan 数据格重复占位：连续同值并一格
+                    cells.append(entry)
             lines.append(";".join(cells))
 
         if column_count > 3:
@@ -261,6 +324,8 @@ class RAGFlowDocxParser:
         guard_office_zip(payload, "docx")
         self.doc = Document(BytesIO(payload))
         self._footnotes = self._load_footnotes()
+        self._endnotes = self._load_endnotes()
+        self._comments = self._load_comments()
         # 图片 artifact_id 计数器（每文档重置；闭包内自增）
         self._figure_counter = 0
         # 内容绑定盐：占位符防正文同形伪造（见 document_model 协议注释）
@@ -303,6 +368,24 @@ class RAGFlowDocxParser:
                 self._figure_counter += 1
                 link = f"![图片]({figure_placeholder(self._figure_salt, figure_id)})"
                 text = f"{text}\n{link}" if text else link
+            # OMML 公式：m:oMath 的 m:t 线性化内联（公式是正文内容不是噪音，
+            # python-docx 不暴露；每段可能多个公式，段内以「；」连接）
+            math_texts = []
+            try:
+                for om in paragraph._element.xpath(".//m:oMath"):
+                    # m:oMath 返回的是非注册类 lxml 元素，.xpath 无内置 nsmap
+                    # （同 _paragraph_textbox_texts 的陷阱），必须显式传表
+                    seg = "".join(
+                        t.text or ""
+                        for t in om.xpath(".//m:t", namespaces=_DOCX_NSMAP)
+                    ).strip()
+                    if seg:
+                        math_texts.append(seg)
+            except Exception:
+                math_texts = []
+            if math_texts:
+                formula = f"[公式: {'；'.join(math_texts)}]"
+                text = f"{text}\n{formula}" if text else formula
             if from_page <= parsed_page < to_page and text:
                 # 脚注引用内联：正文词句与注释同 context 进 chunk
                 ref_ids = paragraph._element.xpath(".//w:footnoteReference/@w:id")
@@ -310,6 +393,26 @@ class RAGFlowDocxParser:
                     note = self._footnotes.get(str(fid))
                     if note:
                         text = f"{text} [脚注{fid}: {note}]"
+                # 尾注引用内联（同脚注形态，独立 endnotes part）
+                endref_ids = paragraph._element.xpath(".//w:endnoteReference/@w:id")
+                for eid in endref_ids:
+                    note = self._endnotes.get(str(eid))
+                    if note:
+                        text = f"{text} [尾注{eid}: {note}]"
+                # 批注内联（[批注(作者): 文本]，与 Excel 新式批注同形态）：
+                # commentRangeStart 锚在所标注 runs 所在段落，同段可见
+                comment_ids = paragraph._element.xpath(
+                    ".//w:commentRangeStart/@w:id | .//w:commentReference/@w:id"
+                )
+                seen_comment_ids: set[str] = set()
+                for cid in comment_ids:
+                    if cid in seen_comment_ids:
+                        continue
+                    seen_comment_ids.add(cid)
+                    author, note = self._comments.get(str(cid), ("", ""))
+                    if note:
+                        label = f"批注({author})" if author else "批注"
+                        text = f"{text} [{label}: {note}]"
                 style_name = (
                     paragraph.style.name if hasattr(paragraph.style, "name") else ""
                 )
@@ -393,18 +496,71 @@ class RAGFlowDocxParser:
         Returns:
             {脚注 id: 注释文本}；无脚注 part 或解析失败返回空 dict。
         """
+        return self._load_notes("/footnotes", "footnote")
+
+    def _load_endnotes(self) -> dict[str, str]:
+        """读取尾注 part（结构同脚注，独立 endnotes part）。
+
+        Returns:
+            {尾注 id: 注释文本}；无尾注 part 或解析失败返回空 dict。
+        """
+        return self._load_notes("/endnotes", "endnote")
+
+    def _load_comments(self) -> dict[str, tuple[str, str]]:
+        """读取批注 part（comments.xml，python-docx 1.2 以下无 API、经关系直取）。
+
+        Returns:
+            {批注 id: (作者, 文本)}；无批注 part 或解析失败返回空 dict。
+        """
         from docx.oxml.ns import nsmap
 
         try:
             for rel in self.doc.part.rels.values():
-                if rel.reltype.endswith("/footnotes"):
+                if rel.reltype.endswith("/comments"):
+                    blob = rel.target_part.blob
+                    break
+            else:
+                return {}
+            root = safe_fromstring(blob)
+            out: dict[str, tuple[str, str]] = {}
+            for comment in root.xpath(".//w:comment", namespaces=nsmap):
+                cid = comment.get(qn("w:id"))
+                author = comment.get(qn("w:author")) or ""
+                text = " ".join(
+                    "".join(
+                        t.text or "" for t in p.xpath(".//w:t", namespaces=nsmap)
+                    ).strip()
+                    for p in comment.xpath(".//w:p", namespaces=nsmap)
+                    if "".join(t.text or "" for t in p.xpath(".//w:t", namespaces=nsmap)).strip()
+                )
+                if cid is not None and text:
+                    out[cid] = (author, text)
+            return out
+        except Exception:
+            return {}
+
+    def _load_notes(self, part_suffix: str, tag: str) -> dict[str, str]:
+        """脚注/尾注 part 通用加载：{id: 注释文本}（separator 类跳过）。
+
+        Args:
+            part_suffix: 关系类型后缀（/footnotes、/endnotes）。
+            tag: 注释元素名（footnote/endnote）。
+
+        Returns:
+            {id: 文本}；part 缺失或解析失败返回空 dict。
+        """
+        from docx.oxml.ns import nsmap
+
+        try:
+            for rel in self.doc.part.rels.values():
+                if rel.reltype.endswith(part_suffix):
                     blob = rel.target_part.blob
                     break
             else:
                 return {}
             root = safe_fromstring(blob)
             out: dict[str, str] = {}
-            for fn in root.xpath(".//w:footnote", namespaces=nsmap):
+            for fn in root.xpath(f".//w:{tag}", namespaces=nsmap):
                 if fn.get(qn("w:type")):
                     continue  # separator/continuationSeparator 非真实注释
                 fid = fn.get(qn("w:id"))
