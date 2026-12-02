@@ -47,6 +47,9 @@ _DOCX_NSMAP.setdefault("m", "http://schemas.openxmlformats.org/officeDocument/20
 # OLE 嵌入对象（o:OLEObject，word/embeddings/ 载荷）同款注入
 _DOCX_NSMAP.setdefault("o", "urn:schemas-microsoft-com:office:office")
 
+# OMML 命名空间（Clark 形态用于 iter/tag 比对；前缀形态用于 xpath）
+_OMML_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+
 # OLE ProgID 前缀 → 友好名（占位留痕用；未命中回退原始 ProgID）
 _OLE_PROGID_NAMES = (
     ("Excel.Sheet", "Excel 工作表"),
@@ -193,12 +196,13 @@ class RAGFlowDocxParser:
         # OMML 公式内联（学报排版常把公式框进表格单元格；m:t 线性化）
         try:
             math_texts = [
-                "".join(t.text or "" for t in om.xpath(".//m:t", namespaces=_DOCX_NSMAP)).strip()
+                seg
                 for om in cell._tc.xpath(".//m:oMath")
+                for seg in [self._omath_to_latex(om, _DOCX_NSMAP)]
+                if seg
             ]
         except Exception:
             math_texts = []
-        math_texts = [seg for seg in math_texts if seg]
         if math_texts:
             formula = "[公式: " + "；".join(math_texts) + "]"
             text = f"{text} {formula}" if text else formula
@@ -396,23 +400,11 @@ class RAGFlowDocxParser:
             nonlocal parsed_page
             if parsed_page > to_page:
                 return
-            # 修订模式段落：python-docx 对 w:ins/w:del 静默——runs/text 均不含
-            # 插入文本（实测修订段整段消失），需按「接受修订终稿」XML 级提取
-            has_revisions = bool(
-                paragraph._element.xpath(".//w:ins or .//w:del")
-            )
-            if has_revisions:
-                text = self._accepted_text(paragraph._element).strip()
-            elif paragraph._element.xpath(".//w:fldChar"):
-                # 正文域缓存剥除：与页眉页脚同策略（PAGE/日期类缓存值是渲染
-                # 噪音；TOC 复杂域的目录列表同剥——标题本体在正文）。无域
-                # 段落仍走 paragraph.text（保留超链接显示文本）
-                text = self._visible_text_without_fields(paragraph._element).strip()
-            else:
-                # paragraph.text 含超链接显示文本（runs 累加会丢 hyperlink 内
-                # 文字，python-docx 1.2 实测：hyperlink-only 段落 runs 为空而
-                # text 完整）
-                text = (paragraph.text or "").strip()
+            # 统一原位线性化：正文 w:t 与 OMML 公式（LaTeX）按文档序交错。
+            # 天然覆盖：修订删除文本（w:delText 非 w:t，接受终稿语义）、域
+            # 缓存剥除（fldChar/fldSimple，与页眉策略一致）、超链接显示文本
+            # （w:t 原样收集）、公式原位（此前堆积段尾留 98 处空缺）
+            text = self._paragraph_text_with_math(paragraph._element).strip()
             breaks = paragraph._element.xpath(".//w:lastRenderedPageBreak")
             parsed_page += len(breaks)
             # 图片先于 text 判定提取：纯图片段（图片独占一段，Word 常见形态）
@@ -441,24 +433,6 @@ class RAGFlowDocxParser:
                 alt = image_caption or "图片"
                 link = f"![{alt}]({figure_placeholder(self._figure_salt, figure_id)})"
                 text = f"{text}\n{link}" if text else link
-            # OMML 公式：m:oMath 的 m:t 线性化内联（公式是正文内容不是噪音，
-            # python-docx 不暴露；每段可能多个公式，段内以「；」连接）
-            math_texts = []
-            try:
-                for om in paragraph._element.xpath(".//m:oMath"):
-                    # m:oMath 返回的是非注册类 lxml 元素，.xpath 无内置 nsmap
-                    # （同 _paragraph_textbox_texts 的陷阱），必须显式传表
-                    seg = "".join(
-                        t.text or ""
-                        for t in om.xpath(".//m:t", namespaces=_DOCX_NSMAP)
-                    ).strip()
-                    if seg:
-                        math_texts.append(seg)
-            except Exception:
-                math_texts = []
-            if math_texts:
-                formula = f"[公式: {'；'.join(math_texts)}]"
-                text = f"{text}\n{formula}" if text else formula
             # OLE 嵌入对象：留痕占位（对象载荷在 embeddings part，属独立
             # 文档不展开；ProgID 映射友好名便于检索理解）
             ole_labels = []
@@ -660,20 +634,124 @@ class RAGFlowDocxParser:
             return 1
         return None
 
-    def _accepted_text(self, p_element) -> str:
-        """接受修订视角的段落文本：保留插入（w:ins）文字，丢弃删除（w:del）文字。
+    def _omath_to_latex(self, om_element, nsmap: dict) -> str:
+        """OMML → LaTeX 线性转换（高频结构映射；未知元素回退 m:t 拼接）。
 
-        知识库入库语义取「接受修订后的终稿」。w:del 内是被删除文字
-        （w:delText，不含 w:t），w:t 直取天然排除；普通/超链接/插入内文字
-        统一经 .//w:t 收集。纯文本拼接丢弃 tab/换行符（RAG 文本可接受）。
+        覆盖：分式（m:f→\\frac）、上下标（m:sSup/sSub/sSubSup）、定界符
+        （m:d→begChr..endChr）、根号（m:rad）、函数（m:func）、矩阵
+        （m:m→matrix 环境）。无法映射的元素递归子元素拼接；转换异常/为空
+        回退 m:t 拼接（失败方向安全：内容保底优于报错）。
         """
+        def conv(el) -> str:
+            if el is None:
+                return ""
+            if not isinstance(el.tag, str):
+                return ""
+            local = el.tag.rsplit("}", 1)[-1]
+            if local == "t":
+                return el.text or ""
+            if local == "f":
+                return "\\frac{" + conv(el.find("m:num", namespaces=nsmap)) + "}{" + conv(el.find("m:den", namespaces=nsmap)) + "}"
+            if local == "sSup":
+                return conv(el.find("m:e", namespaces=nsmap)) + "^{" + conv(el.find("m:sup", namespaces=nsmap)) + "}"
+            if local == "sSub":
+                return conv(el.find("m:e", namespaces=nsmap)) + "_{" + conv(el.find("m:sub", namespaces=nsmap)) + "}"
+            if local == "sSubSup":
+                return (conv(el.find("m:e", namespaces=nsmap)) + "_{"
+                        + conv(el.find("m:sub", namespaces=nsmap)) + "}^{"
+                        + conv(el.find("m:sup", namespaces=nsmap)) + "}")
+            if local == "d":
+                beg = el.xpath("./m:dPr/m:begChr/@m:val", namespaces=nsmap)
+                end = el.xpath("./m:dPr/m:endChr/@m:val", namespaces=nsmap)
+                inner = "".join(conv(e) for e in el.findall("m:e", namespaces=nsmap))
+                return (beg[0] if beg else "(") + inner + (end[0] if end else ")")
+            if local == "rad":
+                e = el.find("m:e", namespaces=nsmap)
+                inner = conv(e) if e is not None else ""
+                deg_hidden = el.xpath("./m:radPr/m:degHide/@m:val", namespaces=nsmap)
+                deg = el.find("m:deg", namespaces=nsmap)
+                deg_text = conv(deg) if deg is not None else ""
+                if deg_hidden or not deg_text:
+                    return "\\sqrt{" + inner + "}"
+                return "\\sqrt[" + deg_text + "]{" + inner + "}"
+            if local == "func":
+                fname = el.find("m:fName", namespaces=nsmap)
+                e = el.find("m:e", namespaces=nsmap)
+                return (conv(fname) if fname is not None else "") + "(" + (conv(e) if e is not None else "") + ")"
+            if local == "m":
+                rows = el.findall("m:mr", namespaces=nsmap)
+                body = " \\\\ ".join(
+                    " & ".join(conv(e) for e in mr.findall("m:e", namespaces=nsmap))
+                    for mr in rows
+                )
+                return "\\begin{matrix}" + body + "\\end{matrix}"
+            if local in ("e", "num", "den", "sup", "sub", "deg", "fName", "mr"):
+                return "".join(conv(c) for c in el)
+            kids = "".join(conv(c) for c in el)
+            if kids:
+                return kids
+            return "".join(t.text or "" for t in el.xpath(".//m:t", namespaces=nsmap))
+
         try:
-            # p_element 是 python-docx 注册类（CT_P），其 .xpath 自带命名空间表
-            # （不可传 namespaces 参数，会 TypeError）
-            nodes = p_element.xpath(".//w:t[not(ancestor::w:del)]")
+            result = conv(om_element)
+            if result.strip():
+                return result.strip()
         except Exception:
-            return ""
-        return "".join(node.text or "" for node in nodes)
+            pass
+        return "".join(
+            t.text or "" for t in om_element.xpath(".//m:t", namespaces=nsmap)
+        ).strip()
+
+    def _paragraph_text_with_math(self, p_element) -> str:
+        """按文档序线性化段落：正文 w:t 与 OMML 公式原位交错。
+
+        paragraph.text 只收 w:t——公式原位留空洞后堆积段尾（实测 98 处
+        「矩阵␣␣及其」空缺）。遍历按子树文档序：w:t 原位、m:oMath 原位转
+        LaTeX、域缓存（fldChar/fldSimple）剥除与页眉同策略。m:t 非 w:t
+        不会重复计数；超链接显示文本（w:t）保留。
+
+        Args:
+            p_element: 段落 CT_P 元素（注册类）。
+
+        Returns:
+            交错线性化后的段落文本。
+        """
+        parts: list[str] = []
+        field_depth = 0
+
+        def walk(el) -> None:
+            """手动递归（勿用 iter()+id 跳集：lxml 代理 GC 后地址复用会误吞元素）。"""
+            nonlocal field_depth
+            for child in el:
+                if not isinstance(child.tag, str):
+                    continue
+                if child.tag == qn("w:fldSimple"):
+                    continue  # 简单域：缓存渲染值整体剥除
+                if child.tag == qn("w:fldChar"):
+                    kind = child.get(qn("w:fldCharType"))
+                    if kind == "begin":
+                        field_depth += 1
+                    elif kind == "end":
+                        field_depth = max(0, field_depth - 1)
+                    continue
+                if child.tag == qn("w:ins"):
+                    walk(child)  # 插入修订：按终稿语义保留（含其内公式）
+                    continue
+                if child.tag == qn("w:del"):
+                    continue  # 删除修订：delText 非 w:t 天然排除，子树跳过
+                if child.tag == "{" + _OMML_NS + "}oMath":
+                    latex = self._omath_to_latex(child, nsmap=_DOCX_NSMAP)
+                    if latex:
+                        parts.append("[公式: " + latex + "]")
+                    continue  # 不下钻：内部 m:t 已在 latex 中
+                if child.tag == qn("w:t"):
+                    if field_depth == 0:
+                        parts.append(child.text or "")
+                    continue
+                walk(child)
+
+        walk(p_element)
+        return "".join(parts)
 
     def _load_footnotes(self) -> dict[str, str]:
         """读取脚注 part（python-docx 无公开 API，经关系直取 footnotes part）。

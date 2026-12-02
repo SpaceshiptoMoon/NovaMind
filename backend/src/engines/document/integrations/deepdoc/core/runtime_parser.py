@@ -505,26 +505,27 @@ class DeepDocParser:
                     caption=figure_caption,
                     image_blobs=list(image.blobs),
                 ))
-                doc_blocks.append(
-                    UnifiedBlock(kind=KIND_FIGURE, text=figure_id, caption=figure_caption)
-                )
+                # 正文块已含盐化占位符（解析器原位插入）——不再追加独立
+                # KIND_FIGURE 块：其序列化是无盐形态（__FIGURE_URL__docx_fig_N__），
+                # 业务层无法替换，曾致 markdown 图片双写且预览图挂
+                salted_placeholder = figure_placeholder(docx_salt, figure_id)
+                if salted_placeholder not in (section.get("text") or ""):
+                    doc_blocks.append(
+                        UnifiedBlock(kind=KIND_FIGURE, text=figure_id, caption=figure_caption)
+                    )
             # 表格占位项：把对应表格文本插回文档原位（body 序），不再堆尾。
-            # caption 带所属标题路径——表格行与所属章节拆进不同 chunk 时，
-            # 每个 chunk 仍自带「这张表属于哪一章」的语境（同 excel caption 哲学）
+            # 行聚合为完整 <table>（按字符预算切窗）——此前 1 行 1 表使 markdown
+            # 视图碎成 N 张单行表；caption 带所属标题路径，每窗重复保持语境
             table_index = section.get("table_index")
             if table_index is not None and 0 <= table_index < len(tables):
-                table_caption = " > ".join(heading_stack)
-                for item in tables[table_index]:
-                    item = item.strip()
-                    if item:
-                        flattened_tables.append(item)
-                        html = self._table_text_to_html(
-                            item, caption=table_caption or None
-                        )
-                        blocks.append(html)
-                        doc_blocks.append(
-                            UnifiedBlock(kind=KIND_TABLE, text=html, is_html=True)
-                        )
+                table_caption = " > ".join(heading_stack) or None
+                row_lines = [item.strip() for item in tables[table_index] if item.strip()]
+                flattened_tables.extend(row_lines)
+                for table_html in self._table_lines_to_html(row_lines, caption=table_caption):
+                    blocks.append(table_html)
+                    doc_blocks.append(
+                        UnifiedBlock(kind=KIND_TABLE, text=table_html, is_html=True)
+                    )
                 continue
             text = (section.get("text") or "").strip()
             style_name = section.get("style") or ""
@@ -557,15 +558,13 @@ class DeepDocParser:
         for group_index, group in enumerate(tables):
             if group_index in seen_table_indexes:
                 continue
-            for item in group:
-                item = item.strip()
-                if item:
-                    flattened_tables.append(item)
-                    html = self._table_text_to_html(item)
-                    blocks.append(html)
-                    doc_blocks.append(
-                        UnifiedBlock(kind=KIND_TABLE, text=html, is_html=True)
-                    )
+            row_lines = [item.strip() for item in group if item.strip()]
+            flattened_tables.extend(row_lines)
+            for table_html in self._table_lines_to_html(row_lines):
+                blocks.append(table_html)
+                doc_blocks.append(
+                    UnifiedBlock(kind=KIND_TABLE, text=table_html, is_html=True)
+                )
 
         full_text = "\n\n".join(blocks).strip()
         chunks = self._chunk_blocks(blocks, chunk_size=int(splitting_config.get("chunk_size", 1000)))
@@ -784,33 +783,47 @@ class DeepDocParser:
             return 1
 
     @staticmethod
-    def _table_text_to_html(table_text: str, caption: str | None = None) -> str:
-        """「a: b; c: d」行文本转简单 HTML 表格。
+    def _table_lines_to_html(
+        lines: list[str], caption: str | None = None, budget: int = 2000
+    ) -> list[str]:
+        """表格行文本聚合为完整 HTML 表（按字符预算切窗，caption 每窗重复）。
 
         单元格文本必须 escape：该 HTML 同时是 chunk 正文、embedding 输入与前端
         渲染内容，cell 来自 docx 原始解码文本，裸拼可注入任意标签（对齐
-        parsers/html.py、parsers/excel.py 的 cell 级 escape 惯例）。
+        parsers/html.py、parsers/excel.py 的 cell 级 escape 惯例）。行内
+        「表头: 值」前缀保证每行自包含，切窗不丢列语义。
 
         Args:
-            table_text: 「表头: 值; …」行文本（\n 分隔多行）。
-            caption: 表格标题（所属标题路径），进 <caption> 随每 chunk 重复。
+            lines: 「表头: 值; …」行文本列表。
+            caption: 表格标题（所属标题路径），进 <caption> 随每窗重复。
+            budget: 单表字符预算（2000，对齐 excel EXCEL_BLOCK_CHAR_BUDGET 量级
+                ——markdown 视图整表可读，chunk 层单块仍有界）。
 
         Returns:
-            HTML 表格串；空行文本返回空串。
+            HTML 表格块列表（每块完整 <table>）；空行集返回空列表。
         """
-        rows = [row.strip() for row in table_text.split("\n") if row.strip()]
-        if not rows:
-            return ""
         caption_html = f"<caption>{html.escape(caption)}</caption>" if caption else ""
-        html_rows = []
-        for row in rows:
-            cells = [cell.strip() for cell in row.split(";") if cell.strip()]
-            html_rows.append(
+        out: list[str] = []
+        current: list[str] = []
+        current_len = 8 + len(caption_html)  # <table></table> 骨架
+        for line in lines:
+            cells = [cell.strip() for cell in line.split(";") if cell.strip()]
+            if not cells:
+                continue
+            row_html = (
                 "<tr>"
                 + "".join(f"<td>{html.escape(cell)}</td>" for cell in cells)
                 + "</tr>"
             )
-        return "<table>" + caption_html + "".join(html_rows) + "</table>"
+            row_len = len(row_html)
+            if current and current_len + row_len > budget:
+                out.append("<table>" + caption_html + "".join(current) + "</table>\n")
+                current, current_len = [], 8 + len(caption_html)
+            current.append(row_html)
+            current_len += row_len
+        if current:
+            out.append("<table>" + caption_html + "".join(current) + "</table>\n")
+        return out
 
     @staticmethod
     def _chunk_blocks(blocks: Sequence[str], chunk_size: int) -> list[str]:
