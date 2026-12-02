@@ -924,7 +924,8 @@ async def test_generate_questions_for_chunks_static_uses_question_generation_con
     assert captured["qg_config"].max_questions_per_chunk == 4
     assert captured["qg_config"].prompt_template == "Prompt {{content}} / {{count}}"
     assert not hasattr(captured["qg_config"], "enabled")
-    assert captured["chunk_tuples"] == [("chunk body", "Demo")]
+    # (content, title, context) 三元组：context=None 为无表格元数据缺省
+    assert captured["chunk_tuples"] == [("chunk body", "Demo", None)]
     assert captured["question_texts"] == ["q1", "q2"]
     assert questions_list == [["q1", "q2"]]
     assert embeddings_list == [[[0.1], [0.2]]]
