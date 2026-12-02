@@ -34,8 +34,8 @@ import re
 from typing import Any
 
 from novamind.core.middleware.structured_logging import get_logger
-from novamind.features.evaluation.services.retrieval_match import chunk_matches_expected
 from novamind.features.evaluation.schemas.evaluation_schema import EvaluationConfig
+from novamind.features.evaluation.services.retrieval_match import chunk_matches_expected
 
 logger = get_logger(__name__)
 

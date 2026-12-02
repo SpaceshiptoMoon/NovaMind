@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+from novamind.core.auth.ws_auth import WS_CLOSE_FORBIDDEN as WS_CLOSE_APP_DENIED
 from novamind.core.authorization.app_codes import match_app_code
 from novamind.core.middleware.structured_logging import get_logger
 
@@ -16,7 +17,6 @@ logger = get_logger(__name__)
 
 # 门禁拒绝 close code：认证通过但应用被 deny-list 拒绝，与 ws_authenticate
 # 的「状态/权限不允许」同一语义，复用 auth 侧唯一常量（历史双常量已收敛）
-from novamind.core.auth.ws_auth import WS_CLOSE_FORBIDDEN as WS_CLOSE_APP_DENIED
 
 
 class AppGateMiddleware:

@@ -25,11 +25,11 @@ BACKEND_ROOT = Path(__file__).resolve().parents[3]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from _factories import make_document
 from novamind.engines.document.pipeline.document_loader import DocumentProcessor
 from novamind.features.knowledge_space.exceptions import DocumentProcessingError
 from novamind.features.knowledge_space.services import document_pipeline, pipeline_steps
 from novamind.shared.storage import elasticsearch_client as es_module
-from _factories import make_document
 
 pytestmark = pytest.mark.unit
 

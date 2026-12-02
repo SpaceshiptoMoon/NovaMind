@@ -8,7 +8,6 @@ datetime is not JSON serializable``，打崩整个 ASGI 连接（客户端仅看
 （``run_stream_to_ws`` 及其用例已随聊天流式端点剥离删除，2026-12。）
 """
 from datetime import datetime
-from typing import Any
 
 import pytest
 from novamind.core.ws import dumps_event, envelope

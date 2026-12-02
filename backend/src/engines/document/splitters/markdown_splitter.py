@@ -2,8 +2,6 @@
 import re
 
 from novamind.engines.document.splitters.base_splitter import BaseSplitter
-
-
 from novamind.engines.document.splitters.sentence_segment import SENTENCE_BOUNDARY
 
 

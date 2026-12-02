@@ -13,11 +13,11 @@ from types import SimpleNamespace
 
 import pytest
 from novamind.features.evaluation.schemas.evaluation_schema import EvaluationConfig
-from novamind.features.evaluation.services.retrieval_match import (
-    chunk_matches_expected,
-)
 from novamind.features.evaluation.services.evaluation_service import (
     EvaluationService,
+)
+from novamind.features.evaluation.services.retrieval_match import (
+    chunk_matches_expected,
 )
 
 

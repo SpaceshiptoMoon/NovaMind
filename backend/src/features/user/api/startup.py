@@ -1,31 +1,7 @@
 """用户模块启动装配：feature 注册、异常映射与预置角色初始化。"""
-from fastapi import FastAPI
 from novamind.core.authorization.permission_codes import PRESET_ROLE_PERMISSIONS, SystemPermission
 from novamind.core.database.database import get_db_session
 from novamind.core.middleware.structured_logging import get_logger
-from novamind.features.user.exceptions import (
-    AuthenticationError,
-    InvalidCredentialsError,
-    ModelConfigAlreadyExistsError,
-    ModelConfigDeleteConflictError,
-    ModelConfigNotFoundError,
-    ModelConfigTestFailedError,
-    PasswordSameAsOldError,
-    PermissionDeniedError,
-    RoleError,
-    RoleNotFoundError,
-    SearchConfigAlreadyExistsError,
-    SearchConfigError,
-    SearchConfigNotFoundError,
-    SearchConfigTestFailedError,
-    TokenExpiredError,
-    TokenInvalidError,
-    UserAlreadyExistsError,
-    UserCreationError,
-    UserError,
-    UserNotFoundError,
-    UserOperationError,
-)
 from novamind.features.user.models.role import Permission, Role, RolePermission
 from novamind.features.user.models.user import UserStatus
 from novamind.features.user.repository.user_repository import UserRepository

@@ -6,10 +6,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncGenerator
 from typing import Any
 
-from fastapi import WebSocket, WebSocketDisconnect
+from fastapi import WebSocket
 
 
 def envelope(event_type: str, data: dict[str, Any]) -> dict[str, Any]:

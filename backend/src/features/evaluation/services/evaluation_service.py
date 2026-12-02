@@ -16,7 +16,6 @@ from novamind.engines.eval import (
     GenerationEvaluator,
     RetrievalEvaluator,
 )
-from novamind.features.evaluation.services.retrieval_match import chunk_matches_expected
 from novamind.features.evaluation.exceptions import (
     EvaluationTaskNotCancellableError,
     EvaluationTaskNotComparableError,
@@ -42,6 +41,7 @@ from novamind.features.evaluation.services.result_exporter import (
     result_to_csv,
     result_to_json_bytes,
 )
+from novamind.features.evaluation.services.retrieval_match import chunk_matches_expected
 from novamind.features.evaluation.services.test_set_parser import parse_test_set
 from novamind.features.knowledge_space.services.search_service import SearchService
 from novamind.features.user.services.model_config_service import ModelConfigService

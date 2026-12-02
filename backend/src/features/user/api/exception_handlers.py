@@ -4,7 +4,6 @@
 的全局注册点经此模块引用。
 """
 from fastapi import FastAPI
-
 from novamind.core.auth.exceptions import (
     AuthenticationError as CoreAuthAuthenticationError,
 )
