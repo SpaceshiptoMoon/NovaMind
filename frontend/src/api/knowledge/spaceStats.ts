@@ -1,7 +1,6 @@
 import { request } from '../index'
 import type {
   KnowledgeGapStatsResponse,
-  ActionStatsResponse,
   KbOpsOverview,
   KbOpsGapConvertResult,
   KbOpsGapReport,
@@ -23,7 +22,7 @@ import type {
 /**
  * 空间统计 API
  *
- * 空间级运营看板：知识缺口统计与操作审计聚合 + kb-ops gap 报告。
+ * 空间级运营看板：知识缺口统计 + kb-ops gap 报告。
  */
 export const spaceStatsApi = {
   /** 知识缺口看板（KPI/趋势/零命中/低分明细/KB 聚合） */
@@ -36,11 +35,6 @@ export const spaceStatsApi = {
   }) {
     const { spaceId, ...query } = params || { spaceId: 0 }
     return request.get<KnowledgeGapStatsResponse>(`/spaces/${spaceId}/stats/knowledge-gap`, query)
-  },
-
-  /** 空间操作审计统计 */
-  getActionStats(spaceId: number, params?: { start?: string; end?: string }) {
-    return request.get<ActionStatsResponse>(`/spaces/${spaceId}/stats/actions`, params)
   },
 
   /** kb-ops 知识缺口报告（归因分布 + 内容缺口清单，A2） */

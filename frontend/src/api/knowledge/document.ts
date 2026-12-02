@@ -9,9 +9,7 @@ import type {
   BatchProcessResponse,
   DocumentTaskListResponse,
   DocumentTaskItemListResponse,
-  DocumentFramesResponse,
   DocumentPagesResponse,
-  ChunkPositionResponse,
   VideoNarrativeResponse,
   VideoNarrativeTriggerResponse,
   DocumentReviewInfo,
@@ -21,7 +19,7 @@ import type {
  * 文档 API
  *
  * 知识库内文档全生命周期：上传、解析任务（触发/取消/重试）、
- * 分块查询、原文/解析产物（Markdown/图片/视频帧）下载与预览。
+ * 分块查询、原文/解析产物（Markdown/图片）下载与预览。
  */
 export const documentApi = {
   /** 文档列表（分页；可按解析状态、文件名关键词、上传/完成时间范围与文件格式过滤） */
@@ -254,13 +252,6 @@ export const documentApi = {
     return typeof response.data === 'string' ? response.data : String(response.data)
   },
 
-  /** 获取文档视频帧预签名 URL 列表 */
-  getDocumentFrames(spaceId: number, kbId: number, docId: number) {
-    return request.get<DocumentFramesResponse>(
-      `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/frames`,
-    )
-  },
-
   /** 获取 VLM 转写页图预签名 URL 清单（无页图返回空列表） */
   getDocumentPages(spaceId: number, kbId: number, docId: number) {
     return request.get<DocumentPagesResponse>(
@@ -290,14 +281,6 @@ export const documentApi = {
     return `${baseURL}/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/stream?${qs}`
   },
 
-  /** 查询 chunk 在 PDF 原文中的位置（页码 + bbox 矩形，引用溯源高亮） */
-  getChunkPosition(spaceId: number, kbId: number, docId: number, chunkId: string) {
-    return request.get<ChunkPositionResponse>(
-      `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/chunk-position`,
-      { chunk_id: chunkId },
-    )
-  },
-
   /** 获取音频/视频片段 Blob URL（批次④ chunk 区间回跳播放，带认证） */
   async getAudioClipBlobUrl(
     spaceId: number,
@@ -313,30 +296,10 @@ export const documentApi = {
     return window.URL.createObjectURL(response.data as Blob)
   },  // ===== 运营飞轮：复审与生命周期（消费方为运营收件箱） =====
 
-  /** 查文档复审状态（周期/下次复审/默认周期） */
-  getDocumentReview(spaceId: number, kbId: number, documentId: number) {
-    return request.get<DocumentReviewInfo>(
-      `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${documentId}/review`,
-    )
-  },
-
   /** 确认复审：顺延下次复审时间（复审提醒 cron 的闭环出口） */
   confirmDocumentReview(spaceId: number, kbId: number, documentId: number) {
     return request.post<DocumentReviewInfo>(
       `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${documentId}/review/confirm`,
-    )
-  },
-
-  /** 设置文档复审周期（null 清除回退默认） */
-  updateDocumentReviewSettings(
-    spaceId: number,
-    kbId: number,
-    documentId: number,
-    data: { review_cycle_days: number | null },
-  ) {
-    return request.put<DocumentReviewInfo>(
-      `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${documentId}/review`,
-      data,
     )
   },
 

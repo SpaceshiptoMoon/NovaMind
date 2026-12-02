@@ -23,42 +23,6 @@
           stroke-linecap="round"
         />
       </svg>
-      <svg v-else-if="variant === 'chat'" width="64" height="64" viewBox="0 0 64 64" fill="none">
-        <rect
-          x="8"
-          y="12"
-          width="48"
-          height="32"
-          rx="8"
-          stroke="var(--color-border)"
-          stroke-width="2.5"
-        />
-        <path
-          d="M20 44L16 54L28 44"
-          stroke="var(--color-border)"
-          stroke-width="2.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-        <line
-          x1="18"
-          y1="26"
-          x2="38"
-          y2="26"
-          stroke="var(--color-border-light)"
-          stroke-width="2"
-          stroke-linecap="round"
-        />
-        <line
-          x1="18"
-          y1="34"
-          x2="30"
-          y2="34"
-          stroke="var(--color-border-light)"
-          stroke-width="2"
-          stroke-linecap="round"
-        />
-      </svg>
       <svg v-else width="64" height="64" viewBox="0 0 64 64" fill="none">
         <rect
           x="12"
@@ -116,12 +80,12 @@
 </template>
 
 <script setup lang="ts">
-/** 空状态占位：内置 search/chat/data 三种线条插画 + 标题描述 + 操作 slot */
+/** 空状态占位：内置 search/data/default 三种线条插画 + 标题描述 + 操作 slot */
 withDefaults(
   defineProps<{
     headline?: string
     description?: string
-    variant?: 'default' | 'search' | 'chat' | 'data'
+    variant?: 'default' | 'search' | 'data'
   }>(),
   {
     headline: '',

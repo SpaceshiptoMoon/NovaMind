@@ -1,4 +1,4 @@
-import { ref, computed } from 'vue'
+import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import { ElNotification } from 'element-plus'
 import {
@@ -13,13 +13,9 @@ export const useNotificationStore = defineStore('notification', () => {
   // 最近通知（header 下拉数据源，最多保留 20 条）
   const items = ref<Notification[]>([])
   const unreadCount = ref(0)
-  // WS 连接状态
-  const connected = ref(false)
 
   let pollTimer: ReturnType<typeof setInterval> | null = null
   let inited = false
-
-  const hasUnread = computed(() => unreadCount.value > 0)
 
   /** 拉取未读徽标数（轮询兜底通道；失败静默等下一轮） */
   async function fetchUnreadCount(): Promise<void> {
@@ -69,7 +65,6 @@ export const useNotificationStore = defineStore('notification', () => {
     connectNotificationWs({
       onEvent: handleWsEvent,
       onStateChange: (up) => {
-        connected.value = up
         // 重连成功后补拉，收敛断线窗口内丢失的事件
         if (up) loadRecent()
       },
@@ -113,14 +108,11 @@ export const useNotificationStore = defineStore('notification', () => {
     }
     items.value = []
     unreadCount.value = 0
-    connected.value = false
   }
 
   return {
     items,
     unreadCount,
-    connected,
-    hasUnread,
     init,
     loadRecent,
     fetchUnreadCount,

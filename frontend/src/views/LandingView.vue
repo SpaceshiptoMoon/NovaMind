@@ -57,7 +57,7 @@
 
           <div class="feature-card">
             <div class="feature-card-icon feature-icon-coral">
-              <NavIcon name="chat" :size="24" />
+              <NavIcon name="search" :size="24" />
             </div>
             <h3>语义检索</h3>
             <p>混合检索（BM25 + 向量）多路召回与重排，从知识库中提取精准答案，每条结果可溯源至原文。</p>

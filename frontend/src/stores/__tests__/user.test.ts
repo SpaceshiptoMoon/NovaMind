@@ -1,16 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
-const request = {
-  post: vi.fn(),
-  get: vi.fn(),
-  put: vi.fn(),
-}
-
 const userApi = {
   login: vi.fn(),
   register: vi.fn(),
   logout: vi.fn(),
+  getUser: vi.fn(),
+  updateUser: vi.fn(),
 }
 
 const tokenManager = {
@@ -22,7 +18,6 @@ const tokenManager = {
 }
 
 vi.mock('@/api', () => ({
-  request,
   tokenManager,
   TOKEN_SYNC_EVENT: 'novamind:token-sync',
 }))
@@ -80,7 +75,7 @@ describe('useUserStore', () => {
       expires_in: 3600,
       must_change_password: true,
     })
-    request.get.mockResolvedValue(profile)
+    userApi.getUser.mockResolvedValue(profile)
     tokenManager.getToken.mockReturnValue(token)
 
     const { useUserStore } = await loadStore()
@@ -93,7 +88,7 @@ describe('useUserStore', () => {
     })
     expect(tokenManager.setToken).toHaveBeenCalledWith(token)
     expect(tokenManager.setRefreshToken).toHaveBeenCalledWith('refresh-token')
-    expect(request.get).toHaveBeenCalledWith('/user/users/7')
+    expect(userApi.getUser).toHaveBeenCalledWith(7)
     expect(store.user).toEqual(profile)
     expect(localStorage.getItem('user')).toBe(JSON.stringify(profile))
     expect(result.must_change_password).toBe(true)
@@ -108,7 +103,7 @@ describe('useUserStore', () => {
     const error = new Error('profile failed')
 
     tokenManager.getToken.mockReturnValue(token)
-    request.get.mockRejectedValue(error)
+    userApi.getUser.mockRejectedValue(error)
 
     const { useUserStore } = await loadStore()
     const store = useUserStore()
@@ -137,13 +132,13 @@ describe('useUserStore', () => {
     }
 
     tokenManager.getToken.mockReturnValue(token)
-    request.put.mockResolvedValue(updated)
+    userApi.updateUser.mockResolvedValue(updated)
 
     const { useUserStore } = await loadStore()
     const store = useUserStore()
     const result = await store.updateProfile({ username: 'updated' })
 
-    expect(request.put).toHaveBeenCalledWith('/user/users/11', { username: 'updated' })
+    expect(userApi.updateUser).toHaveBeenCalledWith(11, { username: 'updated' })
     expect(result).toEqual(updated)
     expect(store.user).toEqual(updated)
     expect(localStorage.getItem('user')).toBe(JSON.stringify(updated))
@@ -211,7 +206,7 @@ describe('useUserStore', () => {
       exp: Math.floor(Date.now() / 1000) + 3600,
     })
 
-    request.post.mockRejectedValue(new Error('logout failed'))
+    userApi.logout.mockRejectedValue(new Error('logout failed'))
     tokenManager.getToken.mockReturnValue(token)
     tokenManager.getRefreshToken.mockReturnValue('refresh-token')
     localStorage.setItem(

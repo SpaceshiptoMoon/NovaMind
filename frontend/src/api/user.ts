@@ -51,10 +51,9 @@ export const userApi = {
   register(data: RegisterRequest) {
     return request.post<LoginResponse>(`${BASE_URL}/register`, data)
   },
-  /** 用 refresh token 换新 access token（静默续期） */
-  refreshToken(refreshToken: string) {
-    return request.post<LoginResponse>(`${BASE_URL}/refresh`, { refresh_token: refreshToken })
-  },
+  // 不提供 refreshToken：token 刷新统一走 api/index.ts 的 refreshTokenRequest
+  // （响应拦截器内静默续期并排队并发请求），在此再封装会诱导调用方手动刷新，
+  // 与拦截器互调造成递归。
   /** 登出；带 refreshToken 时后端同步吊销该刷新令牌 */
   logout(refreshToken?: string) {
     return request.post<{ message: string }>(
@@ -134,10 +133,6 @@ export const userApi = {
   /** 连通性测试：向厂商发一次真实轻量请求验证配置可用 */
   testModelConfig(data: ModelConfigTestRequest) {
     return request.post<ModelConfigTestResponse>('/user/model-configs/test', data)
-  },
-  /** 按厂商模型名删除配置（同模型多配置清理用） */
-  deleteModelConfigByModel(modelType: string, model: string) {
-    return request.delete<{ message: string }>(`/user/model-configs/by-model/${modelType}/${model}`)
   },
 
   // 搜索引擎配置（联网搜索 provider 凭证，多租户）

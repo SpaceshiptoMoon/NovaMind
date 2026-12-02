@@ -17,14 +17,13 @@ import type {
   WikiAutoFixResponse,
   WikiIssue,
   WikiIssueCreateRequest,
-  WikiOverview,
 } from '../types'
 
 /**
  * Wiki API
  *
  * 知识库自动生成的 Wiki 域：页面 CRUD、索引/搜索/统计、摄取状态、
- * 来源溯源、版本历史与回滚、重建，以及图谱/lint/问题管理（P3）、空间级概览。
+ * 来源溯源、版本历史与回滚、重建，以及图谱/lint/问题管理（P3）。
  */
 export const wikiApi = {
   /** Wiki 页面列表（分页；可按类型/状态/分类过滤，q 关键词搜索） */
@@ -189,12 +188,5 @@ export const wikiApi = {
       `/spaces/${spaceId}/knowledge-bases/${kbId}/wiki/issues/${issueId}/status`,
       { status },
     )
-  },
-
-  // ==================== 空间级概览（工作台首页） ====================
-
-  /** 空间级 Wiki 总览（跨知识库聚合页数/健康分/待处理问题，工作台首页） */
-  getSpaceWikiOverview(spaceId: number) {
-    return request.get<WikiOverview>(`/spaces/${spaceId}/stats/wiki-overview`)
   },
 }

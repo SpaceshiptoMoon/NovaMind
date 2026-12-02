@@ -686,11 +686,6 @@ export interface DocumentPagesResponse {
   total: number
 }
 
-export interface DocumentFramesResponse {
-  frames: Array<{ index: number; url: string }>
-  total: number
-}
-
 /** 视频叙事章节（叙事合成 Map-Reduce 产物） */
 export interface NarrativeChapter {
   title?: string
@@ -1066,20 +1061,6 @@ export interface SearchModelConfigResponse {
   available_rerank_models: string[]
 }
 
-export interface ChunkPositionResponse {
-  /** 代表页码（首个高亮矩形所在页）；无坐标数据时为 null */
-  page: number | null
-  /** 高亮矩形列表（PDF pt 坐标，原点左上，与 pdf.js scale=1 viewport 对齐） */
-  bboxes: Array<{
-    page: number
-    x0: number
-    x1: number
-    top: number
-    bottom: number
-  }>
-  file_type: string | null
-}
-
 /** 知识缺口看板 KPI（批次 2b） */
 export interface KnowledgeGapKpi {
   qa_total: number
@@ -1242,11 +1223,6 @@ export interface KnowledgeGapStatsResponse {
   low_score_messages: LowScoreMessageItem[]
   by_kb: KbGapStatItem[]
   window: { start: string; end: string }
-}
-
-export interface ActionStatsResponse {
-  items: Array<{ action: string; count: number }>
-  total: number
 }
 
 /** kb-ops gap 清单条目（同一归一化问题聚成一簇，A2） */
@@ -1846,17 +1822,6 @@ export interface WikiStatsResponse {
   total_links: number
   orphan_count: number
   is_active: boolean
-}
-
-/** 空间级 Wiki 概览（跨 KB 聚合，工作台首页展示） */
-export interface WikiOverview {
-  total_pages: number
-  pages_by_type: Record<string, number>
-  total_links: number
-  orphan_count: number
-  pending_issues: number
-  /** 健康分 0-100 启发式；零页空间为 null */
-  health_score: number | null
 }
 
 export interface WikiIngestStatusResponse {

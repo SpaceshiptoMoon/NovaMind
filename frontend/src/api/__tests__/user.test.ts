@@ -22,11 +22,10 @@ describe('userApi', () => {
     vi.clearAllMocks()
   })
 
-  it('maps login, refresh, and logout to auth endpoints', async () => {
+  it('maps login and logout to auth endpoints', async () => {
     const { userApi } = await loadUserApi()
 
     await userApi.login({ username: 'nova', password: 'secret' })
-    await userApi.refreshToken('refresh-token')
     await userApi.logout('refresh-token')
     await userApi.logout()
 
@@ -34,13 +33,10 @@ describe('userApi', () => {
       username: 'nova',
       password: 'secret',
     })
-    expect(request.post).toHaveBeenNthCalledWith(2, '/user/users/refresh', {
+    expect(request.post).toHaveBeenNthCalledWith(2, '/user/users/logout', {
       refresh_token: 'refresh-token',
     })
-    expect(request.post).toHaveBeenNthCalledWith(3, '/user/users/logout', {
-      refresh_token: 'refresh-token',
-    })
-    expect(request.post).toHaveBeenNthCalledWith(4, '/user/users/logout', undefined)
+    expect(request.post).toHaveBeenNthCalledWith(3, '/user/users/logout', undefined)
   })
 
   it('maps user management endpoints with ids and payloads', async () => {

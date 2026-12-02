@@ -7,7 +7,7 @@
  */
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
-import { request, tokenManager, TOKEN_SYNC_EVENT } from '@/api'
+import { tokenManager, TOKEN_SYNC_EVENT } from '@/api'
 import { userApi } from '@/api/user'
 import type { User, RegisterRequest } from '@/api/types'
 import { usePermissionStore } from '@/stores/permission'
@@ -117,7 +117,7 @@ export const useUserStore = defineStore('user', () => {
     if (!userId) throw new Error('No valid token')
 
     try {
-      const data = await request.get<User>(`/user/users/${userId}`)
+      const data = await userApi.getUser(userId)
       user.value = data
       localStorage.setItem('user', JSON.stringify(data))
       return data
@@ -131,7 +131,7 @@ export const useUserStore = defineStore('user', () => {
     const userId = getUserIdFromToken()
     if (!userId) throw new Error('No valid token')
 
-    const result = await request.put<User>(`/user/users/${userId}`, data)
+    const result = await userApi.updateUser(userId, data)
     user.value = result
     localStorage.setItem('user', JSON.stringify(result))
     return result
@@ -182,8 +182,6 @@ export const useUserStore = defineStore('user', () => {
     isLoggedIn,
     isAdmin,
     username,
-    setToken,
-    clearAuth,
     login,
     register,
     fetchProfile,

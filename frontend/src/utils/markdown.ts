@@ -138,14 +138,14 @@ export function renderMarkdown(text: string): string {
   const restored = citedText.replace(/@@CODEBLOCK_(\d+)_@@/g, (_m, i) => codeStore[Number(i)] ?? '')
 
   // 5. marked 解析 + DOMPurify 消毒（marked 不消毒内嵌 HTML，来源可能不可信；
-  //    目标为聊天/文档富文本面，允许 img/a 等常规标签，禁 javascript:/data: URI）
+  //    目标为文档/Wiki 富文本面，允许 img/a 等常规标签，禁 javascript:/data: URI）
   const parsed = marked.parse(restored) as string
   const html = DOMPurify.sanitize(parsed, {
     ADD_ATTR: ['target'],
     FORBID_ATTR: ['style'],
   })
 
-  // 6. 占位符 → 角标 sup（事件代理在 ChatView 统一接管 hover/click）
+  // 6. 占位符 → 角标 sup（引用角标当前仅静态渲染；历史 hover/click 事件代理随工作台剥离移除）
   const withCites = html.replace(
     /@@CITE_(\d{1,3})@@/g,
     (_m, n) => `<sup class="cite-marker" data-cite="${n}">[${n}]</sup>`,

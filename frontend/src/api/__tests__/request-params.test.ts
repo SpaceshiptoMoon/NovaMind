@@ -57,7 +57,7 @@ describe('request.get params 扁平传参契约', () => {
   })
 
   it('误用形态（{params:{...}} 双层包装）会被序列化成 params[chunk_id]——锁定后端 422 根因形态', async () => {
-    // 背景：getChunkPosition 曾写成 request.get(url, { params: { chunk_id } })，
+    // 背景：曾有调用方把 query 写成 request.get(url, { params: { chunk_id } })，
     // 第二参被当作扁平 query 再包一层 → query 变 params[chunk_id]=... → 后端
     // Query(chunk_id) 必 422，且调用方 catch 静默降级零报错表象。
     // 本测试锁定 request.get 的「扁平契约」：调用方永远不该传 { params: {...} }。
