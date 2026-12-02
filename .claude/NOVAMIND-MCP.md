@@ -11,8 +11,12 @@
 
 ## 给本仓库协作者
 
-- skill 已随仓库分发在 `.claude/skills/novamind-kb/`（项目级自动生效——
-  实际文件在 `docs/skill-package/`，gitignore 例外指到这里，单一事实源）；
+- skill 已随仓库分发在 `.claude/skills/novamind-kb/`（项目级自动生效），
+  与打包源 `docs/skill-package/novamind-kb/` 为**双副本同步分发**（2026-12-03
+  起两处逐字节一致；曾因无同步门禁各自漂移，现已由
+  `backend/tests/engines/document/test_skill_package_parity.py` 门禁守护）。
+  **改动 skill 内容以 `docs/skill-package/` 为源，改完必须同步复制到
+  `.claude/skills/`**；
   含两条检索路径：MCP tool（首选，注册后可用）与
   `scripts/kb_search.py`（裸 JSON-RPC，仅需 `NOVAMIND_API_KEY` 环境变量，
   MCP 未注册时 Claude 自动降级走它）；

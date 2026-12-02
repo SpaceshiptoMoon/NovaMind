@@ -1,6 +1,8 @@
 # DeepDoc
 
 Canonical implementation home for the backend DeepDoc integration.
+Full integration notes (formats, parser ids, models, deployment, acceptance
+evidence, 2026-11~12 hardening): `docs/deepdoc/deepdoc-integration.md`.
 
 This package contains:
 
