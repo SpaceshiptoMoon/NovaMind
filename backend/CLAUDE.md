@@ -113,7 +113,7 @@
 
 ## import 依赖规则（硬规则，ragflow 务实单体风格）
 
-R1–R6（详版见 `docs/plans/historical/REFACTOR-ragflow-style-migration.md` §1）：
+R1–R6（决策背景与历史详见 `docs/plans/historical/REFACTOR-ragflow-style-record.md` §二 R1-R6 规则摘要）：
 
 - **R1 import 无环 + engines 单向**：`features`/`engines`/`shared`/`setting`/`core` 之间 import 图（含函数内懒 import）必须无环（机器门禁：`tests/architecture/test_import_acyclic_gate.py`，AST 全图 + Tarjan SCC）。**engines→features/setting 禁止**（2026-10-29 起全域清零并约定不回退；历史上 3 处运行时 + 2 处 TYPE_CHECKING 已清除）；core→features 维持允许。
 - **R2 跨 feature 走公共面**：允许 import 对方 `services/` 公共类、`schemas/`、`models/` 中显式导出的枚举与行级只读访问；不 import 对方 `repository/` 内部、不下划线私有成员（机器门禁：`tests/architecture/test_no_cross_module_private_imports.py`）。**防环细则**：需要对方数据但对方 service 已依赖自己时，import 对方 `models/` 直查，不 import 对方 `services/`（典型：user ↔ knowledge_space）。

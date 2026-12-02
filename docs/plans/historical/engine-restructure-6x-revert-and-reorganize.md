@@ -1,5 +1,7 @@
 # 引擎抽库方案变更：从独立 pip 包到 engines/ 目录分层
 
+> **注（2026-12-03）**：架构图与"最终架构"一节反映端口化时代快照，已被 ragflow 迁移（R4 去 Protocol）与 2026-11-15 agent 剥离两次推翻，现行 import 规则以 `backend/AGENTS.md` 为准。
+
 ## 概述
 
 本文档记录 NovaMind 引擎抽库重构的**方案变更**：废弃 `packages/` 独立 pip 包方案，改为 `backend/src/engines/` 内部目录分层。包含变更动机、6x 批次回退+重组的完整执行记录、最终架构、以及未来各子引擎迁移路线。
@@ -351,7 +353,7 @@ backend/src/
 
 ## 相关文档
 
-- 引擎抽库原始计划：`C:\Users\xl\.claude\plans\refactored-dreaming-matsumoto.md`
+- 引擎抽库原始计划：本地 Claude Code 会话计划文件（未入库）
 - 进度记忆：`engine-extract-progress.md`
 - 接缝测试：`backend/tests/test_*seam*.py`（8 个文件，125 测试）
 - 引擎目录：`backend/src/engines/`
