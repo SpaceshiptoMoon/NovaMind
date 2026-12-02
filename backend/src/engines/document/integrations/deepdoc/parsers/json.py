@@ -151,9 +151,12 @@ class RAGFlowJsonParser:
         sample_limit = min(len(lines), sample_limit)
         sample_lines = lines[:sample_limit]
         valid_lines = sum(1 for line in sample_lines if self._is_valid_json(line))
-        if not valid_lines:
-            return False
-        return (valid_lines / len(sample_lines)) >= threshold
+        # 首行有效 JSON 但整文件非合法 JSON → JSONL（容忍坏行语义，
+        # _parse_jsonl 跳过坏行继续；阈值 0.8 对混入少量日志行的
+        # 真实 JSONL 过严——首行 JSON 即判定）
+        if valid_lines and lines[0] and self._is_valid_json(lines[0]):
+            return True
+        return valid_lines > 0 and (valid_lines / len(sample_lines)) >= threshold
 
     @staticmethod
     def _is_valid_json(line: str) -> bool:
