@@ -12,30 +12,27 @@ tests/
 ├── core/              # 被测对象在 src/core/（database、middleware、auth、authorization、ws）
 ├── shared/            # 被测对象在 src/shared/（ai_models 等）
 ├── engines/           # 被测对象在 src/engines/，子目录镜像其结构
-│   ├── agent/
-│   ├── deep_research/
-│   ├── document/      # pipeline / splitters / compat 守卫 / 容器递归解析 / 金样回归
-│   │   ├── deepdoc/   # vendored DeepDoc（含 page_filter）
+│   ├── document/      # pipeline / splitters / 容器递归 / 金样回归 / 全格式边界夹具
+│   │   ├── deepdoc/   # vendored DeepDoc（含 page_filter、表头检测、解析精度夹具）
 │   │   └── media/     # audio / video / vlm（解析矩阵 test_parsing_matrix / test_media_matrix）
 │   ├── eval/
 │   ├── question_generation/  # 假设问题生成引擎（retry/batch_parse）
 │   ├── rag/
-│   ├── resume/
 │   ├── video_narrative/      # 视频叙事合成引擎（分批/降级/markdown 渲染）
 │   └── wiki/                 # Wiki 纯函数件（linkify/handles/dedup_taxonomy）
 ├── features/          # 被测对象在 src/features/<domain>/，子目录镜像其结构
-│   ├── agent/
-│   ├── agent_api/
-│   ├── app/
-│   ├── deep_research/
+│   ├── agent_api/     # 知识服务出口（key 管理/MCP/网关）
 │   ├── evaluation/
 │   ├── knowledge_ops/
 │   ├── knowledge_space/
 │   ├── notification/
-│   ├── skill/
 │   └── user/
 └── integration/       # pytest.mark.integration：需 :8100 运行服务，默认跳过
 ```
+
+> 注：`engines/agent`、`engines/deep_research`、`engines/resume`、`features/agent`、
+> `features/deep_research`、`features/app`、`features/skill` 等目录已随 2026-11-15
+> 工作台剥离删除（见 `docs/workbench-stripdown-and-knowledge-service-pivot.md`）。
 
 ## 新测试放哪里（决策树）
 
