@@ -1,18 +1,5 @@
-"""通用工具集（心跳 / 文本压缩 / token 计数 / 时间 / crypto / 脱敏）。"""
-from __future__ import annotations
+"""通用工具集（crypto 加解密 / redact 脱敏 / text_utils token 计数与 PUA 归一 / time_utils 时间 / llm_response 提取）。
 
-from importlib import import_module
-
-_EXPORT_MAP = {}
-
-__all__ = []
-
-
-def __getattr__(name):
-    """模块级懒加载属性访问（按导出映射 import 对应子模块后取属性）。"""
-    target = _EXPORT_MAP.get(name)
-    if target is None:
-        raise AttributeError(name)
-    module_name, attr_name = target
-    module = import_module(module_name)
-    return getattr(module, attr_name)
+子模块直引使用（如 ``from novamind.shared.utils.crypto import ...``），
+包级不做再导出。
+"""

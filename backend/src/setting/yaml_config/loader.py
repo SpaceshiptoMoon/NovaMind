@@ -280,6 +280,10 @@ def create_config_from_dict(data: dict[str, Any]) -> AppConfig:
             preserve_structure=parsing.get("preserve_structure", True),
             encoding=parsing.get("encoding", "utf-8"),
             vlm_description_enabled=parsing.get("vlm_description_enabled", False),
+            # 以下两键模板（default.example）有记载、dataclass 有字段，漏读会让
+            # 用户改 YAML 静默失效（快照开关/图片描述截断恒落默认值）
+            snapshots_enabled=parsing.get("snapshots_enabled", True),
+            image_caption_max_chars=parsing.get("image_caption_max_chars", 4000),
             local_whisper_model_dir=parsing.get("local_whisper_model_dir", None),
             local_whisper_model=parsing.get("local_whisper_model", None),
             local_whisper_cpu_threads=parsing.get("local_whisper_cpu_threads", None),

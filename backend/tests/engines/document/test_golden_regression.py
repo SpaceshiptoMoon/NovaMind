@@ -8,7 +8,7 @@
   不含任何文档内容；
 - 两目录均空 → skip（门禁依赖语料，诚实标记不可用而非假绿）；
 - 解析行为变更（引擎改动影响真实文档产物）→ 快照 diff FAIL，确认预期后
-  经 ``test_data/_probe/golden_baseline_tool.py --refresh`` 显式刷新基线。
+  经 ``tests/engines/document/golden_baseline_tool.py --refresh`` 显式刷新基线。
 
 指标口径：full_text/markdown 的 sha256、chunk 数、统一块按 kind 计数。
 duration 不进对比（机器波动）。PDF 走唯一策略（文字层+OCR 融合）——与产线
@@ -24,7 +24,10 @@ from pathlib import Path
 
 import pytest
 
-BACKEND_ROOT = Path(__file__).resolve().parents[2]
+# parents[3] = backend/（本文件在 backend/tests/engines/document/ 下——
+# 层级写错会把敏感金样目录指到 backend/tests/test_data/golden，与
+# golden_baseline_tool.py 冻结的 backend/test_data/golden 错位）
+BACKEND_ROOT = Path(__file__).resolve().parents[3]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
@@ -130,5 +133,5 @@ def test_golden_regression_against_baseline():
         )
     assert not mismatches, (
         "解析产物与基线不一致（引擎行为变更影响真实文档）：\n" + "\n".join(mismatches)
-        + "\n确认变更为预期后运行 test_data/_probe/golden_baseline_tool.py --refresh"
+        + "\n确认变更为预期后运行 tests/engines/document/golden_baseline_tool.py --refresh"
     )

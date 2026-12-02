@@ -83,7 +83,7 @@ def test_dual_authentication_errors_both_resolve_to_401():
     两个类各自解析到返回 401 的 handler，而非落到 Exception 兜底。
     """
     from novamind.core.auth.exceptions import AuthenticationError as CoreAuthError
-    from novamind.features.user.api.startup import setup_user_exception_handlers
+    from novamind.features.user.api.exception_handlers import setup_user_exception_handlers
     from novamind.features.user.exceptions import AuthenticationError as UserAuthError
 
     # 前提断言：确实是同名不同源的两个类（回归 bug 的成因）
@@ -149,7 +149,7 @@ async def test_auth_error_through_dependency_returns_401_not_500():
         AuthenticationError,
         AuthenticationRevokedError,
     )
-    from novamind.features.user.api.startup import setup_user_exception_handlers
+    from novamind.features.user.api.exception_handlers import setup_user_exception_handlers
 
     app = FastAPI()
     setup_user_exception_handlers(app)
