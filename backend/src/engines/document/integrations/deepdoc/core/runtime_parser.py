@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import re
 import time
 from collections.abc import Sequence
 from functools import cached_property
@@ -807,7 +808,40 @@ class DeepDocParser:
         current: list[str] = []
         current_len = 8 + len(caption_html)  # <table></table> 骨架
         for line in lines:
-            cells = [cell.strip() for cell in line.split(";") if cell.strip()]
+            # ; 分列：cell 内转义分号（\;）不切（compose 侧配对转义）
+            raw_cells = re.split(r"(?<!\\);", line)
+            cells = [c.strip().replace("\\;", ";") for c in raw_cells if c.strip()]
+            if not cells:
+                continue
+            # 巨格拆行：最长 cell 超预算时按预算分段、其余列值重复（对齐
+            # excel _explode_giant_row 哲学——单行超预算会产超 embedding
+            # 上限的巨块，拆段后每段携行键上下文、内容零丢失）
+            max_cell = max(len(c) for c in cells)
+            if max_cell > budget:
+                import math as _math
+
+                n_seg = _math.ceil(max_cell / budget)
+                seg_cols = []
+                for c in cells:
+                    if len(c) > budget:
+                        step = _math.ceil(len(c) / n_seg)
+                        seg_cols.append([c[i : i + step] for i in range(0, len(c), step)])
+                    else:
+                        seg_cols.append([c] * n_seg)
+                for si in range(n_seg):
+                    seg_cells = [col[si] for col in seg_cols]
+                    row_html = (
+                        "<tr>"
+                        + "".join(f"<td>{html.escape(c)}</td>" for c in seg_cells)
+                        + "</tr>"
+                    )
+                    row_len = len(row_html)
+                    if current and current_len + row_len > budget:
+                        out.append("<table>" + caption_html + "".join(current) + "</table>\n")
+                        current, current_len = [], 8 + len(caption_html)
+                    current.append(row_html)
+                    current_len += row_len
+                continue
             if not cells:
                 continue
             row_html = (

@@ -329,7 +329,9 @@ class RAGFlowDocxParser:
             for column_index in range(column_count):
                 value = str(normalized_rows[row_index][column_index]).strip()
                 if value:
-                    entry = headers[column_index] + value
+                    # cell 内分号转义（\;）：消费端 _table_lines_to_html 以
+                    # ; 分列——不转义会把一格撕成多列（列错位实测 D2）
+                    entry = (headers[column_index] + value).replace(";", "\\;")
                     if cells and entry == cells[-1]:
                         continue  # gridSpan 数据格重复占位：连续同值并一格
                     cells.append(entry)
@@ -988,8 +990,11 @@ class RAGFlowDocxParser:
                 if fn.get(qn("w:type")):
                     continue  # separator/continuationSeparator 非真实注释
                 fid = fn.get(qn("w:id"))
+                # 按文档序收 w:t + m:t（脚注内 OMML 公式内容一并保留）
                 text = "".join(
-                    t.text or "" for t in fn.xpath(".//w:t", namespaces=nsmap)
+                    el.text or ""
+                    for el in fn.iter()
+                    if el.tag in (qn("w:t"), "{" + _OMML_NS + "}t")
                 ).strip()
                 if fid is not None and text:
                     out[fid] = " ".join(text.split())
@@ -1058,7 +1063,7 @@ class RAGFlowDocxParser:
                     field_depth += 1
                 elif kind == "end":
                     field_depth = max(0, field_depth - 1)
-            elif node.tag == qn("w:t") and field_depth == 0:
+            elif node.tag in (qn("w:t"), "{" + _OMML_NS + "}t") and field_depth == 0:
                 parts.append(node.text or "")
         return "".join(parts)
 
