@@ -39,6 +39,9 @@ BLOCK_TAGS = [
 TITLE_TAGS = {"h1": "#", "h2": "##", "h3": "###", "h4": "####", "h5": "#####", "h6": "######"}
 # 无表头表判定：数值形态格（含千分位/货币/百分号）
 _HTML_NUMERIC_RE = re.compile(r"^-?[$￥€]?\d[\d,，]*\.?\d*%?$")
+# 零宽/不可见字符（ZWSP/ZWNJ/ZWJ/LRM/RLM/BOM/WJ）
+_INVISIBLE_RE = re.compile(r"[\u200b\u200c\u200d\u200e\u200f\ufeff\u2060]")
+_MAX_BLOCK_CHARS = 8000
 
 
 def _column_letter(index: int) -> str:
@@ -83,8 +86,14 @@ class RAGFlowHtmlParser:
         # 通常与正文重复）/select（交互控件选项非内容）/nav（导航样板）同为
         # 噪音源（网页存档类 HTML 会被导航与下拉选项淹没）；rt/rp 是 ruby
         # 注音（剔除后保留注音基底字，防注音重复进索引）
+        # 表单交互控件（input/button/textarea 等）的 value/文本是 UI 状态
+        # 而非文档内容——与 nav/select 同为噪音源
         for removable in soup.find_all(
-            ["style", "script", "template", "noscript", "select", "nav", "rt", "rp"]
+            [
+                "style", "script", "template", "noscript", "select", "nav",
+                "rt", "rp", "input", "button", "textarea", "datalist",
+                "optgroup", "output",
+            ]
         ):
             removable.decompose()
         for tag in soup.find_all(True):
@@ -125,7 +134,7 @@ class RAGFlowHtmlParser:
         """
         if isinstance(element, NavigableString):
             # 不间断空格归一：\xa0 对分词/向量是噪音（视觉上与空格无异）
-            content = element.replace("\xa0", " ").strip()
+            content = _INVISIBLE_RE.sub("", element.replace("\xa0", " ")).strip()
             if content:
                 info = {"content": content, "tag_name": parent_name or "inner_text", "metadata": {"block_id": block_id}}
                 return [info]
@@ -263,6 +272,7 @@ class RAGFlowHtmlParser:
         _flush()
         return ordered, table_info_list
 
+
     _SPACELESS = "぀-ヿ㐀-䶿一-鿿豈-﫿가-힯"
     _ATOM_RE = re.compile(rf"[{_SPACELESS}]|[^\s{_SPACELESS}]+|\s+")
 
@@ -299,10 +309,10 @@ class RAGFlowHtmlParser:
                 pieces.append(current)
                 current = ""
                 current_tokens = 0
-            if atom_tokens > chunk_token_num and not atom.isspace():
-                # 单个 atom 超过 token 预算（长 URL / base64 / 无空格超长串）：
-                # 按 chunk_token_num 字符窗口切块，否则整段会作为一个超大 chunk。
-                # 对齐上游 html_parser._split_oversized_block 的回退分支。
+            # 加字符数条件：分词器可能低估重复字符/特殊序列的 token 数
+            # （100k 个 "A" 被 RAGFlow 分词器计为 1 token），字符窗口切分
+            # 需同时看字符数才能触发
+            if (atom_tokens > chunk_token_num or len(atom) > chunk_token_num * 4) and not atom.isspace():
                 for i in range(0, len(atom), chunk_token_num):
                     pieces.append(atom[i : i + chunk_token_num])
                 continue
@@ -328,6 +338,15 @@ class RAGFlowHtmlParser:
         current_token_count = 0
         for block in block_text_list:
             block_token_count = cls._token_count(block)
+            # 字符数硬限兜底：分词器对重复字符/特殊序列可能低估 token 数
+            # （100k 个 "A" 可能被聚合为极少 token）——字符数超硬限时强制切
+            if len(block) > _MAX_BLOCK_CHARS:
+                if current_block:
+                    chunks.append(current_block)
+                    current_block = ""
+                    current_token_count = 0
+                chunks.extend(cls._split_oversized_block(block, max(chunk_token_num, 512)))
+                continue
             if block_token_count > chunk_token_num:
                 if current_block:
                     chunks.append(current_block)
