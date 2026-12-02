@@ -248,6 +248,7 @@ def merge(self, chunks: list[Chunk], min_size: int = 200) -> list[Chunk]:
 - 解析管道改动，运行时代码与样例夹具都要验证（仓库根 `test_data/` 存在则用之，否则 `backend/tests/fixtures/`）。
 - 知识库配置改动，后端 schema、前端表单、持久化配置结构三者保持对齐。
 - `logs/` 与 `test_data/output/` 视为生成产物，不提交；新增样例夹具前先脱敏。
+- **行尾保持原样**：deepdoc 下多个解析器文件是 CRLF（excel.py/figure.py/html.py/json.py/txt.py/pdf_plain.py/pdf_layout.py/updown_concat.py 等，与库内 LF 文件混存）；编辑工具可能把整文件行尾归一成 LF，使 diff 虚增数千行（excel.py 曾一次虚增 2700 行）。提交前 `git diff --stat` 出现整文件级变更即用 `git diff -w` 复核——真实改动很小就是行尾翻转，先还原原行尾再提交。
 
 ## 硬规则
 
