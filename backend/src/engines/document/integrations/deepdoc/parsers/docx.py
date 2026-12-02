@@ -44,6 +44,28 @@ _OLE_HEADER_MAGIC = b"\xd0\xcf\x11\xe0"
 _DOCX_NSMAP.setdefault("v", "urn:schemas-microsoft-com:vml")
 # OMML 公式（m:oMath/m:t）同款：注册类元素 .xpath 只认这张表
 _DOCX_NSMAP.setdefault("m", "http://schemas.openxmlformats.org/officeDocument/2006/math")
+# OLE 嵌入对象（o:OLEObject，word/embeddings/ 载荷）同款注入
+_DOCX_NSMAP.setdefault("o", "urn:schemas-microsoft-com:office:office")
+
+# OLE ProgID 前缀 → 友好名（占位留痕用；未命中回退原始 ProgID）
+_OLE_PROGID_NAMES = (
+    ("Excel.Sheet", "Excel 工作表"),
+    ("Excel.Chart", "Excel 图表"),
+    ("Word.Document", "Word 文档"),
+    ("Visio.Drawing", "Visio 图"),
+    ("PowerPoint.Show", "PPT 演示"),
+    ("PowerPoint.Slide", "PPT 幻灯片"),
+    ("Acrobat", "PDF 文档"),
+    ("Package", "嵌入文件包"),
+)
+
+
+def _ole_label(prog_id: str) -> str:
+    """OLE ProgID → 友好占位名（最长前缀命中；无命中回退原始 ProgID）。"""
+    for prefix, name in _OLE_PROGID_NAMES:
+        if prog_id.startswith(prefix):
+            return f"{name}（{prog_id}）"
+    return prog_id
 
 
 class RAGFlowDocxParser:
@@ -115,7 +137,7 @@ class RAGFlowDocxParser:
         按列去重拼复合表头，数据行连续同值并一格。
         """
         rows = [
-            [self._cell_text_with_comments(cell) for cell in row.cells]
+            [self._cell_text_with_annotations(cell) for cell in row.cells]
             for row in table.rows
         ]
         # 行式拼装以 \n 分行，单元格内换行（vMerge 合并段落的必然产物）
@@ -131,14 +153,18 @@ class RAGFlowDocxParser:
         lines.extend(self._nested_table_rows(table))
         return lines
 
-    def _cell_text_with_comments(self, cell: Any) -> str:
-        """单元格文本 + 其内锚定的批注（表格内批注不随 body 遍历丢失）。
+    def _cell_text_with_annotations(self, cell: Any) -> str:
+        """单元格文本 + 其内锚定的批注/脚注/尾注（表格内锚定不随 body 遍历丢失）。
+
+        body 遍历只走 w:p 顶层段落，表格单元格内的引用锚（批注/脚注/尾注）
+        不经过 _emit_paragraph——在此处统一内联（pandoc #5367 同类坑：表内
+        引用被静默丢弃）。
 
         Args:
             cell: python-docx _Cell 对象。
 
         Returns:
-            单元格文本；锚有批注时以「 [批注(作者): 文本]」追加在尾部。
+            单元格文本；锚有批注/脚注时以「 [批注(作者): 文本]」等形态追加。
         """
         text = " ".join(cell.text.split())
         try:
@@ -156,6 +182,14 @@ class RAGFlowDocxParser:
             if note:
                 label = f"批注({author})" if author else "批注"
                 text = f"{text} [{label}: {note}]" if text else f"[{label}: {note}]"
+        for fid in cell._tc.xpath(".//w:footnoteReference/@w:id"):
+            note = self._footnotes.get(str(fid))
+            if note:
+                text = f"{text} [脚注{fid}: {note}]"
+        for eid in cell._tc.xpath(".//w:endnoteReference/@w:id"):
+            note = self._endnotes.get(str(eid))
+            if note:
+                text = f"{text} [尾注{eid}: {note}]"
         return text
 
     def _nested_table_rows(self, table: Any, _depth: int = 0) -> list[str]:
@@ -175,7 +209,7 @@ class RAGFlowDocxParser:
                 seen_tc.add(id(cell._tc))
                 for inner in cell.tables:
                     inner_rows = [
-                        [self._cell_text_with_comments(inner_cell) for inner_cell in inner_row.cells]
+                        [self._cell_text_with_annotations(inner_cell) for inner_cell in inner_row.cells]
                         for inner_row in inner.rows
                     ]
                     inner_rows = [
@@ -332,6 +366,8 @@ class RAGFlowDocxParser:
         self._footnotes = self._load_footnotes()
         self._endnotes = self._load_endnotes()
         self._comments = self._load_comments()
+        self._numbering = self._load_numbering()
+        self._number_counters: dict[tuple[str, int], int] = {}
         # 图片 artifact_id 计数器（每文档重置；闭包内自增）
         self._figure_counter = 0
         # 内容绑定盐：占位符防正文同形伪造（见 document_model 协议注释）
@@ -370,6 +406,7 @@ class RAGFlowDocxParser:
             # text 为空，占位符会兜底非空——放在 text 判定之后整段就消失了
             image = self.get_picture(self.doc, paragraph)
             figure_id = ""
+            image_caption = ""
             if image:
                 # 图片进 figure 契约：artifact_id 定版于此（与 pdf/xlsx 同
                 # 协议），markdown 图片链接占位符随段落文本入正文流——业务
@@ -377,7 +414,19 @@ class RAGFlowDocxParser:
                 # 识别换签名。纯图片段也产出占位符（text 保证非空入 section）
                 figure_id = f"docx_fig_{self._figure_counter}"
                 self._figure_counter += 1
-                link = f"![图片]({figure_placeholder(self._figure_salt, figure_id)})"
+                # 替代文字（pic:cNvPr/wp:docPr 的 descr）是图片内容的唯一
+                # 文字线索——进占位符 alt 与 figure caption（社区高频丢失点）
+                try:
+                    # CT_P 是注册类，xpath 自带 nsmap（显式传 namespaces 反而
+                    # TypeError——与 OMML 原始元素需要显式 nsmap 方向相反）
+                    descrs = paragraph._element.xpath(
+                        ".//wp:docPr/@descr | .//pic:cNvPr/@descr"
+                    )
+                except Exception:
+                    descrs = []
+                image_caption = next((d.strip() for d in descrs if d and d.strip()), "")
+                alt = image_caption or "图片"
+                link = f"![{alt}]({figure_placeholder(self._figure_salt, figure_id)})"
                 text = f"{text}\n{link}" if text else link
             # OMML 公式：m:oMath 的 m:t 线性化内联（公式是正文内容不是噪音，
             # python-docx 不暴露；每段可能多个公式，段内以「；」连接）
@@ -397,6 +446,21 @@ class RAGFlowDocxParser:
             if math_texts:
                 formula = f"[公式: {'；'.join(math_texts)}]"
                 text = f"{text}\n{formula}" if text else formula
+            # OLE 嵌入对象：留痕占位（对象载荷在 embeddings part，属独立
+            # 文档不展开；ProgID 映射友好名便于检索理解）
+            ole_labels = []
+            try:
+                for obj in paragraph._element.xpath(".//w:object"):
+                    prog_ids = obj.xpath(
+                        ".//o:OLEObject/@ProgID", namespaces=_DOCX_NSMAP
+                    )
+                    ole_labels.extend(p for p in prog_ids if p)
+            except Exception:
+                ole_labels = []
+            if ole_labels:
+                ole_note = "；".join(_ole_label(p) for p in ole_labels)
+                ole_block = f"[嵌入对象: {ole_note}]"
+                text = f"{text}\n{ole_block}" if text else ole_block
             if from_page <= parsed_page < to_page and text:
                 # 脚注引用内联：正文词句与注释同 context 进 chunk
                 ref_ids = paragraph._element.xpath(".//w:footnoteReference/@w:id")
@@ -427,15 +491,19 @@ class RAGFlowDocxParser:
                 style_name = (
                     paragraph.style.name if hasattr(paragraph.style, "name") else ""
                 )
-                # 列表段：numPr 编号语义由 Word 渲染期生成、python-docx 拿不到
-                # 真实序号，以「• 」前缀保住"这是列表成员"的语义
-                p_pr = paragraph._p.pPr
-                is_list_item = p_pr is not None and p_pr.numPr is not None
-                if is_list_item and not text.startswith("•"):
-                    text = f"• {text}"
+                # 列表段：numbering.xml 可解析时渲染真实序号（1./2./2.1./a.），
+                # bullet 或无法解析回退「• 」保"列表成员"语义；样式级 numPr
+                # （List Number 等样式链编号）同样生效
+                number_prefix = self._numbering_prefix(paragraph)
+                if number_prefix:
+                    text = f"{number_prefix} {text}"
+                elif not text.startswith("•"):
+                    p_pr = paragraph._p.pPr
+                    if p_pr is not None and p_pr.numPr is not None:
+                        text = f"• {text}"
                 sections.append(
                     {"text": text, "style": style_name, "image": image,
-                     "figure_id": figure_id}
+                     "figure_id": figure_id, "image_caption": image_caption}
                 )
             # 段内文本框（流程图/标注框）原位锚定：紧跟所属段落，不再堆文档尾
             for box_text in self._paragraph_textbox_texts(paragraph._element):
@@ -516,6 +584,167 @@ class RAGFlowDocxParser:
             {尾注 id: 注释文本}；无尾注 part 或解析失败返回空 dict。
         """
         return self._load_notes("/endnotes", "endnote")
+
+    def _load_numbering(self) -> dict[str, dict[int, tuple[str, str, int]]]:
+        """解析 numbering part：{numId: {ilvl: (numFmt, lvlText, start)}}。
+
+        多跳解析 num→abstractNumId→abstractNum/lvl；num 级 lvlOverride/
+        startOverride（复制粘贴文档常见）覆盖 start。numbering part 缺失
+        （python-docx #1541 场景）或解析失败返回空 dict（能力缺失回退 • ）。
+        """
+        from docx.oxml.ns import nsmap
+
+        try:
+            for rel in self.doc.part.rels.values():
+                if rel.reltype.endswith("/numbering"):
+                    blob = rel.target_part.blob
+                    break
+            else:
+                return {}
+            root = safe_fromstring(blob)
+            abstract: dict[str, dict[int, tuple[str, str, int]]] = {}
+            for an in root.xpath(".//w:abstractNum", namespaces=nsmap):
+                aid = an.get(qn("w:abstractNumId"))
+                levels: dict[int, tuple[str, str, int]] = {}
+                for lvl in an.xpath("./w:lvl", namespaces=nsmap):
+                    try:
+                        ilvl = int(lvl.get(qn("w:ilvl")))
+                    except (TypeError, ValueError):
+                        continue
+                    fmt = lvl.xpath("./w:numFmt/@w:val", namespaces=nsmap)
+                    text = lvl.xpath("./w:lvlText/@w:val", namespaces=nsmap)
+                    start = lvl.xpath("./w:start/@w:val", namespaces=nsmap)
+                    levels[ilvl] = (
+                        fmt[0] if fmt else "decimal",
+                        text[0] if text else f"%{ilvl + 1}.",
+                        int(start[0]) if start else 1,
+                    )
+                if aid is not None and levels:
+                    abstract[aid] = levels
+            out: dict[str, dict[int, tuple[str, str, int]]] = {}
+            for num in root.xpath(".//w:num", namespaces=nsmap):
+                nid = num.get(qn("w:numId"))
+                ref = num.xpath("./w:abstractNumId/@w:val", namespaces=nsmap)
+                if nid is None or not ref or ref[0] not in abstract:
+                    continue
+                levels = dict(abstract[ref[0]])
+                for ov in num.xpath("./w:lvlOverride", namespaces=nsmap):
+                    try:
+                        ilvl = int(ov.get(qn("w:ilvl")))
+                    except (TypeError, ValueError):
+                        continue
+                    override = ov.xpath("./w:startOverride/@w:val", namespaces=nsmap)
+                    if ilvl in levels and override:
+                        fmt, text, _start = levels[ilvl]
+                        levels[ilvl] = (fmt, text, int(override[0]))
+                out[nid] = levels
+            return out
+        except Exception:
+            return {}
+
+    _CN_DIGITS = "零一二三四五六七八九"
+    _ROMAN_VALUES = ((10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"))
+    _ROMAN_LOWER_VALUES = ((10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i"))
+
+    @classmethod
+    def _format_counter(cls, num_fmt: str, value: int) -> str:
+        """按编号格式渲染计数值（Word numFmt 子集；未知格式回退十进制）。"""
+        if value <= 0:
+            return str(value)
+        if num_fmt == "decimal":
+            return str(value)
+        if num_fmt == "lowerLetter":
+            return chr(ord("a") + value - 1) if value <= 26 else str(value)
+        if num_fmt == "upperLetter":
+            return chr(ord("A") + value - 1) if value <= 26 else str(value)
+        if num_fmt == "lowerRoman":
+            out = ""
+            remaining = value
+            for val, sym in cls._ROMAN_LOWER_VALUES:
+                while remaining >= val:
+                    out += sym
+                    remaining -= val
+            return out
+        if num_fmt == "upperRoman":
+            out = ""
+            remaining = value
+            for val, sym in cls._ROMAN_VALUES:
+                while remaining >= val:
+                    out += sym
+                    remaining -= val
+            return out
+        if num_fmt in ("chineseCounting", "chineseLegalSimplified", "ideographLegal"):
+            if value <= 10:
+                return cls._CN_DIGITS[value]
+            if value < 20:
+                return "十" + cls._CN_DIGITS[value % 10]
+            if value < 100:
+                tens, ones = divmod(value, 10)
+                return cls._CN_DIGITS[tens] + "十" + (cls._CN_DIGITS[ones] if ones else "")
+            return str(value)
+        if num_fmt == "none":
+            return ""
+        return str(value)
+
+    def _numbering_prefix(self, paragraph: Any) -> str | None:
+        """列表段落渲染真实编号前缀（如 "1." / "2.1." / "a."）。
+
+        numPr 取段落直接 pPr，缺省回退样式链（List Number 等样式编号）。
+        计数按文档顺序推进；进入某层级时重置更深层计数（Word 语义）。
+        bullet 类 numFmt 返回 None（调用方保持「• 」前缀）；编号 part 缺失
+        或 numId 无法解析返回 None（能力缺失回退）。
+
+        Returns:
+            渲染后的编号前缀（不含尾随空格）；不可解析返回 None。
+        """
+        if not self._numbering:
+            return None
+        numpr = None
+        p_pr = paragraph._p.pPr
+        if p_pr is not None and p_pr.numPr is not None:
+            numpr = p_pr.numPr
+        else:
+            style_el = getattr(paragraph.style, "element", None)
+            if style_el is not None:
+                found = style_el.xpath("./w:pPr/w:numPr")
+                if found:
+                    numpr = found[0]
+        if numpr is None:
+            return None
+        num_id_el = numpr.numId
+        ilvl_el = numpr.ilvl
+        num_id = str(num_id_el.val) if num_id_el is not None and num_id_el.val is not None else None
+        try:
+            ilvl = int(ilvl_el.val) if ilvl_el is not None and ilvl_el.val is not None else 0
+        except (TypeError, ValueError):
+            ilvl = 0
+        levels = self._numbering.get(num_id)
+        if num_id is None or not levels:
+            return None
+        fmt, lvl_text, start = levels.get(ilvl, ("decimal", f"{ilvl + 1}.", 1))
+        if fmt == "bullet":
+            return None
+        counters = self._number_counters
+        key = (num_id, ilvl)
+        counters[key] = start if key not in counters else counters[key] + 1
+        # 深层计数重置回 start（Word 语义：进入低层级重置高层级）
+        for (nid, lvl), _value in list(counters.items()):
+            if nid == num_id and lvl > ilvl and lvl in levels:
+                counters[(nid, lvl)] = levels[lvl][2]
+
+        def _level_value(k: int) -> int:
+            if (num_id, k) in counters:
+                return counters[(num_id, k)]
+            entry = levels.get(k)
+            return entry[2] if entry else 1
+
+        def _render(match: re.Match[str]) -> str:
+            k = int(match.group(1)) - 1
+            fmt_k = levels.get(k, ("decimal",))[0]
+            return self._format_counter(fmt_k, _level_value(k))
+
+        prefix = re.sub(r"%(\d)", _render, lvl_text).strip()
+        return prefix or None
 
     def _load_comments(self) -> dict[str, tuple[str, str]]:
         """读取批注 part（comments.xml，python-docx 1.2 以下无 API、经关系直取）。

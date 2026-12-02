@@ -496,14 +496,17 @@ class DeepDocParser:
                 # 图片进 figure_regions 契约（与 pdf/xlsx 同构）：blob 随 region
                 # 交宿主上传管线，正文占位符已由解析器插在段落文本（docx_fig_N）。
                 figure_id = str(section.get("figure_id") or f"docx_fig_{image_count}")
+                # 替代文字（descr）优先：图片内容的唯一文字线索，进 caption
+                # 与 markdown 视图（图 N 硬编码兜底）
+                figure_caption = str(section.get("image_caption") or "") or f"图片{image_count}"
                 docx_figure_regions.append(make_figure_region(
                     artifact_id=figure_id,
                     placeholder=figure_placeholder(docx_salt, figure_id),
-                    caption=f"图片{image_count}",
+                    caption=figure_caption,
                     image_blobs=list(image.blobs),
                 ))
                 doc_blocks.append(
-                    UnifiedBlock(kind=KIND_FIGURE, text=figure_id, caption=f"图片{image_count}")
+                    UnifiedBlock(kind=KIND_FIGURE, text=figure_id, caption=figure_caption)
                 )
             # 表格占位项：把对应表格文本插回文档原位（body 序），不再堆尾。
             # caption 带所属标题路径——表格行与所属章节拆进不同 chunk 时，

@@ -1121,6 +1121,169 @@ def test_docx_footnote_inlined(tmp_path):
     assert "项目背景说明段落。 [脚注2:" in result.full_text, "脚注应内联在所属段落"
 
 
+# ---------- DOCX 四项能力补充（编号/alt text/表内脚注/OLE） ----------
+
+def test_docx_numbering_prefix_rendered(tmp_path):
+    """numbering.xml 多跳解析：numId→abstractNum→lvl 渲染真实序号。
+
+    此前列表段统一「• 」前缀丢序号；多级列表（1./2./2.a.）与字母编号
+    （lowerLetter）按 lvlText+numFmt 渲染，bullet 回退「• 」。
+    """
+    import io
+    import zipfile
+
+    from docx import Document
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    doc = Document()
+    for text in ("第一步说明", "第二步说明", "子步骤甲", "子步骤乙"):
+        para = doc.add_paragraph(text, style="List Paragraph")
+        ilvl = 0 if "第" in text else 1
+        para._p.get_or_add_pPr().append(parse_xml(
+            f'<w:numPr {nsdecls("w")}><w:ilvl w:val="{ilvl}"/><w:numId w:val="7"/></w:numPr>'
+        ))
+    numbering_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:abstractNum w:abstractNumId="0">'
+        '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl>'
+        '<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="lowerLetter"/><w:lvlText w:val="%1.%2."/></w:lvl>'
+        "</w:abstractNum>"
+        '<w:num w:numId="7"><w:abstractNumId w:val="0"/></w:num>'
+        "</w:numbering>"
+    )
+    buf = io.BytesIO()
+    doc.save(buf)
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.namelist():
+            # 默认模板自带空 numbering part——覆写内容（重复添加会被 zip 守卫拒收）
+            data = numbering_xml.encode("utf-8") if item == "word/numbering.xml" else zin.read(item)
+            zout.writestr(item, data)
+    docx = tmp_path / "numbering.docx"
+    docx.write_bytes(out.getvalue())
+
+    from novamind.engines.document.integrations.deepdoc.core.runtime_parser import (
+        DeepDocParser,
+    )
+    full_text = DeepDocParser()._parse_docx_sync(docx, {"chunk_size": 1000}).full_text
+    assert "1. 第一步说明" in full_text and "2. 第二步说明" in full_text
+    assert "2.a. 子步骤甲" in full_text and "2.b. 子步骤乙" in full_text
+
+
+def test_docx_image_alt_text_becomes_caption(tmp_path):
+    """图片替代文字（descr）进 figure caption 与正文占位 alt——图片内容的
+    唯一文字线索，不再硬编码「图片N」。"""
+    from io import BytesIO
+
+    from docx import Document
+    from PIL import Image as PILImage
+
+    doc = Document()
+    doc.add_paragraph("架构图如下：")
+    buf = BytesIO()
+    PILImage.new("RGB", (16, 16), color=(1, 2, 3)).save(buf, format="PNG")
+    doc.add_picture(BytesIO(buf.getvalue()))
+    for tag in ("wp:docPr", "pic:cNvPr"):
+        for element in doc.element.body.xpath(f".//{tag}"):
+            element.set("descr", "系统架构示意图：三层检索管线")
+    docx = tmp_path / "alt.docx"
+    doc.save(docx)
+
+    from novamind.engines.document.integrations.deepdoc.core.runtime_parser import (
+        DeepDocParser,
+    )
+    result = DeepDocParser()._parse_docx_sync(docx, {"chunk_size": 1000})
+    regions = result.metadata.get("figure_regions") or []
+    assert regions and regions[0]["caption"] == "系统架构示意图：三层检索管线"
+    assert "![系统架构示意图：三层检索管线]" in result.full_text
+
+
+def test_docx_cell_footnote_inlined(tmp_path):
+    """表格单元格内的脚注引用内联（此前 body 遍历不含表格段落而静默丢失）。"""
+    import io
+    import zipfile
+
+    from docx import Document
+
+    doc = Document()
+    doc.add_paragraph("数据来源见表。")
+    table = doc.add_table(rows=2, cols=2)
+    table.style = "Table Grid"
+    table.rows[0].cells[0].text = "指标"
+    table.rows[0].cells[1].text = "数值"
+    table.rows[1].cells[0].text = "良品率"
+    table.rows[1].cells[1].text = "99.2"
+    xlsx_bytes = io.BytesIO()
+    doc.save(xlsx_bytes)
+    footnotes_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>'
+        '<w:footnote w:id="2"><w:p><w:r><w:t>良品率按季度抽检口径统计。</w:t></w:r></w:p></w:footnote>'
+        "</w:footnotes>"
+    )
+    rels_patch = (b'<Relationship Id="rIdFn" Type="http://schemas.openxmlformats.org/'
+                  b'officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>')
+    ref = ('<w:r><w:footnoteReference w:id="2"/></w:r>')
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(xlsx_bytes.getvalue())) as zin, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zout:
+        for item in zin.namelist():
+            data = zin.read(item)
+            if item == "[Content_Types].xml":
+                ov = ('<Override PartName="/word/footnotes.xml" ContentType='
+                      '"application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>')
+                data = data.decode("utf-8").replace("</Types>", ov + "</Types>").encode("utf-8")
+            elif item == "word/_rels/document.xml.rels":
+                data = data.decode("utf-8").replace("</Relationships>", rels_patch.decode() + "</Relationships>").encode("utf-8")
+            elif item == "word/document.xml":
+                text = data.decode("utf-8")
+                idx = text.find("99.2")
+                insert_at = text.find("</w:r>", idx) + 6
+                data = (text[:insert_at] + ref + text[insert_at:]).encode("utf-8")
+            zout.writestr(item, data)
+        zout.writestr("word/footnotes.xml", footnotes_xml.encode("utf-8"))
+    docx = tmp_path / "cell_fn.docx"
+    docx.write_bytes(out.getvalue())
+
+    from novamind.engines.document.integrations.deepdoc.core.runtime_parser import (
+        DeepDocParser,
+    )
+    result = DeepDocParser()._parse_docx_sync(docx, {"chunk_size": 1000})
+    assert "数值: 99.2 [脚注2: 良品率按季度抽检口径统计。]" in result.full_text
+
+
+def test_docx_ole_object_placeholder(tmp_path):
+    """OLE 嵌入对象（嵌入的 Excel 等）占位留痕：ProgID 映射友好名，不再静默丢弃。"""
+    from docx import Document
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    doc = Document()
+    doc.add_paragraph("附件为成本测算表：")
+    p_ole = doc.add_paragraph()
+    p_ole._p.append(parse_xml(
+        f'<w:object {nsdecls("w")} '
+        f'xmlns:o="urn:schemas-microsoft-com:office:office" '
+        f'xmlns:v="urn:schemas-microsoft-com:vml" '
+        f'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        f'<v:shape id="ole1" style="width:100pt;height:80pt">'
+        f'<v:imagedata r:id="rIdOle1"/></v:shape>'
+        f'<o:OLEObject Type="Embed" ProgID="Excel.Sheet.12" ShapeID="ole1" '
+        f'DrawAspect="Content" ObjectID="_1" r:id="rIdOle2"/></w:object>'
+    ))
+    doc.add_paragraph("详见附件。")
+    docx = tmp_path / "ole.docx"
+    doc.save(docx)
+
+    from novamind.engines.document.integrations.deepdoc.core.runtime_parser import (
+        DeepDocParser,
+    )
+    result = DeepDocParser()._parse_docx_sync(docx, {"chunk_size": 1000})
+    assert "[嵌入对象: Excel 工作表（Excel.Sheet.12）]" in result.full_text
+
+
 # ---------- DOCX 高级部件夹具（python-docx API 造不出的 OOXML 元素） ----------
 
 _PNG_1PX = base64.b64decode(
