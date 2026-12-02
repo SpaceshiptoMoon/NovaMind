@@ -6,9 +6,7 @@
 
 ## 文档列表
 
-- [`knowledge-reorg-status.md`](./knowledge-reorg-status.md)：知识模块重组完成状态记录
-- [`knowledge-reorg-plan.md`](./knowledge-reorg-plan.md)：原始重组计划
-- [`knowledge-reorg-migration-summary.md`](./knowledge-reorg-migration-summary.md)：迁移结果和引用更新摘要
+- [`knowledge-reorg-record.md`](./knowledge-reorg-record.md)：2026-09 知识库重组合并记录（原 plan/status/migration-summary 三篇合一；注意其目标结构 `shared/knowledge/*` 后被 `engines/document/*` 二次重构取代，现行结构见 [`../current/knowledge-architecture-navigation.md`](../current/knowledge-architecture-navigation.md)）
 - [`IMPROVEMENT-enterprise-kb.md`](./IMPROVEMENT-enterprise-kb.md)：更长期的企业知识库改进草案
 - [`knowledge-operations-loop-design.md`](./knowledge-operations-loop-design.md)：知识库数据运营闭环设计（痛点→归因模型→回路→路线图。✅ 2026-10-02 已全量落地，当前事实见 [`../current/kb-ops-loop-summary.md`](../current/kb-ops-loop-summary.md)）
 

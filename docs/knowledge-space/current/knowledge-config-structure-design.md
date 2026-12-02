@@ -75,58 +75,7 @@ This document is the implementation reference for the current codebase.
 
 ## Target Config Structure
 
-Recommended structure:
-
-```json
-{
-  "parsing": {
-    "text": {
-      "pdf": {
-        "strategy": "default | deepdoc",
-        "parser": "layout | plain | vision | docling | mineru | opendataloader | paddleocr | somark | tcadp",
-        "ocr_enabled": false
-      },
-      "docx": {
-        "strategy": "default | deepdoc"
-      },
-      "excel": {
-        "strategy": "default | deepdoc"
-      },
-      "ppt": {
-        "strategy": "default | deepdoc"
-      },
-      "epub": {
-        "strategy": "default | deepdoc"
-      },
-      "markdown": {
-        "strategy": "default | deepdoc"
-      },
-      "html": {
-        "strategy": "default | deepdoc"
-      },
-      "txt": {
-        "strategy": "default | deepdoc"
-      },
-      "json": {
-        "strategy": "default | deepdoc"
-      }
-    },
-    "image": {
-      "ocr_enabled": false,
-      "vlm_description_enabled": false,
-      "vlm_model": null
-    },
-    "video": {
-      "frame_interval": 5.0,
-      "max_frames": 60
-    },
-    "audio": {
-      "asr_model": "whisper-1",
-      "language": null
-    }
-  }
-}
-```
+（2026-07 迁移已完成，本节旧建议结构——含已废弃的 `ocr_enabled` / `vlm_description_enabled`——已删除，历史方案见 git 历史；现行结构见上文「Current Project Status」与下文各模态节。）
 
 ## Key Design Principle
 
@@ -517,28 +466,7 @@ Rules:
 
 ## What Already Exists in the Project
 
-The following logic already exists and can be reused:
-
-- KB config API endpoints
-- config deep-merge update behavior
-- `default | deepdoc` text parsing strategy
-- internal DeepDoc parser ID support
-- OCR toggle support
-- image VLM description support
-- video frame extraction config
-- audio ASR config
-- question generation config
-- wiki generation config (`config.wiki`, gated by `enabled`)
-
-Relevant files:
-
-- [backend/src/features/knowledge_space/api/knowledge_base_routes.py](../../../backend/src/features/knowledge_space/api/knowledge_base_routes.py)
-- [backend/src/features/knowledge_space/schemas/knowledge_base_schema.py](../../../backend/src/features/knowledge_space/schemas/knowledge_base_schema.py)
-- [backend/src/features/knowledge_space/services/knowledge_base_service.py](../../../backend/src/features/knowledge_space/services/knowledge_base_service.py)
-- [backend/src/features/knowledge_space/services/document_pipeline.py](../../../backend/src/features/knowledge_space/services/document_pipeline.py)
-- [backend/src/features/knowledge_space/services/media_processing.py](../../../backend/src/features/knowledge_space/services/media_processing.py)
-- [frontend/src/views/space/KbConfigView.vue](../../../frontend/src/views/space/KbConfigView.vue)
-- [frontend/src/api/types.ts](../../../frontend/src/api/types.ts)
+（本节所列「已有可复用逻辑」均已随 2026-07 迁移落地，清单已删除，历史方案见 git 历史；现行能力见上文「Current Project Status」与下文「Current Implementation Status」及各模态节。原「Relevant files」关键实现文件清单已并入「Current Implementation Status」。）
 
 ## Current Implementation Status
 
@@ -556,68 +484,23 @@ The following parts still need ongoing polish rather than structural redesign:
 - full frontend regression verification across the whole app
 - broader integration coverage for live API environments
 
+Key implementation files:
+
+- [backend/src/features/knowledge_space/api/knowledge_base_routes.py](../../../backend/src/features/knowledge_space/api/knowledge_base_routes.py)
+- [backend/src/features/knowledge_space/schemas/knowledge_base_schema.py](../../../backend/src/features/knowledge_space/schemas/knowledge_base_schema.py)
+- [backend/src/features/knowledge_space/services/knowledge_base_service.py](../../../backend/src/features/knowledge_space/services/knowledge_base_service.py)
+- [backend/src/features/knowledge_space/services/document_pipeline.py](../../../backend/src/features/knowledge_space/services/document_pipeline.py)
+- [backend/src/features/knowledge_space/services/media_processing.py](../../../backend/src/features/knowledge_space/services/media_processing.py)
+- [frontend/src/views/space/KbConfigView.vue](../../../frontend/src/views/space/KbConfigView.vue)
+- [frontend/src/api/types.ts](../../../frontend/src/api/types.ts)
+
 ## Required Refactor Scope
 
-### Backend
-
-Required changes:
-
-1. Redesign config schema
-2. Redesign validation logic
-3. Add compatibility mapping layer
-4. Update runtime config readers to resolve per-file-type config
-5. Add tests for the new structure
-
-Primary files:
-
-- `backend/src/features/knowledge_space/schemas/knowledge_base_schema.py`
-- `backend/src/features/knowledge_space/services/knowledge_base_service.py`
-- `backend/src/features/knowledge_space/services/document_pipeline.py`
-- `backend/src/features/knowledge_space/services/media_processing.py`
-
-### Frontend
-
-Required changes:
-
-1. Redesign TypeScript config types
-2. Redesign KB config page state shape
-3. Redesign config form layout by document type
-4. Add conditional UI rules for parser visibility
-5. Update request payload builder
-
-Primary files:
-
-- `frontend/src/api/types.ts`
-- `frontend/src/views/space/KbConfigView.vue`
-
-### Tests
-
-Required changes:
-
-1. update config API tests
-2. add new schema validation tests
-3. add compatibility mapping tests
-4. update frontend interaction tests if present later
-
-Relevant existing test files:
-
-- `backend/tests/integration/test_knowledge_space_api.py`
-- `backend/tests/features/knowledge_space/test_knowledge_config_runtime.py`
-- `backend/tests/engines/document/deepdoc/test_deepdoc_runtime.py`
+（2026-07 迁移已完成：前后端改造与测试补齐均已落地，本节改造清单已删除，历史方案见 git 历史。相关测试现存于 `backend/tests/integration/test_knowledge_space_api.py`、`backend/tests/features/knowledge_space/test_knowledge_config_runtime.py`、`backend/tests/engines/document/deepdoc/test_deepdoc_runtime.py`。）
 
 ## Recommended Migration Strategy
 
-Recommended rollout order:
-
-1. Add this design doc to the repository.
-2. Implement new backend schema.
-3. Add a compatibility translation layer from new structure to old runtime parameters.
-4. Keep runtime parsers working through the compatibility layer first.
-5. Update frontend form and API types.
-6. Add and update tests.
-7. After migration stabilizes, consider removing old flat config assumptions.
-
-This reduces risk because parser runtime behavior can stay mostly stable while config structure evolves.
+（2026-07 迁移已按「先兼容层保运行时稳定、再迁前端表单与测试」的策略执行完毕，本节已删除，历史方案见 git 历史。）
 
 ## Suggested Validation Rules
 

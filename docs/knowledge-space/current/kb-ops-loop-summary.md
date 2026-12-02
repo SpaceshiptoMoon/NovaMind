@@ -21,13 +21,10 @@
 
 ## 二、系统全景（当前事实）
 
-> **⚠ 2026-10/11 后续架构变更（QA 对话链清退 → agent 承接 → agent 亦剥离）**：qa feature（会话问答链）
-> 先整体清退，对话能力由 `features/agent/` 承接；2026-11-15 agent 工作台亦整体剥离（产品聚焦知识空间服务）。
-> 对 kb-ops 的当前事实：① QueryReformulateDetector 检测类删除，`query_reformulate` 事件不再产生；
-> ② citation-click 上报端点随 agent 剥离移除，失败信号现以搜索埋点为主（`instrumented_search_service` → kb_events）；
->   kb-ops 自身的搜索引用点击埋点端点（/spaces/{id}/events/citation-click）不受影响，仍在线；
-> ③ `question_answers` 表为 QA 存档只读，归因/gap/周报链路仍消费该存档。
-> 下文各组件行按成文时状态标注，剥离后变化以本注记为准。
+> **⚠ 2026-10/11 后续架构变更（QA 对话链清退 → agent 承接 → 2026-11-15 agent 亦剥离）**：
+> 涉及 qa / agent / citation-click / QA 端点的变化已就地括注进下文各组件行；失败信号现以
+> 搜索埋点为主（`instrumented_search_service` → kb_events），kb-ops 自身的
+> `/spaces/{id}/events/citation-click` 端点不受影响仍在线。
 
 ### 2.1 新 feature：`knowledge_ops`
 
@@ -36,7 +33,7 @@
 | **KbEvent 账本** | `models/kb_event.py` | 只追加运营事件（citation_click / 归因类；query_reformulate 生产端已随 QA 清退停止写入），脱敏+截断在写入端口保证；查询侧信号（问答量/零命中/低分）不进账本——由 `question_answers.extra` + 批次 2b 看板承担，避免双事实源 |
 | **EventRecorder** | `services/event_recorder.py` | 旁路写入端口：独立短事务+显式 commit、**全异常吞掉**（账本挂了问答照常）、redact 脱敏、512 截断 |
 | **query_reformulate_detector** | `services/query_reformulate_detector.py` | **检测类已随 QA 对话链清退删除**；文件保留 `normalize_query` 与 `char_trigram_similarity`（字符 3-gram Jaccard）两个共享工具，被 gap 聚类与矛盾检测复用 |
-| **attribution_worker** | `tasks/attribution_worker.py` | 归因流水线（cron 每 30 分钟）：拉失败问答（零命中/低分/点踩，与看板同口径）→ 以会话 RAG 配置**重放检索**（原始阈值+降阈值两轮）→ 四分归因 → 写回 `extra.attribution`。输入为 `question_answers`（QA 存档只读），agent 对话暂不进扫批 |
+| **attribution_worker** | `tasks/attribution_worker.py` | 归因流水线（cron 每 30 分钟）：拉失败问答（零命中/低分/点踩，与看板同口径）→ 以会话 RAG 配置**重放检索**（原始阈值+降阈值两轮）→ 四分归因 → 写回 `extra.attribution`。输入为 `question_answers`（QA 存档只读），agent 对话暂不进扫批（2026-11-15 agent 剥离后已无对话新增） |
 | **GapRepository / GapReportService** | `repository/gap_repository.py`、`services/gap_report_service.py` | gap 清单（content_gap 归一化聚类+频次排序）/ 待归因计数 / 归因分布；空间双通道过滤 |
 | **weekly_digest** | `tasks/weekly_digest.py` | 周报 cron（每周一 09:23）：逐空间聚合上周 gap → 通知全部成员；**空窗不发**（防告警疲劳） |
 | **SuggestionRepository / new_version_detector** | `repository/suggestion_repository.py`、`services/new_version_detector.py` | 复审建议队列（new_version/contradiction 两类型）；新版识别=文件名归一化完全一致才建议（零误报口径），挂上传管道步骤 9 旁路 |
@@ -47,13 +44,13 @@
 
 | 模块 | 改动 | 批次 |
 |------|------|------|
-| **agent（原 qa，已迁移）** | citation-click 上报端点现挂 agent feature：`POST /api/v1/agent/messages/{message_id}/citation-click`（`AgentService.record_citation_click` → EventRecorder 旁路）；消息反馈（点赞/点踩）写 `agent_message_feedbacks`（`PUT /api/v1/agent/messages/{message_id}/feedback`）。原 qa feature 的 `_maybe_detect_query_reformulate` 埋点与 `POST /qa/message/{id}/citation-click` 已随 QA 对话链清退移除 | O2 |
+| **agent（原 qa，已迁移；2026-11-15 agent 亦整体剥离）** | citation-click 上报端点曾挂 agent feature：`POST /api/v1/agent/messages/{message_id}/citation-click`（`AgentService.record_citation_click` → EventRecorder 旁路）——**已随 agent 剥离移除**，消息/反馈/会话配置等 QA 存档模型迁至 `knowledge_ops/models/`；消息反馈端点 `PUT /api/v1/agent/messages/{message_id}/feedback` 同随剥离移除。原 qa feature 的 `_maybe_detect_query_reformulate` 埋点与 `POST /qa/message/{id}/citation-click` 已随 QA 对话链清退移除 | O2 |
 | **knowledge_space** | Document 模型生命周期六列（lifecycle_status/owner_id/effective_date/review_cycle_days/next_review_at/superseded_by_doc_id）+ `SCHEMA_MIGRATIONS` 幂等补列 + owner 存量回填；**LifecycleService 状态机**（ES chunk `update_by_query` 同步，失败回滚 DB；转换后失效检索缓存）；chunk 写入注入 lifecycle_status；转换/确认复审/复审策略 API | B1/B2 |
 | **shared/storage** | ES mapping 加 `lifecycle_status` keyword；**检索排除式过滤挂 `_build_kb_filter` 单点**（5 处检索路径全生效）：`must_not terms superseded/archived`——missing 字段自动可召回，存量零回填（语义已对真实 ES 实测钉死） | B1 |
 | **knowledge_space（权限）** | `document_permission_filter`：`custom_permissions.documents.hidden_doc_ids` → 检索结果宿主侧剔除（挂 `_search_via_engine`，引擎不感知权限；缓存键按 user_id 分段不串）；SpaceAccessChecker 校验器支持清单键；`SearchService.search` 加 `bypass_document_permission` 供归因绕权限重放 | backlog |
 | **evaluation** | 合成测试集生成（chunks 采样→LLM 出 QA→落测试集，配额 YAML 默认 20 成本硬闸）；`config_fingerprint`（EvaluationConfig 质量子集稳定 hash）；gap→测试集 flywheel；修三处存量并发缺陷（后台协程 session 生命周期/单 session 并发撞 aiomysql——并发退化为串行，正确性优先）；**每协程独立 session + 独立检索端口恢复真并发**（实测 94.6s vs 串行 538s = 5.7x，零冲突）；`standalone_factory`（无请求依赖装配，供 cron） | C / backlog |
 | **notification** | NotificationType 三枚举：KB_OPS_WEEKLY_DIGEST / KB_REVIEW_DUE（kb_contradiction_confirmed 以字符串常量发送） | A2/B2/D |
-| **frontend** | `SpaceGapReportView`（KPI/归因分布/缺口清单）、`SpaceKbOpsView`（建议处置/重复内容/文档价值三 tab + 矛盾扫描触发）、洞察页↔缺口报告↔运营页互链、通知中心四类型文案、正文角标与来源卡点击上报 | O2/前端批次 |
+| **frontend** | `SpaceGapReportView`（KPI/归因分布/缺口清单）、`SpaceKbOpsView`（建议处置/重复内容/文档价值三 tab + 矛盾扫描触发）、洞察页↔缺口报告↔运营页互链、通知中心四类型文案、正文角标与来源卡点击上报（该 agent 消息点击上报链路 2026-11-15 已随 agent 剥离移除） | O2/前端批次 |
 
 ### 2.3 API 面（`/api/v1/kb-ops` 前缀，manifest 自动发现）
 

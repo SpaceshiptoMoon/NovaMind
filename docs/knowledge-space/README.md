@@ -38,9 +38,7 @@
 ## 过程与历史文档
 
 - [`process/README.md`](./process/README.md)：历史与迁移文档索引
-- [`process/knowledge-reorg-status.md`](./process/knowledge-reorg-status.md)
-- [`process/knowledge-reorg-plan.md`](./process/knowledge-reorg-plan.md)
-- [`process/knowledge-reorg-migration-summary.md`](./process/knowledge-reorg-migration-summary.md)
+- [`process/knowledge-reorg-record.md`](./process/knowledge-reorg-record.md)：2026-09 知识库重组合并记录（原三篇合一）
 - [`process/IMPROVEMENT-enterprise-kb.md`](./process/IMPROVEMENT-enterprise-kb.md)
 - [`process/knowledge-operations-loop-design.md`](./process/knowledge-operations-loop-design.md)：知识运营闭环设计推演（已全量落地，当前事实见 [`current/kb-ops-loop-summary.md`](./current/kb-ops-loop-summary.md)）
 

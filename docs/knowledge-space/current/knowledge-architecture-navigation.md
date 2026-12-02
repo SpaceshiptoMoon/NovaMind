@@ -117,3 +117,27 @@ Wiki 页面以 `chunk_type="wiki_page"` 入 ES 向量库（`services/wiki_es_syn
 ## 切分策略选型
 
 8 种切分策略的行为与检索质量实测矩阵见 [`docs/splitting-strategy-matrix.md`](../../splitting-strategy-matrix.md)（含按文档形态的选型建议与检索质量 A/B 数据）；检索质量回归门禁：`backend/scripts/eval_regression_baseline.py`。
+
+## 缓存键/TTL 速查
+
+> 来源：缓存优化交接（[`../../handover/historical/cache-optimization-handover-2026-11-14.md`](../../handover/historical/cache-optimization-handover-2026-11-14.md)），
+> 事实时点 2026-11-14；「位置」列的文件行号以当时代码为准，接手时按键前缀全文检索核对。
+> 命中率观测入口：`/health/detailed` 的 `cache_stats`（进程内计数，多 worker 各计各的）。
+
+| 前缀 | TTL | 失效 | 位置 |
+|---|---|---|---|
+| `auth:status:{uid}` | 60s | 写入口统一失效 + 提交后二次删 | user_repository:297 |
+| `sesscenter:{uid}:{limit}` | 60s | 无（每轮对话 touch updated_at） | agent_service:527 |
+| `notif:unread:{uid}` | 30s | send/mark_read/mark_all_read 即时 | notification_service |
+| `kbstats:{kb_id}` / `kbstats:batch:{sig}` | 60s | 无（前端轮询场景容忍） | document_repository |
+| `gapstats:{space}:{sig}` | 300s | 无 | space_stats_service |
+| `wikistats:{space_id}` | 60s | 无 | wiki_repository |
+| `presign:{bucket}:{object}:{expires}` | expires-600 | 无（路径不可变） | url_signing |
+| `emb:{md5(model)}:{md5(text)}` | 1800s | 无（确定性调用） | retrieval_engine._embed_cached |
+| `rw:{strategy}:{config_sig}:{query}` | 600s | 无（TTL 收敛模板变更） | search_service |
+| `search:{kb_id}:...` | 3600s | 文档生命周期/标签/wiki 重建显式清扫（存量） | retrieval_engine |
+| 用户/空间/哈希去重/RBAC/AppGate | 存量不变 | 见各仓储 | 存量 |
+
+`emb`/`rw` 缓存键中的客户端身份不是裸模型名，而是 `client_cache_signature()`（`base_model.py`）
+＝ md5(base_url | model | 子类追加配置)——同名模型跨提供商/归一化开关不同不静默串键；
+新增影响输出的构造级配置时往 `self._cache_sig_extra` 追加。
