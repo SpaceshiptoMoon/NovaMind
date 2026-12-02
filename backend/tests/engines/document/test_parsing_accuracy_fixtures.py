@@ -1123,6 +1123,44 @@ def test_docx_footnote_inlined(tmp_path):
 
 # ---------- DOCX 四项能力补充（编号/alt text/表内脚注/OLE） ----------
 
+def test_docx_pseudo_heading_without_heading_style(tmp_path):
+    """无 Heading 样式的学报/公文模板：编号+直接格式标题识别并升格进标题路径。
+
+    判据：阿拉伯多级编号/中文数字编号起始 + 无句末标点 + 短文本；numPr
+    列表段与句末带标点的正文段不误判（反例锁定）。
+    """
+    from docx import Document
+    from novamind.engines.document.integrations.deepdoc.core.runtime_parser import (
+        DeepDocParser,
+    )
+
+    doc = Document()
+    doc.add_paragraph("1 引言")
+    doc.add_paragraph("1.1 研究背景与动机说明")
+    doc.add_paragraph("先看一组实验数据：1200 名受试者纳入研究。")  # 句末标点：不误判
+    doc.add_paragraph("一、结论与展望")
+    table = doc.add_table(rows=1, cols=2)
+    table.style = "Table Grid"
+    table.rows[0].cells[0].text = "指标"
+    table.rows[0].cells[1].text = "数值"
+    doc.add_paragraph("5　数值实验")
+    docx = tmp_path / "pseudo.docx"
+    doc.save(docx)
+
+    result = DeepDocParser()._parse_docx_sync(docx, {"chunk_size": 1000})
+    assert "# 1 引言" in result.full_text
+    # 标题路径带父级（heading_stack 语义）：二级标题含父级前缀
+    assert "## 1 引言 > 1.1 研究背景与动机说明" in result.full_text
+    assert "# 一、结论与展望" in result.full_text
+    assert "5　数值实验" in result.full_text
+    body_line = "先看一组实验数据：1200 名受试者纳入研究。"
+    assert body_line in result.full_text
+    assert not any(
+        line.startswith("#") and "受试者" in line
+        for line in result.full_text.split("\n")
+    ), "句末带标点的正文段不得误判为标题"
+
+
 def test_docx_numbering_prefix_rendered(tmp_path):
     """numbering.xml 多跳解析：numId→abstractNum→lvl 渲染真实序号。
 

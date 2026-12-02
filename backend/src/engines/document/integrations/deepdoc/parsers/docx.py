@@ -190,6 +190,18 @@ class RAGFlowDocxParser:
             note = self._endnotes.get(str(eid))
             if note:
                 text = f"{text} [尾注{eid}: {note}]"
+        # OMML 公式内联（学报排版常把公式框进表格单元格；m:t 线性化）
+        try:
+            math_texts = [
+                "".join(t.text or "" for t in om.xpath(".//m:t", namespaces=_DOCX_NSMAP)).strip()
+                for om in cell._tc.xpath(".//m:oMath")
+            ]
+        except Exception:
+            math_texts = []
+        math_texts = [seg for seg in math_texts if seg]
+        if math_texts:
+            formula = "[公式: " + "；".join(math_texts) + "]"
+            text = f"{text} {formula}" if text else formula
         return text
 
     def _nested_table_rows(self, table: Any, _depth: int = 0) -> list[str]:
@@ -201,12 +213,13 @@ class RAGFlowDocxParser:
         if _depth >= 3:
             return []
         out: list[str] = []
-        seen_tc: set[int] = set()
+        # 持引用 + is 身份比较（同 _emit_table_cell_figures 的 id() 地址复用陷阱）
+        seen_tc_elements: list = []
         for row in table.rows:
             for cell in row.cells:
-                if id(cell._tc) in seen_tc:
+                if any(cell._tc is el for el in seen_tc_elements):
                     continue
-                seen_tc.add(id(cell._tc))
+                seen_tc_elements.append(cell._tc)
                 for inner in cell.tables:
                     inner_rows = [
                         [self._cell_text_with_annotations(inner_cell) for inner_cell in inner_row.cells]
@@ -491,6 +504,12 @@ class RAGFlowDocxParser:
                 style_name = (
                     paragraph.style.name if hasattr(paragraph.style, "name") else ""
                 )
+                if not style_name.startswith("Heading"):
+                    # 伪标题升格：无 Heading 样式的模板（学报/公文）编号标题进
+                    # heading_stack，标题路径与表格 caption 才有章节语境
+                    pseudo_level = self._pseudo_heading_level(paragraph, text)
+                    if pseudo_level:
+                        style_name = f"Heading {pseudo_level}"
                 # 列表段：numbering.xml 可解析时渲染真实序号（1./2./2.1./a.），
                 # bullet 或无法解析回退「• 」保"列表成员"语义；样式级 numPr
                 # （List Number 等样式链编号）同样生效
@@ -520,6 +539,13 @@ class RAGFlowDocxParser:
                 sections.append(
                     {"text": "", "style": "", "image": None, "table_index": table_index}
                 )
+                # 表格内图片：学报排版常把图框进表格单元格（实测 ARCGM 论文
+                # 5 图有 4 图在表内），body 段落遍历不含表格段落——按格提取
+                # 为独立 figure 段（占位符附在表格文本之后，figure 契约同款）
+                if table_index < len(self.doc.tables):
+                    self._emit_table_cell_figures(
+                        self.doc.tables[table_index], sections
+                    )
                 table_index += 1
                 continue
             if child.tag == qn("w:sdt"):
@@ -553,6 +579,86 @@ class RAGFlowDocxParser:
         for offset, (style, text) in enumerate(header_footer_sections):
             sections.insert(offset, {"text": text, "style": style, "image": None})
         return sections, tables
+
+    def _emit_table_cell_figures(self, table: Any, sections: list[dict[str, Any]]) -> None:
+        """提取表格单元格内段落锚定的图片为独立 figure 段。
+
+        body 段落遍历不含表格段落，表格内图片（学报排版常见）会随整表提取
+        丢失——此处按格（tc 去重防合并格重复）提取图片并原位追加 figure 段；
+        单元格内的 OMML 公式已随 _cell_text_with_annotations 进格文本。
+
+        Args:
+            table: python-docx Table 对象。
+            sections: 文档 section 列表（figure 段原位追加在表格占位之后）。
+        """
+        # 持引用 + is 身份比较（勿用 id(cell._tc)：lxml 代理对象随 GC 释放后
+        # 地址会被新代理复用，跨行去重会误判「已见过」整格跳过——实测 2×2
+        # 图表格第 4 张图整格丢失）
+        seen_tc_elements: list = []
+        for row in table.rows:
+            for cell in row.cells:
+                if any(cell._tc is el for el in seen_tc_elements):
+                    continue
+                seen_tc_elements.append(cell._tc)
+                for para in cell.paragraphs:
+                    image = self.get_picture(self.doc, para)
+                    if not image:
+                        continue
+                    figure_id = f"docx_fig_{self._figure_counter}"
+                    self._figure_counter += 1
+                    try:
+                        descrs = para._element.xpath(
+                            ".//wp:docPr/@descr | .//pic:cNvPr/@descr"
+                        )
+                    except Exception:
+                        descrs = []
+                    image_caption = next(
+                        (d.strip() for d in descrs if d and d.strip()), ""
+                    )
+                    alt = image_caption or "图片"
+                    placeholder = (
+                        f"![{alt}]({figure_placeholder(self._figure_salt, figure_id)})"
+                    )
+                    sections.append(
+                        {"text": placeholder, "style": "", "image": image,
+                         "figure_id": figure_id, "image_caption": image_caption}
+                    )
+
+    # 伪标题判据的编号模式：阿拉伯多级编号（1 / 1.1 / 1.1.1，层级=组件数）
+    _PSEUDO_HEADING_AR = re.compile(r"^(\d+(?:\.\d+){0,3})(?:[\s\u3000]|、)")
+    # 中文数字编号（一、二、）
+    _PSEUDO_HEADING_CN = re.compile(r"^[一二三四五六七八九十]+、\s*\S")
+    # 句末标点（标题不带句末标点是排版常识；带则视为正文句子）
+    _SENTENCE_ENDING = "。！？：；"
+
+    def _pseudo_heading_level(self, paragraph: Any, text: str) -> int | None:
+        """无 Heading 样式文档的伪标题识别（学报/公文模板用直接格式排标题）。
+
+        判据（第一性：编号层级 + 标题形态常识，非样例特判）：
+        - 文本以阿拉伯多级编号或中文数字编号起始（组件数即标题层级）
+        - 无句末标点、长度 ≤ 50 字符、编号后有实际内容
+        - 非 numPr 列表段（列表项由 numbering 渲染序号，不进标题层级）
+
+        局限（记录）：以数字开头的短正文段（如「2024 年度总结」独立成段）
+        可能误判为标题；中文数字超过「十」的编号按起始字符匹配。
+
+        Returns:
+            标题层级（编号组件数 1-4）；非标题返回 None。
+        """
+        if not text or len(text) > 50 or text[-1] in self._SENTENCE_ENDING:
+            return None
+        p_pr = paragraph._p.pPr
+        if p_pr is not None and p_pr.numPr is not None:
+            return None  # 列表项：编号语义归 numbering 渲染
+        m_ar = self._PSEUDO_HEADING_AR.match(text)
+        if m_ar:
+            components = m_ar.group(1).count(".") + 1
+            if re.search(r"\S", text[m_ar.end():]):
+                return min(components, 4)
+            return None
+        if self._PSEUDO_HEADING_CN.match(text):
+            return 1
+        return None
 
     def _accepted_text(self, p_element) -> str:
         """接受修订视角的段落文本：保留插入（w:ins）文字，丢弃删除（w:del）文字。
