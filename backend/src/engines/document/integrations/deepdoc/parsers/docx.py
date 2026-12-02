@@ -219,8 +219,13 @@ class RAGFlowDocxParser:
                 return "Nr"
             return "Ot"
 
-        if len(rows) < 2:
+        if not rows:
             return []
+        if len(rows) == 1:
+            # 单行表（签署栏/键值条/嵌套测试链）：无表头-数据关系可建，
+            # 整格内容保序输出——此前 len<2 直接返回空导致单行表整表丢失
+            cells = [str(c).strip() for c in rows[0] if str(c).strip()]
+            return [";".join(cells)] if cells else []
 
         column_count = max(len(row) for row in rows)
         normalized_rows = [list(row) + [""] * (column_count - len(row)) for row in rows]
@@ -277,7 +282,8 @@ class RAGFlowDocxParser:
                     if cells and entry == cells[-1]:
                         continue  # gridSpan 数据格重复占位：连续同值并一格
                     cells.append(entry)
-            lines.append(";".join(cells))
+            if cells:
+                lines.append(";".join(cells))
 
         if column_count > 3:
             return lines
@@ -348,6 +354,11 @@ class RAGFlowDocxParser:
             )
             if has_revisions:
                 text = self._accepted_text(paragraph._element).strip()
+            elif paragraph._element.xpath(".//w:fldChar"):
+                # 正文域缓存剥除：与页眉页脚同策略（PAGE/日期类缓存值是渲染
+                # 噪音；TOC 复杂域的目录列表同剥——标题本体在正文）。无域
+                # 段落仍走 paragraph.text（保留超链接显示文本）
+                text = self._visible_text_without_fields(paragraph._element).strip()
             else:
                 # paragraph.text 含超链接显示文本（runs 累加会丢 hyperlink 内
                 # 文字，python-docx 1.2 实测：hyperlink-only 段落 runs 为空而
