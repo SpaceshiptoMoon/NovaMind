@@ -269,7 +269,9 @@ docker compose up -d --build
 
 **DeepDoc 文档解析的 GPU 已随部署脚本自动化**：`bash deploy.sh` / `bash deploy.sh update` 在构建前于宿主侧检测 `nvidia-smi`（Docker 构建容器内看不到显卡，检测必须在宿主机做），达标即注入 `VISION_GPU=true` 重新构建——镜像追加安装 torch + onnxruntime-gpu（约 +2~3GB），OCR/版面/表格/公式四个 ONNX 组件自动改走 GPU（CUDA 初始化失败时 ORT 自动回落 CPU，不会报错）。启动日志可对账：`设备探针：CUDA 可用 → GPU`、`设备对账：安装 flavor ↔ 运行时判定一致`；解析日志 `load_model … uses GPU (device 0 …)` 即为生效（`docker exec novamind-app sh -c 'grep -h "uses GPU\|设备探针" /var/log/supervisor/*.log'`）。手动构建时自行 `export VISION_GPU=true`（或 false 强制 CPU 构建），并确保 override 的 GPU 设备预留（见下）。
 
-本地语音转写（faster-whisper）默认在容器内用 CPU 推理，档位按推理设备自动选择：容器内探测不到 GPU 时用 `small` 档（CPU int8 跑得动）。有 NVIDIA 显卡的机器启用 GPU 后自动改用 `large-v3`（引擎按显卡自动选择计算类型，RTX 4060 上实测为 int8_float16，即权重 INT8、计算 float16），`default.yaml` 不用改：`local_whisper_model` / `local_whisper_device` / `local_whisper_compute_type` 留空（auto）时引擎自动探测 CUDA 并选对应的默认档。但自动探测只有在容器**拿得到显卡、且镜像里带 GPU 运行库**时才会选 GPU，这两点默认部署都不具备，需要手动开启：
+本地语音转写（faster-whisper）默认在容器内用 CPU 推理，档位按推理设备自动选择：容器内探测不到 GPU 时用 `small` 档（CPU int8 跑得动）。有 NVIDIA 显卡的机器启用 GPU 后自动改用 `large-v3`（引擎按显卡自动选择计算类型，RTX 4060 上实测为 int8_float16，即权重 INT8、计算 float16），`default.yaml` 不用改：`local_whisper_model` / `local_whisper_device` / `local_whisper_compute_type` 留空（auto）时引擎自动探测 CUDA 并选对应的默认档。
+
+2026-12 起语音与视觉共用同一次安装时检测：`bash deploy.sh` / `bash deploy.sh update` 探测达标后同时注入 `VISION_GPU=true` 与 `ASR_GPU=true`——镜像在追加 torch + onnxruntime-gpu（约 +2~3GB）之外再装 cuBLAS（约 +1GB），转写引擎的 CUDA 实现即可在容器内运行；手动构建时自行 `export VISION_GPU=true`、`export ASR_GPU=true`（或 false 强制 CPU 构建）。两条链路唯一的剩余前置是让容器**拿得到显卡**（默认部署不具备），需要手动做一次：
 
 1. **让 Docker 能把显卡交给容器**。Docker Desktop 自带此能力；Linux 宿主机，以及 Windows 上在 WSL2 发行版里直接安装 Docker Engine 的情况（驱动只装 Windows 侧，WSL 内**不要**再装 Linux 版 NVIDIA 驱动），要在**运行 Docker 的那套 Linux** 里安装 NVIDIA Container Toolkit：
 
@@ -285,14 +287,14 @@ docker compose up -d --build
 
    验证：`docker run --rm --gpus all ubuntu nvidia-smi` 能列出显卡。
 
-2. **让应用镜像带上 GPU 运行库**。转写引擎（CTranslate2）的 CUDA 实现运行时需要 cuBLAS，默认镜像不含（新增约 1 GB，没有 NVIDIA 显卡的部署用不上），通过构建参数 `ASR_GPU=true` 追加安装。在仓库根目录新建 `docker-compose.override.yml`（已被 `.gitignore` 忽略；`docker compose` 自动与 `docker-compose.yml` 叠加，`deploy.sh` 同样生效）：
+2. **在仓库根目录建 `docker-compose.override.yml`，把显卡预留交给 app 容器**（已被 `.gitignore` 忽略；`docker compose` 自动与 `docker-compose.yml` 叠加，`deploy.sh` 同样生效）。`ASR_GPU` / `VISION_GPU` 不要写在这里——由部署脚本探测注入：
 
    ```yaml
    services:
      app:
        build:
          args:
-           ASR_GPU: "true"   # 镜像内追加安装 cuBLAS
+           OFFICE_CONVERT: "true"   # 可选：PPT×VLM 转写线需要 LibreOffice（+~600MB）
        deploy:
          resources:
            reservations:
@@ -302,7 +304,7 @@ docker compose up -d --build
                  capabilities: [gpu]
    ```
 
-   然后照常部署（`bash deploy.sh` 或 `docker compose up -d --build`），应用镜像会重新构建，部署脚本同时按容器内是否可用 GPU 预装对应档位（有 GPU → large-v3，约 3GB）。
+   然后照常部署（`bash deploy.sh`），两个构建参数按探测结果自动注入，部署脚本同时按容器内是否可用 GPU 预装对应档位（有 GPU → large-v3，约 3GB）。
 
 > [!NOTE]
 > - 显卡驱动需支持 CUDA 12（NVIDIA 驱动版本：Windows 侧 527.41 及以上，Linux 侧 525.60.13 及以上；566.26 实测可用）。
