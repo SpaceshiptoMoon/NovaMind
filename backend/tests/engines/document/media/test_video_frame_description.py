@@ -598,7 +598,9 @@ async def test_video_native_two_segments_dispatch(fake_slice):
     assert fake_slice[0][1] == 0.0 and fake_slice[0][2] == 100.0
     assert fake_slice[1][1] == 100.0 and fake_slice[1][2] == 300.0
     # 上传与清理
-    assert [u[1] for u in uploaded] == [0, 1]
+    # 两片并发：上传完成顺序随调度而定（2026-12-03 CI 实证 [1,0] 反序），
+    # 按片序集合断言而非调用序
+    assert sorted(u[1] for u in uploaded) == [0, 1]
     assert cleaned["n"] == 1
 
 
