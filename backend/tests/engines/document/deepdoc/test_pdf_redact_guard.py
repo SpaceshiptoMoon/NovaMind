@@ -8,10 +8,11 @@
 """
 from __future__ import annotations
 
+import io
+
+import fitz
 import pdfplumber
 import pytest
-import fitz
-
 from novamind.engines.document.integrations.deepdoc.parsers.pdf import RAGFlowPdfParser
 
 SECRET = "INTERNAL-ONLY SECRET-REDACT-FAKE-9527 salary=50000-CNY"
@@ -37,7 +38,7 @@ def _fake_redacted_pdf_bytes() -> bytes:
 
 
 def _open_first_page(pdf_bytes: bytes):
-    pdf = pdfplumber.open(io := __import__("io").BytesIO(pdf_bytes))
+    pdf = pdfplumber.open(io.BytesIO(pdf_bytes))
     return pdf, pdf.pages[0]
 
 
@@ -147,7 +148,7 @@ class TestExtractPageCharsGuard:
         """端到端：假涂黑页的字符抽取不含机密串，公开行保留。"""
         parser = RAGFlowPdfParser.__new__(RAGFlowPdfParser)
         data = _fake_redacted_pdf_bytes()
-        pdf = pdfplumber.open(io := __import__("io").BytesIO(data))
+        pdf = pdfplumber.open(io.BytesIO(data))
         try:
             chars = parser._extract_page_chars(pdf.pages, 0)
             joined = "".join(str(c.get("text", "")) for c in chars)
@@ -165,7 +166,7 @@ class TestExtractPageCharsGuard:
         data = doc.tobytes()
         doc.close()
         parser = RAGFlowPdfParser.__new__(RAGFlowPdfParser)
-        pdf = pdfplumber.open(io := __import__("io").BytesIO(data))
+        pdf = pdfplumber.open(io.BytesIO(data))
         try:
             chars = parser._extract_page_chars(pdf.pages, 0)
             joined = "".join(str(c.get("text", "")) for c in chars)
