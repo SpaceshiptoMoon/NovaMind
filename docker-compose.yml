@@ -40,6 +40,10 @@ services:
         # export OFFICE_CONVERT=true 后构建；默认 false 镜像零增量，未装时
         # ppt×vlm 解析期显式终态失败并给安装指引。
         OFFICE_CONVERT: ${OFFICE_CONVERT:-false}
+        # Debian apt 镜像源前缀（默认空 = 官方 deb.debian.org）：网络受限环境
+        # 在 .env 设 APT_DEBIAN_MIRROR=https://mirrors.aliyun.com/debian 等，
+        # LibreOffice 等大包下载提速（security 路径为该前缀 + "-security"）。
+        APT_DEBIAN_MIRROR: ${APT_DEBIAN_MIRROR:-}
     container_name: novamind-app
     ports:
       - "80:8080"

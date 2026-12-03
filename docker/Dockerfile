@@ -19,6 +19,15 @@ RUN npm run build-only
 # ---- Stage 2: build backend deps (has gcc, dropped at runtime) ----
 FROM python:3.12.13-slim AS backend-build
 
+# Debian apt 镜像源旋钮（部署配置注入，同 HF_ENDPOINT 模式：默认空 = 官方源
+# deb.debian.org；国内等网络受限环境经 compose build args 传镜像站前缀，如
+# https://mirrors.aliyun.com/debian——security 路径为该前缀 + "-security"）。
+# 只重写 sources.list.d/debian.sources（deb822 格式）的 URIs 行，不新增文件。
+ARG APT_DEBIAN_MIRROR=""
+RUN if [ -n "$APT_DEBIAN_MIRROR" ]; then \
+      sed -i "s|http://deb.debian.org/debian|${APT_DEBIAN_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    fi
+
 # gcc + tzdata only for compiling C extensions during dependency install;
 # neither leaves this stage.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -93,6 +102,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 # ---- Stage 3: runtime (no gcc, non-root) ----
 FROM python:3.12.13-slim
+
+# Debian apt 镜像源旋钮：与 backend-build 阶段同语义（见该处注释）。
+# 本阶段承载 runtime 基础包与 OFFICE_CONVERT 条件层的 LibreOffice 大下载，
+# 网络受限环境经此旋钮切换镜像站收益最大。
+ARG APT_DEBIAN_MIRROR=""
+RUN if [ -n "$APT_DEBIAN_MIRROR" ]; then \
+      sed -i "s|http://deb.debian.org/debian|${APT_DEBIAN_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    fi
 
 # 时区可构建期覆盖：docker build --build-arg TZ=... 或 compose build args。
 # 默认 Asia/Shanghai 保持既有行为；海外部署建议改回 UTC。
