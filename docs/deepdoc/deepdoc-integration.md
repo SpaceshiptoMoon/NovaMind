@@ -516,6 +516,11 @@ failure, and guarded by regression tests in
   multi-column center correction, scanned-page deskew/zoom preprocessing
   (`scan_preprocess.py`), stage worker pool for CPU/GPU isolation
 - Tokenizer: full/half-width normalization (`914255a1`)
+- Redaction guard (2026-12-03): fake-redacted PDFs (black fill rects over an
+  intact text layer) no longer leak the covered text into full_text/chunks —
+  chars under dark-fill cover regions or Redact annots are dropped when their
+  own color is dark (white-on-dark banner text survives); guarded by
+  `test_pdf_redact_guard.py`
 
 Execution records live in `docs/parsing-test-matrix.md` (2026-11-30 batch).
 

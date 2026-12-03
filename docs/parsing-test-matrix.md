@@ -377,4 +377,6 @@ VLM 协议 openai）。验证中发现 video_native 在 VLM 协议非 `openai_vi
 
 **EML/MSG/EPUB/OFD/TXT**：边界探针 36 项全过或显式报错（转发嵌套/GB2312/quoted-printable/DRM 拒收/损坏 OLE 等均符合失败方向安全），JSONL 外无新缺陷
 
+**涂黑遮蔽批次（2026-12-03，H2 安全项）**：假涂黑 PDF（黑矩形盖字、文字层完好）的机密内容经文字层融合泄入 full_text/chunks（探针实证）→ 新增涂黑遮蔽门禁：深色填充矩形/Redact 注解覆盖且字符自身深色（黑底白字设计不误杀）即丢弃，`tests/engines/document/deepdoc/test_pdf_redact_guard.py` 10 例。已证独立缺陷（未修，内容丢失方向）：稀疏页大面积黑矩形使 OCR det 整页 0 框、公开文字连坐丢失，列入 badcase。
+
 **回归**：探针脚本沉淀于 `test_data/deepdoc_models/test_*_probe.py` / `test_*_qa_bench.py`；单测回归 `test_parsing_accuracy_fixtures.py`（30+ 注入夹具）、`test_excel_header_detection.py`、真机边界回归 14 例（212afacb）。口径备注：本批次后 Excel/DOCX/PPT/HTML 的块输出契约变化（caption 重复、巨格拆段）会影响下游切分实测数据时点（见 splitting-strategy-matrix 局限节）。

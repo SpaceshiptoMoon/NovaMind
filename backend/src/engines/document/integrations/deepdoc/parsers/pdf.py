@@ -1252,6 +1252,109 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
             return None
         return None
 
+    def _redaction_cover_rects(self, ppage: Any) -> list[tuple[float, float, float, float]]:
+        """收集页面上「涂黑遮蔽区」候选（pdfplumber 页面坐标，top-down）。
+
+        两个来源：
+        - 深色填充矩形（假涂黑最常见形态）：fill=True 且 non_stroking_color
+          亮度 ≤ 0.25；纯描边矩形（stroke）不收——涂黑必带填充。
+        - Redact 注解（含未 apply 的）：注解本身就是涂抹意图记录。
+        """
+        covers: list[tuple[float, float, float, float]] = []
+        # fill-only 矩形经 pdfminer 归类落在 curves 而非 rects（实测），两处都收
+        shapes = list(getattr(ppage, "rects", None) or []) + list(
+            getattr(ppage, "curves", None) or []
+        )
+        for r in shapes:
+            if not r.get("fill"):
+                continue
+            lum = self._color_luminance(r.get("non_stroking_color"))
+            if lum is None or lum > 0.25:
+                continue
+            x0, x1 = float(r.get("x0", 0)), float(r.get("x1", 0))
+            top, bottom = float(r.get("top", 0)), float(r.get("bottom", 0))
+            # 微小装饰点线忽略：涂黑条至少要能盖住一行的一部分
+            if (x1 - x0) < 4 or (bottom - top) < 4:
+                continue
+            covers.append((x0, top, x1, bottom))
+        for a in getattr(ppage, "annots", None) or []:
+            data = a.get("data") or {}
+            subtype = str(data.get("Subtype") or a.get("subtype") or "")
+            if "Redact" not in subtype:
+                continue
+            rect = a.get("rect") or data.get("Rect")
+            if not rect or len(rect) != 4:
+                continue
+            try:
+                x0, top, x1, bottom = (float(v) for v in rect)
+            except (TypeError, ValueError):
+                continue
+            if x1 > x0 and bottom > top:
+                covers.append((x0, top, x1, bottom))
+        return covers
+
+    @staticmethod
+    def _color_luminance(color: Any) -> float | None:
+        """pdfminer 颜色值 → 亮度（0 黑 ~1 白）；无法解析返回 None。"""
+        if color is None:
+            return None
+        vals = color if isinstance(color, (list, tuple)) else [color]
+        nums: list[float] = []
+        for v in vals:
+            if isinstance(v, (int, float)):
+                nums.append(float(v))
+        if not nums:
+            return None
+        if len(nums) == 1:
+            return max(0.0, min(1.0, nums[0]))
+        if len(nums) == 3:
+            return max(0.0, min(1.0, 0.299 * nums[0] + 0.587 * nums[1] + 0.114 * nums[2]))
+        if len(nums) == 4:  # CMYK：亮度 ≈ 1 - (加权彩色 + 黑)
+            c, m, y, k = nums[:4]
+            return max(0.0, min(1.0, 1.0 - (0.299 * c + 0.587 * m + 0.114 * y + k)))
+        return None
+
+    def _drop_redacted_chars(
+        self,
+        chars: list[dict[str, Any]],
+        covers: list[tuple[float, float, float, float]],
+        cover_min_ratio: float = 0.5,
+        char_dark_max: float = 0.5,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """丢弃被遮蔽区覆盖且自身颜色深色的字符；返回 (保留字符, 丢弃数)。
+
+        - 覆盖面积 ≥ 字符面积 50% 视为被覆盖；
+        - 字符颜色缺失按深色处理（保守丢弃：不可见字符不泄也无需保留）；
+        - 浅色字符（深底白字横幅等设计形态）保留，不误伤可见内容。
+        """
+        if not covers or not chars:
+            return chars, 0
+        kept: list[dict[str, Any]] = []
+        dropped = 0
+        for c in chars:
+            try:
+                x0, top = float(c.get("x0")), float(c.get("top"))
+                x1, bottom = float(c.get("x1")), float(c.get("bottom"))
+            except (TypeError, ValueError):
+                kept.append(c)
+                continue
+            area = (x1 - x0) * (bottom - top)
+            covered = False
+            if area > 0:
+                for cx0, ctop, cx1, cbottom in covers:
+                    ix = min(x1, cx1) - max(x0, cx0)
+                    iy = min(bottom, cbottom) - max(top, ctop)
+                    if ix > 0 and iy > 0 and (ix * iy) / area >= cover_min_ratio:
+                        lum = self._color_luminance(c.get("non_stroking_color"))
+                        if lum is None or lum <= char_dark_max:
+                            covered = True
+                        break
+            if covered:
+                dropped += 1
+            else:
+                kept.append(c)
+        return kept, dropped
+
     def _extract_page_chars(self, plumber_pages: Sequence[Any], page_index: int) -> list[dict[str, Any]]:
         """抽该页 pdfplumber 文字层字符；乱码页（CID/PUA 字符或子集字体编码错乱）
         直接清空，强制该页全走 OCR。接线上游 __images__ 的乱码预清洗。
@@ -1287,6 +1390,20 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
         if self._is_garbled_by_font_encoding(chars) and self._is_garbled_by_font_encoding(chars, require_garbled_chars=True):
             logger.info("DeepDoc 检测到乱码文字层（子集字体编码 + 字符级乱码同时命中），该页改走 OCR", page_index=page_index)
             return []
+        # 涂黑遮蔽（redaction guard）：假涂黑（黑矩形盖字，文字层完好）的字符
+        # 会被融合路径按坐标收进产物——泄露被涂抹内容。丢弃判据是双重深色：
+        # 覆盖区填充深色 + 字符自身颜色深色。白字压深色底（深色横幅设计）不丢，
+        # 失败方向安全：宁可丢可疑的不可见字符，不放可能的涂抹内容。
+        covers = self._redaction_cover_rects(ppage)
+        if covers:
+            chars, dropped = self._drop_redacted_chars(chars, covers)
+            if dropped:
+                logger.info(
+                    "DeepDoc 涂黑遮蔽生效：丢弃被覆盖的不可见字符",
+                    page_index=page_index,
+                    dropped=dropped,
+                    cover_count=len(covers),
+                )
         return self._insert_word_spaces(chars)
 
     def _insert_word_spaces(self, chars: list[dict[str, Any]]) -> list[dict[str, Any]]:
