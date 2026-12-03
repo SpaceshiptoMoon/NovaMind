@@ -83,7 +83,6 @@ def test_deepdoc_cli_doctor():
 
 def test_deepdoc_cli_doctor_smoke(monkeypatch, capsys):
     from novamind.engines.document.integrations.deepdoc import __main__ as deepdoc_cli
-
     monkeypatch.setattr(
         deepdoc_cli,
         "DeepDocEngine",
@@ -172,3 +171,43 @@ def test_deepdoc_cli_parse_pdf(tmp_path):
     assert payload["metadata"]["parser"] == "deepdoc"
     assert payload["metadata"]["parser_id"] == "pdf_full"
     assert "CLI DeepDoc" in payload["full_text"]
+
+
+def test_deepdoc_cli_parse_json_tolerates_nonserializable_metadata(monkeypatch, capsys):
+    """含图 PDF 的 metadata 携带 LazyImage 等不可 JSON 原生序列化的对象
+    （2026-12-04 端到端实测：json.dumps 无 default 时整个 parse 输出崩溃）。
+    正用例：default=str 兜底后 JSON 输出完整、chunks 不丢；
+    反用例：不带 default 的裸 dumps 对同一结果确实抛 TypeError（守卫 bug 场景）。"""
+    from novamind.engines.document.integrations.deepdoc import __main__ as deepdoc_cli
+
+    class LazyImage:
+        def __repr__(self) -> str:
+            return "<LazyImage page=1>"
+
+    def fake_parse_with_parser_id(*args, **kwargs):
+        return SimpleNamespace(
+            full_text="正文全文",
+            chunks=["chunk-1", "chunk-2"],
+            metadata={"images": [LazyImage()], "page_count": 1},
+        )
+
+    monkeypatch.setattr(
+        deepdoc_cli,
+        "DeepDocEngine",
+        lambda: SimpleNamespace(parse_with_parser_id=fake_parse_with_parser_id),
+    )
+
+    exit_code = deepdoc_cli.main(["parse", "dummy.pdf", "--parser-id", "pdf_full", "--output", "json"])
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    payload = json.loads(captured.out)
+    assert payload["chunks"] == ["chunk-1", "chunk-2"]
+    assert payload["full_text"] == "正文全文"
+    assert "LazyImage" in payload["metadata"]["images"][0]
+
+    bare = deepdoc_cli._serialize_result(
+        SimpleNamespace(full_text="正文全文", chunks=["chunk-1"], metadata={"images": [LazyImage()]})
+    )
+    with pytest.raises(TypeError):
+        json.dumps(bare, ensure_ascii=False)

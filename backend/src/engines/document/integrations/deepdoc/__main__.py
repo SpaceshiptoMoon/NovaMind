@@ -164,7 +164,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.write(result.full_text)
             sys.stdout.write("\n")
         else:
-            print(json.dumps(_serialize_result(result), ensure_ascii=False, indent=args.indent))
+            # metadata 可能携带非 JSON 原生对象（含图 PDF 的 LazyImage 占位图等）：
+            # default=str 兜底降级为字符串表示，输出不再整体崩溃（2026-12-04 端到端实测）。
+            print(json.dumps(_serialize_result(result), ensure_ascii=False, indent=args.indent, default=str))
         return 0
 
     parser.error(f"Unsupported command: {args.command}")
