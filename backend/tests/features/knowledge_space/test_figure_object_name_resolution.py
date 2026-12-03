@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -17,6 +18,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from novamind.features.knowledge_space.services.document_query_service import (
+    _EMPTY_FIGURE_STUB_RE,
     DocumentQueryService,
     resolve_figure_object_name,
 )
@@ -137,3 +139,30 @@ async def test_presign_single_failure_keeps_that_link_short(fake_redis):
     out = await svc.presign_figure_links(_FakeDoc(), content)
     assert "http://minio/ok/figure_1_fig-1_1.png" in out
     assert "](figure_2_fig-2_3.png)" in out
+
+
+# ==================== 空链接图片存根清理（视图侧） ====================
+
+
+def test_empty_stub_stripped_without_figure_links():
+    """仅含空存根的内容也剥干净（早返回不吞清理）。"""
+    svc = _make_service()
+    content = "\ufeff![Figure 1:figure-0]()\ntail\n"
+    out = asyncio.run(svc.presign_figure_links(_FakeDoc(), content))
+    assert "![Figure 1:figure-0]()" not in out
+    assert "tail" in out
+
+
+def test_empty_stub_stripped_real_links_presigned():
+    """存根清理与真实链接签名互不影响。"""
+    svc = _make_service()
+    content = "![Figure 1:figure-0]()\n![fig](figure_a_1.png)\n"
+    out = asyncio.run(svc.presign_figure_links(_FakeDoc(), content))
+    assert "![Figure 1:figure-0]()" not in out
+    assert "http://minio/presigned.png" in out
+
+
+def test_empty_stub_regex_edges():
+    """空格目标算存根；非空目标不剥。"""
+    assert _EMPTY_FIGURE_STUB_RE.sub("", "![a]( )").strip() == ""
+    assert _EMPTY_FIGURE_STUB_RE.sub("", "![a](x.png)") == "![a](x.png)"

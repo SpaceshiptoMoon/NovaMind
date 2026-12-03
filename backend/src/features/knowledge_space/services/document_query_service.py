@@ -43,6 +43,9 @@ _FIGURE_FILE_NAME_RE = re.compile(r"figure_[A-Za-z0-9_.-]+\.png")
 # MD 全文/chunk content 里 figure 链接的捕获组（短文件名 figure_xxx.png）。
 # 读取端点用它在返回前把短文件名替换为即时预签名 URL（存储侧始终是短路径）。
 _FIGURE_LINK_RE = re.compile(r"\]\((figure_[A-Za-z0-9_.-]+\.png)\)")
+# 空目标图片存根：旧版解析产物在 figure 裁剪未产出时把占位符剥空，留下
+# ![题注]() 形态，渲染即裂图——视图侧统一剥除（下载路径不走本方法）。
+_EMPTY_FIGURE_STUB_RE = re.compile(r"!\[[^\]]*\]\(\s*\)")
 
 
 def resolve_figure_object_name(storage: dict, figure_file: str) -> str | None:
@@ -507,6 +510,8 @@ class DocumentQueryService:
         文档无 figures_object_dir 锚点（未重解析的旧文档）、文件名不在
         白名单或单个签名失败时该链接原样保留（渲染层按裂图处理）。
         """
+        # 空存根清理先于早返回：仅含存根的内容也要剥干净
+        content = _EMPTY_FIGURE_STUB_RE.sub("", content)
         if not content or "](figure_" not in content:
             return content
 
