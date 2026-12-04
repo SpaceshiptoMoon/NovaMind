@@ -230,6 +230,15 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
     FORMULA_REGION_DEDUPE_RATIO = 0.8  # 区域 ≥80% 面积嵌套进另一区域 → 去重（整块+逐行拆分并存）
     FORMULA_CROP_PADDING = 4.0  # 公式裁剪外扩（PDF 点，防止笔画贴边被切）
 
+    # 公式编号伪栏吸附（2026-12-04 用户实测 (1-2)~(1-5) 挤到页尾）：单栏论文
+    # 的公式编号（如 "(1-2)"，居中公式同行右端）x0 高度一致，assign_columns
+    # 按 x0 做 KMeans 聚类时会把整组编号聚成独立伪栏；阅读序键 col_id 优先
+    # 于 top，编号被抽离公式行、沉到每页末尾堆叠。见 _absorb_equation_number_
+    # pseudo_columns 的判据与吸附规则。
+    EQUATION_NUMBER_PATTERN = re.compile(r"^[\(（]?(\d{1,3}[-.]\d{1,3})[\)）]?$")
+    EQUATION_NUMBER_WIDTH_RATIO = 0.15  # 编号窄框：宽度 < 页宽 15%
+    ABSORB_Y_CENTER_TOL = 1.5  # 纵向中心距容忍：1.5×编号框高
+
     def __init__(self):
         """初始化适配层组件；所有模型（OCR/layout/xgb/公式）全部惰性加载。
         
@@ -866,6 +875,11 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
             reading_order_text_boxes,
             table_regions,
             figure_regions,
+        )
+        # 公式编号伪栏吸附（见 _absorb_equation_number_pseudo_columns）：必须在
+        # reading_order 排序前生效——排序键 col_id 优先于 top，不吸附则编号沉页尾。
+        reading_order_text_boxes = self._absorb_equation_number_pseudo_columns(
+            reading_order_text_boxes
         )
         reading_order = self._build_reading_order_metadata(
             reading_order_text_boxes,
@@ -1943,6 +1957,104 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
             i += 1
         self.boxes = bxs
 
+    def _naive_vertical_merge(self, zoomin: int = 3) -> None:
+        """fork 覆写：竖向串接加目录条目守卫（vendored 版本的第二个偏离）。
+
+        vendored 原版（vendor L930-1009）的合并条件（同 layoutno、gap ≤
+        1.5×行高、水平重叠 ≥30%、行尾无句末标点）对目录页天然全中——目录
+        条目之间的行距与正文段落同量级、行尾是页码数字（非句末标点），整页
+        目录会被链成一行（端到端实测：15 行目录并成 304 字符单行，上游同样
+        受影响）。本覆写只在 feats 判定前加目录条目形态守卫（点线引导符×2+
+        行尾 1-4 位页码，与 UpDownConcatMerger._TOC_ENTRY_PATTERN 同源），
+        任一端命中即不合并——目录条目各自保留为独立行。其余逻辑（分页页码
+        框清理、layoutno 守卫、gap/overlap 阈值、concatting/detach 判定、
+        拼接）与 vendored 逐行一致。
+        偏离记录：上游对齐测试若覆盖本函数，需登记本偏离豁免。
+        """
+        bxs = self.boxes
+
+        grouped: dict[Any, list] = {}
+        for b in bxs:
+            grouped.setdefault((b["page_number"], "x"), []).append(b)
+
+        merged_boxes = []
+        for (pg, col), bxs in grouped.items():
+            bxs = sorted(bxs, key=lambda x: (x["top"], x["x0"]))
+            if not bxs:
+                continue
+
+            mh = self.mean_height[pg - 1] if self.mean_height else np.median([b["bottom"] - b["top"] for b in bxs]) or 10
+
+            i = 0
+            while i + 1 < len(bxs):
+                b = bxs[i]
+                b_ = bxs[i + 1]
+
+                if b["page_number"] < b_["page_number"] and re.match(r"[0-9  •一—-]+$", b["text"]):
+                    bxs.pop(i)
+                    continue
+
+                if not b["text"].strip():
+                    bxs.pop(i)
+                    continue
+
+                if not b["text"].strip() or b.get("layoutno") != b_.get("layoutno"):
+                    i += 1
+                    continue
+
+                if b_["top"] - b["bottom"] > mh * 1.5:
+                    i += 1
+                    continue
+
+                overlap = max(0, min(b["x1"], b_["x1"]) - max(b["x0"], b_["x0"]))
+                if overlap / max(1, min(b["x1"] - b["x0"], b_["x1"] - b_["x0"])) < 0.3:
+                    i += 1
+                    continue
+
+                # fork 偏离（2026-12-04，本函数唯一的行内守卫偏离）：目录条目
+                # 形态（点线引导 + 行尾页码）任一端命中即不合并——上游无此
+                # 守卫，目录页被链成一行（归因与实测见 docstring）。
+                if UpDownConcatMerger._is_toc_entry(b["text"]) or UpDownConcatMerger._is_toc_entry(b_["text"]):
+                    i += 1
+                    continue
+
+                concatting_feats = [
+                    b["text"].strip()[-1] in ",;:'\"，、‘“；：-",
+                    len(b["text"].strip()) > 1 and b["text"].strip()[-2] in ",;:'\"，‘“、；：",
+                    b_["text"].strip() and b_["text"].strip()[0] in "。；？！?”）),，、：",
+                ]
+                # features for not concating
+                feats = [
+                    b.get("layoutno", 0) != b_.get("layoutno", 0),
+                    b["text"].strip()[-1] in "。？！?",
+                    self.is_english and b["text"].strip()[-1] in ".!?",
+                    b["page_number"] == b_["page_number"] and b_["top"] - b["bottom"] > self.mean_height[b["page_number"] - 1] * 1.5,
+                    b["page_number"] < b_["page_number"] and abs(b["x0"] - b_["x0"]) > self.mean_width[b["page_number"] - 1] * 4,
+                ]
+                # split features
+                detach_feats = [b["x1"] < b_["x0"], b["x0"] > b_["x1"]]
+                if (any(feats) and not any(concatting_feats)) or any(detach_feats):
+                    logging.debug(
+                        "{} {} {} {}".format(
+                            b["text"],
+                            b_["text"],
+                            any(feats),
+                            any(concatting_feats),
+                        )
+                    )
+                    i += 1
+                    continue
+
+                b["text"] = (b["text"].rstrip() + " " + b_["text"].lstrip()).strip()
+                b["bottom"] = b_["bottom"]
+                b["x0"] = min(b["x0"], b_["x0"])
+                b["x1"] = max(b["x1"], b_["x1"])
+                bxs.pop(i + 1)
+
+            merged_boxes.extend(bxs)
+
+        self.boxes = merged_boxes
+
     def _filter_forpages(self) -> None:
         """fork 覆写：整体禁用 vendored 第一道 TOC 过滤，语义由 PageNoiseFilter 承担。
 
@@ -2585,6 +2697,70 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
                 continue
             kept.append(box)
         return kept
+
+    @classmethod
+    def _absorb_equation_number_pseudo_columns(
+        cls, text_boxes: Sequence[DeepDocPdfBox]
+    ) -> Sequence[DeepDocPdfBox]:
+        """公式编号伪栏吸附：某栏成员**全部**为编号模式窄框时判为伪栏，成员
+        逐个吸附到右侧纵向邻近的宽正文行（继承其 col_id）。
+
+        判据设计（2026-12-04 构造 PDF 实测归因）：单栏论文的编号框被分栏
+        KMeans 聚成伪栏的前提是该栏成员全为编号窄框——双栏论文的编号与
+        正文同栏（成员不全为编号），天然不触发，双栏阅读序修复不受影响。
+        吸附目标条件：非编号样式文本框（排除其他伪栏成员/编号碎片；公式行
+        的 LaTeX 文本不是编号样式，是编号的真正归宿）、编号在候选行右半区
+        开始、纵向中心距 < 1.5×编号框高。无合格候选保持原栏（失败方向安全）。"""
+        if not text_boxes:
+            return text_boxes
+        pages: dict[int, list[DeepDocPdfBox]] = {}
+        for box in text_boxes:
+            pages.setdefault(int(box.page), []).append(box)
+        for boxes in pages.values():
+            xs0 = min(box.x0 for box in boxes)
+            page_width = max(box.x1 for box in boxes) - xs0
+            if page_width <= 0:
+                continue
+            by_col: dict[int, list[DeepDocPdfBox]] = {}
+            for box in boxes:
+                by_col.setdefault(int(box.col_id), []).append(box)
+            # 先判定全部伪栏，再统一吸附——避免吸附改写 col_id 后分组漂移。
+            pseudo_columns: list[list[DeepDocPdfBox]] = [
+                members
+                for members in by_col.values()
+                if members
+                and all(
+                    cls.EQUATION_NUMBER_PATTERN.match((member.text or "").strip())
+                    and (member.x1 - member.x0) < page_width * cls.EQUATION_NUMBER_WIDTH_RATIO
+                    for member in members
+                )
+            ]
+            for members in pseudo_columns:
+                for num in members:
+                    center = (num.top + num.bottom) / 2
+                    height = max(num.bottom - num.top, 1.0)
+                    best: DeepDocPdfBox | None = None
+                    best_gap = float("inf")
+                    for cand in boxes:
+                        if cand is num or int(cand.col_id) == int(num.col_id):
+                            continue
+                        # 候选不能也是编号样式框（其他伪栏成员/别的编号碎片）；
+                        # 公式行（LaTeX 文本）是合法锚点——编号的真正归宿。
+                        if cls.EQUATION_NUMBER_PATTERN.match((cand.text or "").strip()):
+                            continue
+                        if num.x0 < cand.x0:
+                            continue
+                        gap = abs((cand.top + cand.bottom) / 2 - center)
+                        if gap > height * cls.ABSORB_Y_CENTER_TOL:
+                            continue
+                        if gap < best_gap:
+                            best, best_gap = cand, gap
+                    if best is not None:
+                        num.col_id = best.col_id
+                        # top 对齐锚点行（吸附后同栏同 y，排序键 top 优先——
+                        # 不对齐则编号以 1~2pt 的 top 差排在公式前面）。
+                        num.top = max(num.top, best.top)
+        return text_boxes
 
     @staticmethod
     def _build_reading_order_metadata(

@@ -101,16 +101,18 @@ def test_inherited_vendored_merges_are_real():
     - _text_merge：水平合并词界补空格（M11：跨框直连 "of"+"the"→"ofthe"）
     - _filter_forpages：整体禁用，TOC 语义由带证据门的 PageNoiseFilter 承担
       （H4：vendored 原版无证据门 + prefix 未转义可 re.error 崩溃）
-    两处均为有依据的行为修复，非 stub 空壳；其余合并函数仍必须继承 vendored。"""
+    - _naive_vertical_merge：竖向串加目录条目守卫（点线引导 + 行尾页码形态
+      任一端命中即不并；2026-12-04 端到端实测：15 行目录被链成 304 字符
+      单行，上游 deepdoc 同样受影响）
+    三处均为有依据的行为修复，非 stub 空壳；其余合并函数仍必须继承 vendored。"""
     from novamind.engines.document.integrations.deepdoc.parsers.pdf import RAGFlowPdfParser
     from novamind.engines.document.integrations.deepdoc.vendor.ragflow import (
         pdf_parser as vendored_mod,
     )
 
-    documented_overrides = {"_text_merge", "_filter_forpages"}
+    documented_overrides = {"_text_merge", "_filter_forpages", "_naive_vertical_merge"}
     for name in (
         "_concat_downward",
-        "_naive_vertical_merge",
         "_merge_with_same_bullet",
         "proj_match",
     ):

@@ -150,6 +150,21 @@ class UpDownConcatMerger:
     # 出现在跨页边界上是页脚页码，不进正文。
     _PAGE_NUMBER_PATTERN = re.compile(r"[0-9  •一—-]+$")
 
+    # 目录条目形态（2026-12-04 端到端实测归因）：点线引导符（ASCII 点/中点/省略
+    # 号）×2+ 结尾跟 1-4 位页码，如 "第一章 绪论 .......... 1"。目录条目之间的
+    # 行距与正文段落同量级、行尾无句末标点，会一路命中近邻直连捷径/竖向串接，
+    # 把整页目录链成一行（15 行目录实测并成 304 字符单行、合并模型从未被咨询；
+    # 模型恒拒绝时仍并——捷径绕过模型，test_updown_concat_toc_guard 捕获）。
+    # 任一端命中即禁止合并：目录条目各自独立成块。正文行尾 "……<数字>" 极罕
+    # 见，误伤面可忽略。同款守卫同步加于启发式 _should_merge_heuristic 与
+    # vendor _naive_vertical_merge（parsers/pdf.py 偏离豁免登记）。
+    _TOC_ENTRY_PATTERN = re.compile(r"[.\u00b7\u2026]{2,}\s*\d{1,4}\s*$")
+
+    @classmethod
+    def _is_toc_entry(cls, text: str) -> bool:
+        """文本是否为目录条目行（点线引导 + 行尾页码）——段落边界，禁止合并。"""
+        return bool(cls._TOC_ENTRY_PATTERN.search((text or "").strip()))
+
     @classmethod
     def _match_proj(cls, text: str) -> bool:
         """文本是否为编号/标题行（第N章/1.2/括号序号等，上游 proj_match 同款）——
@@ -318,6 +333,12 @@ class UpDownConcatMerger:
                     # 错拼；[14]尾/[15]续行 同型）。
                     if REFERENCE_ENTRY_HEAD_PATTERN.match((down.get("text") or "").strip()):
                         break
+                    # 目录条目守卫（语义同上：当前 chunk 到此为止，条目各自
+                    # 成块）——修复整页目录被近邻直连捷径链成一行。
+                    if self._is_toc_entry(up.get("text") or "") or self._is_toc_entry(
+                        down.get("text") or ""
+                    ):
+                        break
                     ydis = self._y_dis(up, down)
                     same_page = up["page_number"] == down["page_number"]
                     mh = mean_height.get(up["page_number"], 10.0)
@@ -463,6 +484,9 @@ class UpDownConcatMerger:
         """
         # 条目头边界（与 xgb 路径的 dfs 边界同语义）：下框是 [n] 条目头 → 不并。
         if REFERENCE_ENTRY_HEAD_PATTERN.match((lower.text or "").strip()):
+            return False
+        # 目录条目守卫（与 xgb 路径同款，见 _TOC_ENTRY_PATTERN 注释）。
+        if self._is_toc_entry(upper.text or "") or self._is_toc_entry(lower.text or ""):
             return False
         if upper.page != lower.page or upper.col_id != lower.col_id:
             return False
