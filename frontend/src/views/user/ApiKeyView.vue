@@ -246,9 +246,8 @@ async function createKey() {
     createdPlainKey.value = created.api_key
     plaintextVisible.value = true
     await loadKeys()
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '创建失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     creating.value = false
   }

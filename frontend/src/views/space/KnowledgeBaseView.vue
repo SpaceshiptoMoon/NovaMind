@@ -319,9 +319,8 @@ async function fetchKnowledgeBases() {
   try {
     const data = await knowledgeBaseApi.getKnowledgeBases(spaceId.value)
     knowledgeBases.value = data.items || []
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '获取知识库列表失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     loading.value = false
   }
@@ -366,11 +365,12 @@ async function handleSubmit() {
         })
         ElMessage.success('知识库创建成功')
       }
+      // 写操作影响侧栏 KB 登记册（新建/改名直接可见），失效缓存触发重拉
+      spaceStore.invalidateCurrentSpaceKbs()
       dialogVisible.value = false
       fetchKnowledgeBases()
-    } catch (error: unknown) {
-      const err = error as { response?: { data?: { error?: { message?: string } } } }
-      ElMessage.error(err.response?.data?.error?.message || '操作失败')
+    } catch {
+      // 请求失败已由拦截器统一提示（唯一 toast 点）
     } finally {
       submitLoading.value = false
     }
@@ -387,24 +387,24 @@ async function handleArchive(kb: KnowledgeBase) {
       type: 'warning',
     })
     await knowledgeBaseApi.updateKnowledgeBase(spaceId.value, kb.id, { status: 2 })
+    // 归档库退出登记册（status=1 过滤），失效缓存让侧栏立即移除
+    spaceStore.invalidateCurrentSpaceKbs()
     ElMessage.success('知识库已归档')
     fetchKnowledgeBases()
-  } catch (error: unknown) {
-    if ((error as string) !== 'cancel') {
-      const err = error as { response?: { data?: { error?: { message?: string } } } }
-      ElMessage.error(err.response?.data?.error?.message || '操作失败')
-    }
+  } catch {
+    // 取消或请求失败：请求类错误已由拦截器统一提示
   }
 }
 
 async function handleUnarchive(kb: KnowledgeBase) {
   try {
     await knowledgeBaseApi.updateKnowledgeBase(spaceId.value, kb.id, { status: 1 })
+    // 激活库重新入登记册，失效缓存让侧栏立即出现
+    spaceStore.invalidateCurrentSpaceKbs()
     ElMessage.success('知识库已激活')
     fetchKnowledgeBases()
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '操作失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   }
 }
 
@@ -427,11 +427,12 @@ async function handleDeleteSingle(kb: KnowledgeBase) {
 
   try {
     await knowledgeBaseApi.deleteKnowledgeBase(spaceId.value, kb.id)
+    // 删除库退出登记册，失效缓存让侧栏立即移除（否则缓存守卫永不重拉）
+    spaceStore.invalidateCurrentSpaceKbs()
     ElMessage.success(`已删除知识库「${kb.name}」`)
     fetchKnowledgeBases()
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '删除失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   }
 }
 

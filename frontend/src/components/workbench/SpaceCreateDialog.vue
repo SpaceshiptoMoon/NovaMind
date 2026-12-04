@@ -202,9 +202,8 @@ async function handleCreateSpace() {
       emit('update:visible', false)
       emit('created', space)
       void router.push(`/home/spaces/${space.id}/knowledge-bases`)
-    } catch (error: unknown) {
-      const err = error as { response?: { data?: { error?: { message?: string } } } }
-      ElMessage.error(err.response?.data?.error?.message || '创建失败')
+    } catch {
+      // 请求失败已由拦截器统一提示（唯一 toast 点）
     } finally {
       createSpaceLoading.value = false
     }

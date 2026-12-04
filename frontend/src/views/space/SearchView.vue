@@ -501,6 +501,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Search, ArrowDown, Collection } from '@element-plus/icons-vue'
 import { knowledgeBaseApi, searchApi, documentApi } from '@/api/knowledge'
+import { trackCitationClick } from '@/api/knowledge/spaceStats'
 import { KbSidebar, buildKbNavItems, SearchAnswerPanel, SearchResultCard } from '@/components/knowledge'
 import type { KnowledgeBase, SearchMode, SearchResultItem, SearchResponse } from '@/api/types'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -544,6 +545,8 @@ function openWikiResult(result: SearchResultItem) {
   const meta = (result.metadata as Record<string, unknown> | null) ?? {}
   const slug = typeof meta.wiki_slug === 'string' ? meta.wiki_slug : ''
   if (!slug) return
+  // 命中被点击核验 → 引用点击埋点（旁路记账，失败静默）
+  trackCitationClick(spaceId.value, result, searchForm.query ?? '')
   void router.push({
     path: `/home/spaces/${spaceId.value}/knowledge-bases/${result.kb_id}/wiki`,
     query: { page: slug },
@@ -571,6 +574,8 @@ async function playClip(result: SearchResultItem) {
     stopClip()
     return
   }
+  // 片段播放也是命中被点击核验 → 引用点击埋点（旁路记账，失败静默）
+  trackCitationClick(spaceId.value, result, searchForm.query ?? '')
   const start = Number(meta.start_time)
   const end = Number(meta.end_time ?? start + 30)
   if (result.chunk_type === 'video') {
@@ -816,9 +821,8 @@ async function handleSearch() {
     answerElapsedMs.value = data.answer_elapsed_ms || null
     answerError.value = null
     originalMode.value = data.original_mode || null
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '检索失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
     searchResults.value = []
     llmAnswer.value = null
     answerModel.value = null

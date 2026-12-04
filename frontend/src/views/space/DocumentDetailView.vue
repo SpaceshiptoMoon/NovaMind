@@ -483,9 +483,10 @@
  * kbId 优先取 query，缺失时先反查归属知识库再加载，失败落「文档不存在」空态。
  */
 
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useActivityPolling } from '@/composables/useActivityPolling'
 import { Close, ArrowRight, View, Edit, Plus, CopyDocument } from '@element-plus/icons-vue'
 import { documentApi } from '@/api/knowledge'
 import Pagination from '@/components/common/Pagination.vue'
@@ -598,9 +599,8 @@ async function fetchDocument() {
     await fetchNarrative()
     void fetchWikiReferences()
     if (narrative.value?.status === 'running') scheduleNarrativePolling()
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '获取文档详情失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     loading.value = false
   }
@@ -657,8 +657,18 @@ const VIDEO_FILE_TYPES = new Set(['mp4', 'mov', 'avi', 'mkv', 'webm'])
 const narrative = ref<VideoNarrativeResponse | null>(null)
 const narrativeExpanded = ref(false)
 const narrativeGenerating = ref(false)
-// 轮询句柄：running 状态下 3s 间隔查询直至 completed/failed；卸载时清理
-let narrativePollTimer: ReturnType<typeof setTimeout> | null = null
+// 叙事轮询：running 状态下 3s 间隔查询直至 completed/failed；
+// 上限 15 分钟（10min 视频硬限 + 合成裕量），卸载自动清理
+const narrativePolling = useActivityPolling({
+  task: async () => {
+    await fetchNarrative()
+    void fetchWikiReferences()
+    const status = narrative.value?.status
+    return status !== 'completed' && status !== 'failed'
+  },
+  intervalMs: 3000,
+  maxDurationMs: 15 * 60 * 1000,
+})
 
 // 已纳入 Wiki 反向条：按来源文档反查引用它的 wiki 页（失败静默，无引用不显示）
 const wikiRefs = ref<{ slug: string; title: string; page_type: string }[]>([])
@@ -718,11 +728,8 @@ async function saveTags() {
     document.value.tags = data.tags
     tagsEditing.value = false
     ElMessage.success('标签已保存，检索过滤即时生效')
-  } catch (err: unknown) {
-    const message =
-      (err as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error
-        ?.message || '标签保存失败'
-    ElMessage.error(message)
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     tagsSaving.value = false
   }
@@ -764,29 +771,9 @@ async function fetchNarrative() {
   }
 }
 
-/** 停止叙事轮询。 */
-function stopNarrativePolling() {
-  if (narrativePollTimer !== null) {
-    clearTimeout(narrativePollTimer)
-    narrativePollTimer = null
-  }
-}
-
-/** 合成中轮询：直到终态或页面卸载；上限 15 分钟（10min 视频硬限 + 合成裕量）。 */
+/** 合成中轮询：直到终态或页面卸载（composable 负责启停与清理）。 */
 function scheduleNarrativePolling() {
-  stopNarrativePolling()
-  const deadline = Date.now() + 15 * 60 * 1000
-  const tick = async () => {
-    await fetchNarrative()
-    void fetchWikiReferences()
-    const status = narrative.value?.status
-    if (status === 'completed' || status === 'failed' || Date.now() > deadline) {
-      narrativePollTimer = null
-      return
-    }
-    narrativePollTimer = setTimeout(tick, 3000)
-  }
-  narrativePollTimer = setTimeout(tick, 3000)
+  narrativePolling.start()
 }
 
 /** 触发叙事合成；重复生成覆盖旧文档（后端语义），弹确认防误覆盖。 */
@@ -812,15 +799,12 @@ async function handleGenerateNarrative() {
     }
     ElMessage.success('叙事合成已入队')
     scheduleNarrativePolling()
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '触发叙事合成失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     narrativeGenerating.value = false
   }
 }
-
-onUnmounted(stopNarrativePolling)
 
 // 任务到达后：失败/处理中的任务默认展开时间线（直接看到卡在哪个节点）
 function maybeAutoExpandTimeline() {

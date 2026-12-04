@@ -11,6 +11,7 @@ import { tokenManager, TOKEN_SYNC_EVENT } from '@/api'
 import { userApi } from '@/api/user'
 import type { User, RegisterRequest } from '@/api/types'
 import { usePermissionStore } from '@/stores/permission'
+import { clearMySpaceRoleCache } from '@/composables/useMySpaceRole'
 
 interface JwtPayload {
   user_id: number
@@ -72,13 +73,19 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
-  /** 清除全部本地认证态（令牌、用户缓存、权限 store），登出/令牌失效时调用 */
+  /** 清除全部本地认证态（令牌、用户缓存、权限 store、空间角色缓存），登出/令牌失效时调用 */
   function clearAuth() {
     user.value = null
     accessToken.value = null
     tokenManager.clearToken()
     localStorage.removeItem('user')
     usePermissionStore().clear()
+    // 空间角色缓存全量失效：模块级缓存存活整个页面生命周期，换账号登录
+    // 复用会把上一个用户的空间角色供给新用户（管理入口串号）
+    clearMySpaceRoleCache()
+    // 通知 WS 订阅以 TOKEN_SYNC_EVENT 为拆卸信号：主动登出也必须派发，
+    // 否则订阅只靠 AppHeader 的 isLoggedIn watch 拆（布局卸载时序即漏洞）
+    window.dispatchEvent(new CustomEvent(TOKEN_SYNC_EVENT))
   }
 
   /** 登录：拿双令牌 → 拉用户资料 → 拉权限（RBAC 初始化） */
@@ -167,10 +174,18 @@ export const useUserStore = defineStore('user', () => {
     }
   }
 
-  // 拦截器静默刷新/清除 token 后，同步响应式镜像（每个 store 实例注册一次）
+  // 拦截器静默刷新/清除 token 后，同步响应式镜像（每个 store 实例注册一次）。
+  // 令牌被外部路径（拦截器 401 兜底/路由守卫）清除时，这里折叠补齐镜像外的
+  // 清理（用户资料/权限 store），使「clearToken + 派发事件」即完整登出——
+  // 任何单一实现都不再遗漏某一块会话态（历史三处清理口径不一的收敛点）
   if (typeof window !== 'undefined') {
     window.addEventListener(TOKEN_SYNC_EVENT, () => {
       accessToken.value = tokenManager.getToken()
+      if (!accessToken.value) {
+        user.value = null
+        localStorage.removeItem('user')
+        usePermissionStore().clear()
+      }
     })
   }
 
@@ -187,6 +202,7 @@ export const useUserStore = defineStore('user', () => {
     fetchProfile,
     updateProfile,
     logout,
+    clearAuth,
     init,
     getUserIdFromToken,
   }

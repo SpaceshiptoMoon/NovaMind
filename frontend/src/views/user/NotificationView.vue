@@ -291,9 +291,9 @@ async function handleMarkAllRead() {
 /** 点击通知行：未读则先标记已读，携带 link 时跳转对应页面。 */
 async function handleClick(n: Notification) {
   if (!n.is_read) {
-    await notifStore.markRead(n.id)
+    // 未读数只由 store 扣减（header 徽标同源），此处不重复改 unreadCount
+    await notifStore.markRead(n.id, true)
     n.is_read = true
-    notifStore.unreadCount = Math.max(0, notifStore.unreadCount - 1)
   }
   if (n.link) {
     router.push(n.link)

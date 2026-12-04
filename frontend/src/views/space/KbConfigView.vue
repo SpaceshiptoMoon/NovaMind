@@ -532,9 +532,8 @@ async function onLoad() {
     dirty.value = false
     // 表单回填完成，记录基线快照（此后 watch 才开始比对）
     baselinePayload = JSON.stringify(buildPayload())
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '获取知识库配置失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
     router.replace(goListPath.value)
   } finally {
     loading.value = false
@@ -737,9 +736,8 @@ async function onSave() {
     dirty.value = false
     ElMessage.success('知识库配置已保存')
     router.push(goListPath.value)
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '保存配置失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     saving.value = false
   }

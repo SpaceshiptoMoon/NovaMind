@@ -292,7 +292,7 @@
  * 存在 pending/processing 任务时每 5s 静默轮询刷新（保留用户展开状态），全部到终态自动停止。
  */
 
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   RefreshRight,
@@ -303,6 +303,7 @@ import type { DocumentTask, TaskNodeLog } from '@/api/types'
 import { KbSidebar, TaskNodeLogTable, buildKbNavItems, taskStatusMap } from '@/components/knowledge'
 import Pagination from '@/components/common/Pagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import { useActivityPolling } from '@/composables/useActivityPolling'
 import { formatDate } from '@/utils/format'
 
 const route = useRoute()
@@ -357,32 +358,25 @@ async function fetchTasks(silent = false) {
 
 // ==================== 任务状态轮询 ====================
 // 存在 pending/processing 任务时每 5s 静默刷新（保留用户展开状态），全部到终态自动停止
-let taskPollTimer: ReturnType<typeof setInterval> | null = null
-
 function hasActiveTasks(): boolean {
   return tasks.value.some((t) => t.status === 0 || t.status === 1)
 }
 
-/** 按活跃任务存在性启停 5s 轮询定时器（幂等，已启动/已停止时不重复操作）。 */
+const taskPolling = useActivityPolling({
+  task: async () => {
+    await fetchTasks(true)
+    return hasActiveTasks()
+  },
+})
+
+/** 按活跃任务存在性启停轮询（幂等）。 */
 function syncTaskPolling(): void {
-  if (hasActiveTasks() && taskPollTimer === null) {
-    taskPollTimer = setInterval(async () => {
-      await fetchTasks(true)
-      if (!hasActiveTasks()) stopTaskPolling()
-    }, 5000)
-  } else if (!hasActiveTasks() && taskPollTimer !== null) {
-    stopTaskPolling()
+  if (hasActiveTasks()) {
+    taskPolling.start()
+  } else {
+    taskPolling.stop()
   }
 }
-
-function stopTaskPolling(): void {
-  if (taskPollTimer) {
-    clearInterval(taskPollTimer)
-    taskPollTimer = null
-  }
-}
-
-onUnmounted(stopTaskPolling)
 
 function toggleTask(taskId: number) {
   expandedTaskIds.value = expandedTaskIds.value.includes(taskId)

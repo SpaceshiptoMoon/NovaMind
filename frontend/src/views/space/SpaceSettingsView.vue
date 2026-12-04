@@ -362,7 +362,19 @@
                     移除
                   </el-button>
                 </template>
-                <span v-else class="self-label">（我）</span>
+                <template v-else>
+                  <span class="self-label">（我）</span>
+                  <!-- 自助退出：owner 不可退出（后端拒绝），仅非 owner 的自己可见 -->
+                  <el-button
+                    v-if="currentUserId !== spaceOwnerId"
+                    type="danger"
+                    link
+                    size="small"
+                    @click="handleLeaveSpace"
+                  >
+                    退出空间
+                  </el-button>
+                </template>
               </template>
             </el-table-column>
           </el-table>
@@ -548,7 +560,9 @@ import { userApi } from '@/api/user'
 import { memberApi } from '@/api/member'
 import { knowledgeBaseApi } from '@/api/knowledge/knowledgeBase'
 import { useUserStore } from '@/stores/user'
+import { useSpaceStore } from '@/stores/space'
 import { copyToClipboard } from '@/utils/clipboard'
+import { extractApiMessage } from '@/api'
 import type {
   SpaceConfigResponse,
   SpaceConfigStats,
@@ -561,12 +575,15 @@ import type { FormInstance, FormRules } from 'element-plus'
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const spaceStore = useSpaceStore()
 const spaceId = computed(() => Number(route.params.id))
 
 const loading = ref(true)
 const activeTab = ref('config')
 const configData = ref<SpaceConfigResponse | null>(null)
 const stats = ref<SpaceConfigStats | null>(null)
+// 空间 owner（自助退出口的显隐判据：owner 不可退出，走空间删除路径）
+const spaceOwnerId = ref<number | null>(null)
 
 // === 基本信息 ===
 
@@ -934,6 +951,58 @@ async function handleRemove(member: Member) {
   }
 }
 
+/** 退出空间后的公共清理：失效登记册与选中态，回空间列表 */
+async function afterLeaveSpace() {
+  spaceStore.invalidateCurrentSpaceKbs()
+  spaceStore.clearCurrentSpace()
+  void spaceStore.fetchSpaces()
+  await router.push('/home')
+}
+
+/**
+ * 自助退出空间（成员表「我」这一行）。
+ * owner 不可退出（后端拒绝，拦截器已提示）；最后一名管理员退出会级联删除
+ * 整个空间，后端要求显式 confirm=true——前端捕获该错误做二次危险确认后重放。
+ */
+async function handleLeaveSpace() {
+  try {
+    await ElMessageBox.confirm(
+      '确定要退出这个空间吗？退出后将无法访问空间内的资源。',
+      '退出空间',
+      { confirmButtonText: '退出', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await memberApi.leaveSpace(spaceId.value)
+    ElMessage.success('已退出空间')
+    await afterLeaveSpace()
+  } catch (error: unknown) {
+    if ((error as string) === 'cancel') return
+    const message = extractApiMessage(error)
+    if (message?.includes('最后一名管理员')) {
+      try {
+        await ElMessageBox.confirm(
+          '您是这个空间最后一名管理员，退出将级联删除整个空间及全部知识库与文档，且不可恢复。',
+          '危险操作',
+          { confirmButtonText: '退出并删除空间', cancelButtonText: '取消', type: 'error' },
+        )
+      } catch {
+        return
+      }
+      try {
+        await memberApi.leaveSpace(spaceId.value, true)
+        ElMessage.success('已退出并删除空间')
+        await afterLeaveSpace()
+      } catch {
+        /* 拦截器已统一提示 */
+      }
+    }
+    // 其余错误（owner 保护、网络等）拦截器已统一提示
+  }
+}
+
 watch(activeTab, (tab) => {
   if (tab === 'members') {
     fetchMembers()
@@ -979,8 +1048,9 @@ async function fetchConfig() {
     modelForm.asr_model = (asrCfg?.model as string) || ''
     modelForm.vlm_model = (vlmCfg?.model as string) || ''
 
-    // 从 space 对象取 visibility
+    // 从 space 对象取 visibility 与 owner（成员表自助退出口判据）
     const space = await spaceApi.getSpace(spaceId.value)
+    spaceOwnerId.value = space.owner_id
     infoForm.visibility = space.visibility
   } catch {
     // handled by interceptor
@@ -998,7 +1068,8 @@ async function handleSaveInfo() {
   }
   infoSaving.value = true
   try {
-    await spaceApi.updateSpace(spaceId.value, {
+    // 走 store action：回写 spaces/currentSpace，侧栏切换器与面包屑立即反映改名
+    await spaceStore.updateSpace(spaceId.value, {
       name: infoForm.name,
       visibility: infoForm.visibility,
       config: {

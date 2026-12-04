@@ -55,6 +55,12 @@ const { mockPermissionStore, configureMockPermissionStore } = vi.hoisted(() => {
   return { mockPermissionStore: store, configureMockPermissionStore }
 })
 
+const { mockUserStore } = vi.hoisted(() => ({
+  mockUserStore: {
+    clearAuth: vi.fn(),
+  },
+}))
+
 vi.mock('@/api', () => ({
   tokenManager: {
     getToken,
@@ -64,6 +70,10 @@ vi.mock('@/api', () => ({
 
 vi.mock('@/stores/permission', () => ({
   usePermissionStore: () => mockPermissionStore,
+}))
+
+vi.mock('@/stores/user', () => ({
+  useUserStore: () => mockUserStore,
 }))
 
 import { setupRouterGuards } from '../guards'
@@ -97,6 +107,7 @@ describe('setupRouterGuards', () => {
   beforeEach(() => {
     getToken.mockReset()
     clearToken.mockReset()
+    mockUserStore.clearAuth.mockReset()
     localStorage.clear()
     document.title = ''
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
@@ -156,14 +167,14 @@ describe('setupRouterGuards', () => {
     expect(result).toBe(true)
   })
 
-  it('clears auth and redirects to login when permission fetch fails', async () => {
+  it('clears auth and redirects to login when permission fetch fails with 401', async () => {
     getToken.mockReturnValue('token')
     configureMockPermissionStore({
       loaded: false,
       isAdmin: false,
       permissions: new Set(),
       fetchPermissionsImpl: async () => {
-        throw new Error('network error')
+        throw { response: { status: 401 } }
       },
     })
     localStorage.setItem('user', JSON.stringify({ is_admin: true }))
@@ -175,9 +186,31 @@ describe('setupRouterGuards', () => {
       {},
     )
 
-    expect(clearToken).toHaveBeenCalledTimes(1)
-    expect(localStorage.getItem('user')).toBeNull()
+    expect(mockUserStore.clearAuth).toHaveBeenCalledTimes(1)
     expect(result).toEqual({ path: '/login', query: { redirect: '/home/spaces' } })
+  })
+
+  it('keeps the user logged in when permission fetch fails with network error', async () => {
+    getToken.mockReturnValue('token')
+    configureMockPermissionStore({
+      loaded: false,
+      isAdmin: false,
+      permissions: new Set(),
+      fetchPermissionsImpl: async () => {
+        throw new Error('network error')
+      },
+    })
+    const router = createMockRouter()
+    setupRouterGuards(router as unknown as Parameters<typeof setupRouterGuards>[0])
+
+    // 网络抖动 ≠ 认证失效：不清 token、不踢登录，放行进入页面（fail-closed 由组件判据兜）
+    const result = await router.getBeforeGuard()(
+      { path: '/home/spaces', fullPath: '/home/spaces', meta: {} },
+      {},
+    )
+
+    expect(clearToken).not.toHaveBeenCalled()
+    expect(result).toBe(true)
   })
 
   it('blocks users without required permission', async () => {

@@ -708,6 +708,7 @@
  */
 
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useActivityPolling } from '@/composables/useActivityPolling'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -857,29 +858,25 @@ watch(
     errorDetailExpanded.value = false
   },
 )
-let pollTimer: number | null = null
+/** ingest 状态轮询：生成中每 5s 拉状态，到终态刷新索引并自动停止。 */
+const ingestPolling = useActivityPolling({
+  task: async () => {
+    ingestStatus.value = await wikiApi.getIngestStatus(spaceId.value, kbId.value)
+    // 从生成中 → 终态时刷新索引
+    if (!ingestActive.value) {
+      await loadIndex()
+      return false
+    }
+    return true
+  },
+})
 
 function startPolling() {
-  stopPolling()
-  pollTimer = window.setInterval(async () => {
-    try {
-      ingestStatus.value = await wikiApi.getIngestStatus(spaceId.value, kbId.value)
-      // 从生成中 → 终态时刷新索引
-      if (!ingestActive.value) {
-        stopPolling()
-        await loadIndex()
-      }
-    } catch {
-      // 轮询失败静默（DB 是事实源，下次轮询自愈）
-    }
-  }, 5000)
+  ingestPolling.start()
 }
 
 function stopPolling() {
-  if (pollTimer !== null) {
-    window.clearInterval(pollTimer)
-    pollTimer = null
-  }
+  ingestPolling.stop()
 }
 
 // ============ 失败重试（增量补算入队） ============
@@ -904,9 +901,8 @@ async function retryWikiRebuild() {
     )
     ingestStatus.value = await wikiApi.getIngestStatus(spaceId.value, kbId.value)
     if (ingestActive.value) startPolling()
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '重试入队失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     rebuildRunning.value = false
   }
@@ -1295,9 +1291,8 @@ async function loadIndex() {
   try {
     const data = await wikiApi.getIndex(spaceId.value, kbId.value, 100)
     indexGroups.value = data.groups
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '加载 Wiki 索引失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   }
 }
 
@@ -1456,9 +1451,8 @@ async function confirmRevert(version: number) {
     historyVisible.value = false
     await selectPage(currentPage.value.slug)
     await loadIndex()
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '回滚失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   }
 }
 
@@ -1525,9 +1519,8 @@ async function submitCreate() {
     createVisible.value = false
     await loadIndex()
     await selectPage(page.slug)
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '创建失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     creating.value = false
   }
@@ -1565,9 +1558,8 @@ async function submitReport() {
     // 待处理计数 +1（问题页签可能未加载过，标记需重拉）
     pendingIssueCount.value += 1
     issuesLoaded = false
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '报告失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     reportSubmitting.value = false
   }

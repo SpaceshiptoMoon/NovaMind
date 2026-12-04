@@ -558,9 +558,8 @@ async function fetchUsers() {
       skip += limit
     }
     users.value = allUsers
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } } }
-    ElMessage.error(err.response?.data?.message || '获取用户列表失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     loading.value = false
   }
@@ -596,11 +595,8 @@ async function handleForceLogout(user: User) {
     )
     await userApi.logoutAll(user.id)
     ElMessage.success(`用户 "${user.username}" 已被强制下线`)
-  } catch (error: unknown) {
-    if ((error as string) !== 'cancel') {
-      const err = error as { response?: { data?: { message?: string } } }
-      ElMessage.error(err.response?.data?.message || '操作失败')
-    }
+  } catch {
+    // 取消或请求失败：请求类错误已由拦截器统一提示
   }
 }
 
@@ -664,9 +660,8 @@ async function handleResetPassword() {
       })
       ElMessage.success(`用户 "${resetPwdUser.value!.username}" 密码已重置`)
       resetPwdVisible.value = false
-    } catch (error: unknown) {
-      const err = error as { response?: { data?: { message?: string } } }
-      ElMessage.error(err.response?.data?.message || '重置密码失败')
+    } catch {
+      // 请求失败已由拦截器统一提示（唯一 toast 点）
     } finally {
       resetPwdLoading.value = false
     }
@@ -755,9 +750,8 @@ async function handleSubmit() {
       }
       dialogVisible.value = false
       fetchUsers()
-    } catch (error: unknown) {
-      const err = error as { response?: { data?: { message?: string } } }
-      ElMessage.error(err.response?.data?.message || '操作失败')
+    } catch {
+      // 请求失败已由拦截器统一提示（唯一 toast 点）
     } finally {
       submitLoading.value = false
     }
@@ -776,11 +770,8 @@ async function handleToggleStatus(user: User) {
     await userApi.toggleUserStatus(user.id)
     ElMessage.success(`用户已${action}`)
     fetchUsers()
-  } catch (error: unknown) {
-    if ((error as string) !== 'cancel') {
-      const err = error as { response?: { data?: { message?: string } } }
-      ElMessage.error(err.response?.data?.message || '操作失败')
-    }
+  } catch {
+    // 取消或请求失败：请求类错误已由拦截器统一提示
   }
 }
 
@@ -800,11 +791,8 @@ async function handleDelete(user: User) {
     await userApi.deleteUser(user.id)
     ElMessage.success('用户已删除')
     fetchUsers()
-  } catch (error: unknown) {
-    if ((error as string) !== 'cancel') {
-      const err = error as { response?: { data?: { message?: string } } }
-      ElMessage.error(err.response?.data?.message || '删除失败')
-    }
+  } catch {
+    // 取消或请求失败：请求类错误已由拦截器统一提示
   }
 }
 
@@ -833,9 +821,8 @@ async function showRoleDialog(user: User) {
     const current = roles.find((r) => r.code === 'admin')
     roleDialogSelectedId.value =
       user.is_admin && current ? current.id : (roles.find((r) => r.code === 'viewer')?.id ?? null)
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } } }
-    ElMessage.error(err.response?.data?.message || '获取角色列表失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
     roleDialogVisible.value = false
   } finally {
     roleDialogLoading.value = false
@@ -855,9 +842,8 @@ async function handleRoleSubmit() {
     ElMessage.success(`用户 "${roleDialogUser.value.username}" 角色已更新`)
     roleDialogVisible.value = false
     fetchUsers()
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } } }
-    ElMessage.error(err.response?.data?.message || '设置角色失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     roleDialogSubmitLoading.value = false
   }

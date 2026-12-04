@@ -228,9 +228,8 @@ async function handleEditSubmit() {
       })
       ElMessage.success('信息更新成功')
       editDialogVisible.value = false
-    } catch (error: unknown) {
-      const err = error as { response?: { data?: { message?: string } } }
-      ElMessage.error(err.response?.data?.message || '更新失败')
+    } catch {
+      // 请求失败已由拦截器统一提示（唯一 toast 点）
     } finally {
       submitLoading.value = false
     }
@@ -313,9 +312,8 @@ async function handlePasswordSubmit() {
       setTimeout(() => {
         userStore.logout()
       }, 1500)
-    } catch (error: unknown) {
-      const err = error as { response?: { data?: { message?: string } } }
-      ElMessage.error(err.response?.data?.message || '修改失败')
+    } catch {
+      // 请求失败已由拦截器统一提示（唯一 toast 点）
     } finally {
       submitLoading.value = false
     }

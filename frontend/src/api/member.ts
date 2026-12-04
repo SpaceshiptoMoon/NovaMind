@@ -74,8 +74,10 @@ export const memberApi = {
   },
 
   // 离开空间
-  /** 当前用户主动退出空间 */
-  leaveSpace(spaceId: number) {
-    return request.post<{ success: boolean; message: string }>(`/spaces/${spaceId}/members/leave`)
+  /** 当前用户主动退出空间；最后一名管理员须 confirm=true（级联删除整个空间） */
+  leaveSpace(spaceId: number, confirm = false) {
+    return request.post<{ success: boolean; message: string }>(
+      `/spaces/${spaceId}/members/leave${confirm ? '?confirm=true' : ''}`,
+    )
   },
 }

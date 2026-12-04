@@ -73,11 +73,19 @@ export const useNotificationStore = defineStore('notification', () => {
     pollTimer = setInterval(fetchUnreadCount, 30_000)
   }
 
-  /** 标记单条已读：本地乐观更新徽标，请求失败留给轮询收敛 */
-  async function markRead(id: number): Promise<void> {
+  /**
+   * 标记单条已读：本地乐观更新徽标，请求失败留给轮询收敛。
+   * wasUnread 由调用方声明点击的条目是否未读；未读数只在此扣减（header 徽标
+   * 同源），视图不得二次改——此前视图层再扣一次导致 recent-5 命中的条目减 2。
+   */
+  async function markRead(id: number, wasUnread = true): Promise<void> {
     const target = items.value.find((item) => item.id === id)
-    if (target && !target.is_read) {
+    const alreadyReadInStore = target?.is_read === true
+    if (target && !alreadyReadInStore) {
       target.is_read = true
+    }
+    // store 列表内已读条目不重复扣；未命中列表的按调用方声明的未读态扣减
+    if (wasUnread && !alreadyReadInStore) {
       unreadCount.value = Math.max(unreadCount.value - 1, 0)
     }
     try {

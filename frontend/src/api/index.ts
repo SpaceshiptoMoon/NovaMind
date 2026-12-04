@@ -5,7 +5,7 @@
  * `request` 类型化请求方法、SSE/WS 流式工具。所有 api 模块经此发请求，
  * 禁止裸用 axios。
  */
-import axios, { type AxiosInstance, type InternalAxiosRequestConfig } from 'axios'
+import axios, { type AxiosInstance, type AxiosRequestConfig, type InternalAxiosRequestConfig } from 'axios'
 import { ElMessage } from 'element-plus'
 
 // 创建 Axios 实例
@@ -43,6 +43,17 @@ export const TOKEN_SYNC_EVENT = 'novamind:token-sync'
 /** 派发令牌同步事件（localStorage 无响应性，store 监听此事件镜像状态） */
 function emitTokenSync() {
   window.dispatchEvent(new CustomEvent(TOKEN_SYNC_EVENT))
+}
+
+/**
+ * 强制登出的统一内核：清令牌与本地用户资料后派发同步事件。
+ * 镜像、用户资料、权限 store 的折叠清理由 user store 的事件监听完成——
+ * 认证失效的所有路径（拦截器 401 兜底、守卫）都必须走这里，不得各自手搓清理。
+ */
+function forceClearAuth() {
+  tokenManager.clearToken()
+  localStorage.removeItem('user')
+  emitTokenSync()
 }
 
 /** 访问/刷新令牌的 localStorage 存取（无响应性，响应式镜像见 stores/user） */
@@ -121,8 +132,7 @@ instance.interceptors.response.use(
     if (response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
       const refreshToken = tokenManager.getRefreshToken()
       if (!refreshToken) {
-        tokenManager.clearToken()
-        emitTokenSync()
+        forceClearAuth()
         redirectToLogin()
         return Promise.reject(error)
       }
@@ -148,8 +158,7 @@ instance.interceptors.response.use(
         originalRequest.headers.Authorization = `Bearer ${newToken}`
         return instance(originalRequest)
       } catch (refreshError) {
-        tokenManager.clearToken()
-        emitTokenSync()
+        forceClearAuth()
         // 释放排队请求（若不释放，这些 Promise 永远 pending）
         onTokenRefreshFailed()
         redirectToLogin()
@@ -168,21 +177,14 @@ instance.interceptors.response.use(
       return Promise.reject(error)
     }
 
-    // 统一错误提示（排除 401，上面已处理）
+    // 统一错误提示（排除 401，上面已处理；_silent 旁路请求自管反馈，如埋点）
+    const isSilent = (originalRequest as (InternalAxiosRequestConfig & { _silent?: boolean }) | undefined)
+      ?._silent
+    if (isSilent) {
+      return Promise.reject(error)
+    }
     if (response && response.status !== 401) {
-      const errorData = response.data
-      const detailsMessage = Array.isArray(errorData?.error?.details)
-        ? errorData.error.details
-            .map((d: { message?: string }) => d?.message)
-            .filter(Boolean)
-            .join('；')
-        : ''
-      const message =
-        detailsMessage ||
-        errorData?.error?.message ||
-        errorData?.message ||
-        getDefaultMessage(response.status)
-      ElMessage.error(message)
+      ElMessage.error(extractApiMessage(error) || getDefaultMessage(response.status))
     } else if (!response) {
       // 网络层失败（断网/超时/DNS/连接拒绝）：无 response 对象，此前静默吞掉，
       // 用户在 UI 上看到的是"点了保存没反应"（评审 P1：保存失败零反馈）
@@ -197,6 +199,31 @@ function redirectToLogin() {
   if (window.location.pathname !== '/login') {
     window.location.href = '/login'
   }
+}
+
+/**
+ * 从 axios 错误提取后端业务消息（details 优先，兜底 message 字段）。
+ * 拦截器统一弹错与视图层需要「按错误内容分支」时（如最后一名管理员级联确认）
+ * 共用此提取，全站只此一处错误形状知识。
+ */
+export function extractApiMessage(error: unknown): string | null {
+  const err = error as {
+    response?: {
+      data?: {
+        error?: { message?: string; details?: unknown }
+        message?: string
+      }
+    }
+  }
+  const data = err.response?.data
+  const rawDetails = data?.error?.details
+  const detailsMessage = Array.isArray(rawDetails)
+    ? (rawDetails as { message?: string }[])
+        .map((d) => d?.message)
+        .filter(Boolean)
+        .join('；')
+    : ''
+  return detailsMessage || data?.error?.message || data?.message || null
 }
 
 function getDefaultMessage(status: number): string {
@@ -257,6 +284,13 @@ export const request = {
 
   post<T>(url: string, data?: unknown, timeout?: number): Promise<T> {
     return instance.post<T>(url, data, timeout ? { timeout } : undefined).then((r) => r.data)
+  },
+
+  /** 静默 POST：失败不走拦截器统一 toast（埋点等旁路记账调用，调用方自行 .catch 吞掉） */
+  postQuiet<T>(url: string, data?: unknown): Promise<T> {
+    return instance
+      .post<T>(url, data, { _silent: true } as AxiosRequestConfig)
+      .then((r) => r.data)
   },
 
   put<T>(url: string, data?: unknown): Promise<T> {

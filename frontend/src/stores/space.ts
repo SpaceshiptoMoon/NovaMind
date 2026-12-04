@@ -66,6 +66,19 @@ export const useSpaceStore = defineStore('space', () => {
     return newSpace
   }
 
+  /**
+   * 更新空间并回写本地列表与选中态。
+   * 视图直连 spaceApi 会让侧栏切换器/面包屑停留在旧名（fetchSpace 同 id
+   * 去重使陈旧 currentSpace 粘住）——改名类更新必须走本 action。
+   */
+  async function updateSpace(spaceId: number, data: { name?: string; visibility?: number; config?: SpaceConfig }) {
+    const updated = patchSpace(await spaceApi.updateSpace(spaceId, data))
+    const idx = spaces.value.findIndex((s) => s.id === spaceId)
+    if (idx >= 0) spaces.value.splice(idx, 1, updated)
+    if (currentSpace.value?.id === spaceId) currentSpace.value = updated
+    return updated
+  }
+
   /** 删除空间；若删的是当前空间，清空选中态 */
   async function deleteSpace(spaceId: number) {
     await spaceApi.deleteSpace(spaceId)
@@ -188,6 +201,7 @@ export const useSpaceStore = defineStore('space', () => {
     getLastSpaceId,
     recentSpaceIds,
     createSpace,
+    updateSpace,
     deleteSpace,
     clearCurrentSpace,
   }

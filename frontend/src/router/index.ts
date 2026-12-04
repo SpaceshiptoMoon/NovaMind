@@ -301,6 +301,28 @@ const router = createRouter({
   ],
 })
 
+// 懒加载 chunk 失效恢复：发版后旧 hash 资源 404，动态 import 抛错使导航中断，
+// 用户卡死在旧页/白屏。识别此类错误后整页刷新拿新资源清单；导航成功（含刷新
+// 后首跳）经 afterEach 清除标记，防止持续性故障演变成刷新循环
+const CHUNK_RELOAD_FLAG = 'novamind:chunk-reload'
+router.onError((error, to) => {
+  const message = String((error as Error)?.message || error)
+  const isChunkError =
+    /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
+      message,
+    )
+  if (!isChunkError) return
+  if (sessionStorage.getItem(CHUNK_RELOAD_FLAG)) {
+    console.error('[router] chunk 加载失败且刷新后仍未恢复，停止重试', error)
+    return
+  }
+  sessionStorage.setItem(CHUNK_RELOAD_FLAG, '1')
+  window.location.replace(to.fullPath)
+})
+router.afterEach(() => {
+  sessionStorage.removeItem(CHUNK_RELOAD_FLAG)
+})
+
 // 设置路由守卫
 setupRouterGuards(router)
 

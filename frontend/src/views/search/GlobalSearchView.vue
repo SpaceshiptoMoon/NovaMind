@@ -137,6 +137,7 @@ import type {
 } from '@/api/types'
 import { SEARCH_PRESETS, getPreset, type SearchPresetKey } from '@/utils/searchModes'
 import { documentApi } from '@/api/knowledge'
+import { trackCitationClick } from '@/api/knowledge/spaceStats'
 
 const route = useRoute()
 const router = useRouter()
@@ -207,9 +208,8 @@ async function handleSearch() {
     answerElapsedMs.value = data.answer_elapsed_ms || null
     answerError.value = data.answer_error || null
     lastQuery.value = q
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { error?: { message?: string } } } }
-    ElMessage.error(err.response?.data?.error?.message || '检索失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
     searchResults.value = []
     llmAnswer.value = null
     answerError.value = null
@@ -243,6 +243,8 @@ async function playClip(result: GlobalSearchResultItem) {
   }
   const spaceId = result.space_id
   if (!spaceId) return
+  // 片段播放也是命中被点击核验 → 引用点击埋点（旁路记账，失败静默）
+  trackCitationClick(spaceId, result, query.value)
   const start = Number(meta.start_time)
   const end = Number(meta.end_time ?? start + 30)
   if (result.chunk_type === 'video') {
@@ -280,6 +282,8 @@ function stopClip() {
 function openWikiResult(result: GlobalSearchResultItem) {
   const slug = (result.metadata as Record<string, unknown> | null)?.wiki_slug
   if (!slug || !result.space_id) return
+  // 命中被点击核验 → 引用点击埋点（旁路记账，失败静默）
+  trackCitationClick(result.space_id, result, query.value)
   void router.push({
     path: `/home/spaces/${result.space_id}/knowledge-bases/${result.kb_id}/wiki`,
     query: { page: String(slug) },

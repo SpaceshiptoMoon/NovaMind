@@ -1025,7 +1025,7 @@
  * → 人工评分」全流程；运行中任务每 5s 轮询进度。
  */
 
-import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -1039,6 +1039,7 @@ import {
 
 import { KbSidebar, buildKbNavItems } from '@/components/knowledge'
 import EmptyState from '@/components/common/EmptyState.vue'
+import { useActivityPolling } from '@/composables/useActivityPolling'
 import { evaluationApi } from '@/api/knowledge'
 import { userApi } from '@/api/user'
 import type {
@@ -1416,15 +1417,12 @@ async function handleCancelTask(task: EvaluationTask) {
 
 // 任务进度追踪
 const taskProgress = reactive<Record<number, { current: number; total: number }>>({})
-let progressTimer: ReturnType<typeof setInterval> | null = null
 
-/** 轮询所有 pending/running 任务的进度；发现终态任务则清掉进度并重拉任务列表。 */
-async function pollProgress() {
+/** 单次进度轮询：pending/running 任务逐个拉进度，发现终态则清进度并重拉列表。
+ *  返回是否仍有活跃任务（驱动轮询启停）。 */
+async function pollProgress(): Promise<boolean> {
   const activeTasks = tasks.value.filter((t) => t.status === 'pending' || t.status === 'running')
-  if (activeTasks.length === 0) {
-    stopProgressPolling()
-    return
-  }
+  if (activeTasks.length === 0) return false
   for (const task of activeTasks) {
     try {
       const p = await evaluationApi.getTaskProgress(spaceId.value, kbId.value, task.id)
@@ -1437,19 +1435,13 @@ async function pollProgress() {
       // ignore
     }
   }
+  return true
 }
+
+const progressPolling = useActivityPolling({ task: pollProgress })
 
 function startProgressPolling() {
-  stopProgressPolling()
-  pollProgress()
-  progressTimer = setInterval(pollProgress, 5000)
-}
-
-function stopProgressPolling() {
-  if (progressTimer) {
-    clearInterval(progressTimer)
-    progressTimer = null
-  }
+  progressPolling.start()
 }
 
 // ===================== 测评报告 =====================
@@ -1782,10 +1774,6 @@ watch(activeTab, (tab) => {
 onMounted(() => {
   fetchTestSets()
   fetchTasks()
-})
-
-onUnmounted(() => {
-  stopProgressPolling()
 })
 </script>
 

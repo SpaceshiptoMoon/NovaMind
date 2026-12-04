@@ -370,7 +370,7 @@
  * 存在待处理/处理中文档时每 5s 静默轮询刷新，全部到终态自动停止。
  */
 
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -402,6 +402,7 @@ import {
 } from '@/components/knowledge'
 import Pagination from '@/components/common/Pagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import { useActivityPolling } from '@/composables/useActivityPolling'
 import { formatDuration, formatFileSize, formatShortDate } from '@/utils/format'
 
 const route = useRoute()
@@ -788,10 +789,7 @@ async function fetchDocuments(showLoading = true) {
 }
 
 // ==================== 任务状态轮询 ====================
-// 存在待处理/处理中文档时每 5s 静默刷新列表（复用 KbEvaluationView 轮询模式），
-// 全部落到终态后自动停止，避免无意义的持续请求。
-let statusPollTimer: ReturnType<typeof setInterval> | null = null
-
+// 存在待处理/处理中文档时每 5s 静默刷新列表，全部落到终态后自动停止。
 function hasActiveDocuments(): boolean {
   // has_active_task 覆盖 arq 重试等待期（status=0 但任务仍活跃），轮询不停
   // 以便取消/落定后列表及时刷新；字段缺席时回退状态判断（旧数据兼容）。
@@ -802,26 +800,21 @@ function hasActiveDocuments(): boolean {
   )
 }
 
-/** 按活跃文档存在性启停 5s 轮询定时器（幂等），全部到终态后自动停止。 */
+const statusPolling = useActivityPolling({
+  task: async () => {
+    await fetchDocuments(false)
+    return hasActiveDocuments()
+  },
+})
+
+/** 按活跃文档存在性启停轮询（幂等）。 */
 function syncStatusPolling(): void {
-  if (hasActiveDocuments() && statusPollTimer === null) {
-    statusPollTimer = setInterval(async () => {
-      await fetchDocuments(false)
-      if (!hasActiveDocuments()) stopStatusPolling()
-    }, 5000)
-  } else if (!hasActiveDocuments() && statusPollTimer !== null) {
-    stopStatusPolling()
+  if (hasActiveDocuments()) {
+    statusPolling.start()
+  } else {
+    statusPolling.stop()
   }
 }
-
-function stopStatusPolling(): void {
-  if (statusPollTimer) {
-    clearInterval(statusPollTimer)
-    statusPollTimer = null
-  }
-}
-
-onUnmounted(stopStatusPolling)
 
 function handleStatusFilterChange() {
   currentPage.value = 1

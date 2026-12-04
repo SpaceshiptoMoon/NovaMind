@@ -4,8 +4,10 @@
  * 登录校验（无 token 重定向 /login）、页面标题、权限数据惰性预取。
  */
 import type { Router } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { tokenManager } from '@/api'
 import { usePermissionStore } from '@/stores/permission'
+import { useUserStore } from '@/stores/user'
 
 export function setupRouterGuards(router: Router) {
   router.beforeEach(async (to, _from) => {
@@ -19,11 +21,16 @@ export function setupRouterGuards(router: Router) {
     if (token && !permStore.loaded) {
       try {
         await permStore.fetchPermissions()
-      } catch {
-        tokenManager.clearToken()
-        localStorage.removeItem('user')
-        permStore.clear()
-        return { path: '/login', query: { redirect: to.fullPath } }
+      } catch (error) {
+        // 401（令牌确实失效，静默刷新已被拦截器重放过仍失败）才清认证态踢登录；
+        // 网络抖动/5xx 保留登录态放行——权限未加载时组件级判据 fail-closed
+        //（管理入口隐藏），页面数据仍可用，不能把可用性故障当认证失效
+        const status = (error as { response?: { status?: number } }).response?.status
+        if (status === 401) {
+          useUserStore().clearAuth()
+          return { path: '/login', query: { redirect: to.fullPath } }
+        }
+        ElMessage.warning('权限信息加载失败，部分管理功能可能暂时不可用')
       }
     }
 

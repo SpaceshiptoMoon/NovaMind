@@ -297,9 +297,8 @@ async function fetchRoles() {
   try {
     const res = await userApi.getRoles()
     roles.value = res
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } } }
-    ElMessage.error(err.response?.data?.message || '获取角色列表失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     loading.value = false
   }
@@ -310,9 +309,8 @@ async function fetchPermissions() {
   try {
     const res = await userApi.getPermissions()
     allPermissions.value = res
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } } }
-    ElMessage.error(err.response?.data?.message || '获取权限列表失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   }
 }
 
@@ -355,9 +353,8 @@ async function handlePermSubmit() {
     ElMessage.success('权限配置保存成功')
     permDialogVisible.value = false
     fetchRoles()
-  } catch (error: unknown) {
-    const err = error as { response?: { data?: { message?: string } } }
-    ElMessage.error(err.response?.data?.message || '保存权限失败')
+  } catch {
+    // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
     permSubmitLoading.value = false
   }
@@ -413,9 +410,8 @@ async function handleSubmit() {
       }
       dialogVisible.value = false
       fetchRoles()
-    } catch (error: unknown) {
-      const err = error as { response?: { data?: { message?: string } } }
-      ElMessage.error(err.response?.data?.message || '操作失败')
+    } catch {
+      // 请求失败已由拦截器统一提示（唯一 toast 点）
     } finally {
       submitLoading.value = false
     }
@@ -437,11 +433,8 @@ async function handleDelete(role: Role) {
     await userApi.deleteRole(role.id)
     ElMessage.success('角色已删除')
     fetchRoles()
-  } catch (error: unknown) {
-    if ((error as string) !== 'cancel') {
-      const err = error as { response?: { data?: { message?: string } } }
-      ElMessage.error(err.response?.data?.message || '删除失败')
-    }
+  } catch {
+    // 取消或请求失败：请求类错误已由拦截器统一提示
   }
 }
 

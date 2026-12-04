@@ -31,4 +31,13 @@ app.use(router)
 app.use(ElementPlus, { locale: zhCn })
 app.directive('permission', vPermission)
 
+// 全局异常兜底：渲染错误与未捕获 rejection 落控制台留痕（请求类错误已由
+// 拦截器统一 toast，这里不再弹错防刷屏）；chunk 失效的恢复见 router.onError
+app.config.errorHandler = (err, _instance, info) => {
+  console.error(`[Vue errorHandler] ${info}`, err)
+}
+window.addEventListener('unhandledrejection', (event) => {
+  console.error('[unhandledrejection]', event.reason)
+})
+
 app.mount('#app')

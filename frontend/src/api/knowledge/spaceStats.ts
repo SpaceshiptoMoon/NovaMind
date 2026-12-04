@@ -126,11 +126,40 @@ export const spaceStatsApi = {
     return request.get<OpsOnboarding>(`/kb-ops/spaces/${spaceId}/onboarding`)
   },
 
-  /** 结果引用点击埋点（价值榜/点击榜燃料；随溯源跳转接入） */
+  /** 结果引用点击埋点（价值榜/点击榜燃料；随溯源跳转接入）。静默通道：旁路记账失败不弹错 */
   recordCitationClick(
     spaceId: number,
     data: { kb_id?: number | null; document_id?: number | null; chunk_id?: string | null; query?: string },
   ) {
-    return request.post<{ recorded: boolean }>(`/kb-ops/spaces/${spaceId}/events/citation-click`, data)
+    return request.postQuiet<{ recorded: boolean }>(
+      `/kb-ops/spaces/${spaceId}/events/citation-click`,
+      data,
+    )
   },
+}
+
+/** 引用点击埋点入参（检索结果命中项的溯源字段子集） */
+export type CitationClickSource = {
+  kb_id: number
+  document_id: number
+  chunk_id?: string | null
+}
+
+/**
+ * 引用点击静默上报：检索命中被点击（打开 wiki / 播放片段）时 fire-and-forget。
+ * 失败吞掉不弹错（旁路记账语义），绝不阻塞用户的跳转/播放动作。
+ */
+export function trackCitationClick(
+  spaceId: number,
+  source: CitationClickSource,
+  query: string,
+): void {
+  spaceStatsApi
+    .recordCitationClick(spaceId, {
+      kb_id: source.kb_id,
+      document_id: source.document_id,
+      chunk_id: source.chunk_id ?? null,
+      query,
+    })
+    .catch(() => undefined)
 }
