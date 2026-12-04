@@ -239,6 +239,14 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
     EQUATION_NUMBER_WIDTH_RATIO = 0.15  # 编号窄框：宽度 < 页宽 15%
     ABSORB_Y_CENTER_TOL = 1.5  # 纵向中心距容忍：1.5×编号框高
 
+    # 页眉页脚判定排除：章节编号/标题开头的带内文本（"第N章 …"、"Chapter N …"、
+    # "1.2 …"）是章节标题/章首导语而非页眉——模板化导语仅章号逐页变化，数字
+    # 掩码归一后会与页眉同型误判（2026-12-04 单测捕获），统计前显式排除。
+    CHAPTER_TITLE_PREFIX = re.compile(
+        r"^(第\s*[0-9零一二三四五六七八九十百]+\s*[章节篇]"
+        r"|[cC]hapter\s+\d+|\d+(\.\d+)+\s)"
+    )
+
     def __init__(self):
         """初始化适配层组件；所有模型（OCR/layout/xgb/公式）全部惰性加载。
         
@@ -683,6 +691,20 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
             )
             for box in layout_boxes
         ]
+        # 页眉页脚过滤（DEEPDOC_STRIP_HEADER_FOOTER，默认关）：跨页重复 ×
+        # 顶/底位置带双条件，在框构建后、合并分栏前删除——full_text 与 chunks
+        # 同源 reading_order，先删后并段落边界不偏移。生产 YOLOv10 版面模型
+        # 无 header/footer 标签，garbage 丢弃机制对其失效（2026-12-04 归因），
+        # 本启发式是独立实现；关闭时行为与存量逐字节一致。删除明细经 hf_meta
+        # 进 metadata 可观测。
+        hf_meta: dict[str, Any] = {"enabled": False}
+        if get_settings().strip_header_footer:
+            all_boxes, hf_meta = self._strip_header_footer_boxes(
+                all_boxes,
+                band_ratio=get_settings().header_footer_band_ratio,
+                total_pages=page_count,
+                page_heights_pt=self._page_heights_pt(filename),
+            )
         # 公式识别：layout 的 equation 区域跑 pix2text-mfr → LaTeX box，
         # 同时剔除区域内的 OCR 碎片框（rec 模型把公式读成的乱码短串）。
         # 模型缺失时 WARNING 软降级（公式保留 OCR 碎片，与 layout/text_concat 回退口径一致）。
@@ -923,6 +945,7 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
                 "layout_model_error": fusion_meta.get("layout_model_error"),
                 "paragraph_merge_strategy": merge_strategy,
                 "page_filter": filter_meta,
+                "header_footer_filter": hf_meta,
                 "artifacts": artifacts,
                 "table_regions": table_regions,
                 "figure_regions": figure_regions,
@@ -2072,6 +2095,117 @@ class RAGFlowPdfParser(_VendoredRAGFlowPdfParser):
         独立承担本函数全部语义，故此处整体置空。
         """
         return
+
+    @staticmethod
+    def _strip_header_footer_boxes(
+        boxes: Sequence[DeepDocPdfBox],
+        *,
+        band_ratio: int,
+        total_pages: int,
+        page_heights_pt: dict[int, float] | None = None,
+    ) -> tuple[list[DeepDocPdfBox], dict[str, Any]]:
+        """页眉页脚过滤：顶/底位置带 × 跨页重复 双条件（DEEPDOC_STRIP_HEADER_FOOTER）。
+
+        判据（2026-12-04 归因：生产 YOLOv10 版面模型无 header/footer 标签，
+        garbage 丢弃机制对页眉页脚天然失效）：
+        - 位置带：框 top ≤ 页高×band%（顶带）或 bottom ≥ 页高×(1-band%)（底带），
+          页高取同页框最大 bottom（页脚框自然贴底，无需页面对象）；
+        - 跨页重复：框文本轻归一（去空白、数字掩码为 #，兼容 "第1页/第 2 页"
+          逐页变化）后按 (带, 归一文) 统计出现页集合，出现于 ≥2 页且覆盖 ≥50%
+          的该带非空页才判页眉页脚；
+        - 失败方向安全：单页文档、仅出现 1 次的带内文本、首页大标题（只出现
+          一次）一律保留；不含汉字的纯页码正则（updown_concat）不受影响。
+
+        Returns:
+            (保留框列表, meta)：meta 含 enabled/removed_count/removed_samples
+            与 band_ratio_pct，进 metadata["header_footer_filter"] 可观测。
+        """
+        meta: dict[str, Any] = {
+            "enabled": True,
+            "removed_count": 0,
+            "removed_samples": [],
+            "band_ratio_pct": band_ratio,
+        }
+        if not boxes or total_pages < 2:
+            meta["reason"] = "single_page_or_empty"
+            return list(boxes), meta
+
+        def _norm(text: str) -> str:
+            return re.sub(r"[0-9]", "#", re.sub(r"\s+", "", text or ""))
+
+        page_height: dict[int, float] = {}
+        for box in boxes:
+            page = int(box.page)
+            page_height[page] = max(page_height.get(page, 0.0), float(box.bottom))
+
+        def _height_of(page: int) -> float:
+            # 真实页高（pt，来自 fitz page.rect）优先；打开失败/缺页回退
+            # 页内 max(bottom) 估计（该回退在无页脚文档会塌缩成正文底行，
+            # 已知边界：模板化相似的底带正文可能误删，见 docstring）。
+            if page_heights_pt and page in page_heights_pt:
+                return float(page_heights_pt[page])
+            return max(page_height.get(page, 1.0), 1.0)
+
+        band = max(1, int(band_ratio)) / 100.0
+
+        zone_by_idx: dict[int, str] = {}
+        norm_by_idx: dict[int, str] = {}
+        band_pages: dict[str, set[int]] = {"top": set(), "bottom": set()}
+        for idx, box in enumerate(boxes):
+            height = _height_of(int(box.page))
+            zone = ""
+            if float(box.top) <= height * band:
+                zone = "top"
+            elif float(box.bottom) >= height * (1 - band):
+                zone = "bottom"
+            if not zone:
+                continue
+            zone_by_idx[idx] = zone
+            norm_by_idx[idx] = _norm(box.text)
+            band_pages[zone].add(page)
+
+        hits: dict[tuple[str, str], set[int]] = {}
+        for idx, key in norm_by_idx.items():
+            # 章节标题/章首导语不参与页眉统计（防模板化导语误删，见
+            # CHAPTER_TITLE_PREFIX 注释）。
+            if RAGFlowPdfParser.CHAPTER_TITLE_PREFIX.match(boxes[idx].text.strip()):
+                continue
+            zone = zone_by_idx[idx]
+            hits.setdefault((zone, key), set()).add(int(boxes[idx].page))
+
+        drop_idxs: set[int] = set()
+        for idx, key in norm_by_idx.items():
+            zone = zone_by_idx[idx]
+            pages_hit = hits.get((zone, key), set())
+            if len(pages_hit) < 2:
+                continue
+            nonempty = band_pages[zone]
+            if nonempty and len(pages_hit) / len(nonempty) < 0.5:
+                continue
+            drop_idxs.add(idx)
+            if len(meta["removed_samples"]) < 10:
+                meta["removed_samples"].append(boxes[idx].text[:60])
+        meta["removed_count"] = len(drop_idxs)
+        if not drop_idxs:
+            meta["reason"] = "no_crosspage_repeated_band_text"
+        return [box for idx, box in enumerate(boxes) if idx not in drop_idxs], meta
+
+    @staticmethod
+    def _page_heights_pt(filename: str | bytes | Path) -> dict[int, float]:
+        """各页真实高度（pt，fitz page.rect.height）：页眉页脚位置带的可靠基准
+        （解析框坐标为 pt）。打开失败返回 {}，调用方回退页内 max(bottom) 估计。"""
+        try:
+            import fitz
+
+            if isinstance(filename, bytes):
+                doc = fitz.open(stream=filename, filetype="pdf")
+            else:
+                doc = fitz.open(str(filename))
+            heights = {int(page.number) + 1: float(page.rect.height) for page in doc}
+            doc.close()
+            return heights
+        except Exception:
+            return {}
 
     def _filter_boxes_with_meta(
         self,

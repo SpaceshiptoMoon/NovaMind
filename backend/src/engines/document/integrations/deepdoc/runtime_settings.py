@@ -109,6 +109,16 @@ class DeepDocSettings:
     render_window_size: int = 0                         # DEEPDOC_RENDER_WINDOW_SIZE（0=默认窗）
     table_auto_rotate: bool = True                      # TABLE_AUTO_ROTATE=false 关
     crosspage_composite: bool = True                    # DEEPDOC_CROSSPAGE_COMPOSITE=false 关
+    # 页眉页脚过滤（2026-12-04 用户要求可配）：开启后在 parser 阶段（切 chunk 前）
+    # 删除页眉页脚框。检测 = 顶部/底部位置带（页高 12%/88%）× 跨页重复双条件
+    # （轻归一文本出现于 ≥2 页且 ≥50% 的非空带页）；单页文档/仅出现 1 次的
+    # 带内文本一律保留（失败方向安全）。生产 YOLOv10 版面模型无 header/footer
+    # 类标签，garbage 丢弃机制对其天然失效——本过滤是独立的启发式路径。
+    # 默认 false = 存量行为零变化。
+    strip_header_footer: bool = False                   # DEEPDOC_STRIP_HEADER_FOOTER=1 开
+    # 位置带宽度可调（页高百分比，上下同宽）：默认 10 对齐上游 keep_features 线，
+    # 阈值复用 layout_recognizer 10%/90% keep_features 线的放宽版。
+    header_footer_band_ratio: int = 10                  # DEEPDOC_HF_BAND_RATIO
     # 阶段并行（multiproc）：公式（CPU worker）与表格/图 artifact（GPU worker）
     # 在 layout 完成后提交常驻 worker 进程并行执行；worker 异常/超时/签名漂移
     # 一律回退串行精确路径（失败方向安全）。DEEPDOC_MULTIPROC=false 关。
@@ -180,6 +190,8 @@ def load_settings(env: Mapping[str, str] | None = None) -> DeepDocSettings:
         render_window_size=_env_int(e, "DEEPDOC_RENDER_WINDOW_SIZE", 0),
         table_auto_rotate=_env_bool(e, "TABLE_AUTO_ROTATE", True, off="false"),
         crosspage_composite=_env_bool(e, "DEEPDOC_CROSSPAGE_COMPOSITE", True, off="false"),
+        strip_header_footer=_env_bool(e, "DEEPDOC_STRIP_HEADER_FOOTER", False, off="0"),
+        header_footer_band_ratio=max(1, _env_int(e, "DEEPDOC_HF_BAND_RATIO", 10)),
         multiproc_stages=_env_bool(e, "DEEPDOC_MULTIPROC", True, off="false"),
         multiproc_stage_timeout_s=_env_int(e, "DEEPDOC_STAGE_TIMEOUT_S", 300),
         scan_target_dpi=max(0, _env_int(e, "DEEPDOC_SCAN_TARGET_DPI", 300)),
