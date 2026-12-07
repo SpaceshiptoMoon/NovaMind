@@ -155,9 +155,12 @@ class ModelConfigResponse(BaseModel):
     model_type: str = Field(..., description="模型类型")
     protocol: str = Field(..., description="通信协议")
     model: str = Field(..., description="模型名称")
-    base_url: str | None = Field(None, description="API Base URL")
+    base_url: str | None = Field(None, description="API Base URL（实例绑定行取实例值）")
     api_key: str | None = Field(None, description="API Key（已脱敏）")
     extra_config: dict[str, Any] | None = Field(None, description="扩展配置")
+    instance_id: int | None = Field(None, description="所属模型实例 ID；NULL=经典内联凭据行")
+    provider: str | None = Field(None, description="厂商目录键（实例绑定行取实例值，内联行为 None）")
+    is_default: bool = Field(False, description="是否为该模型类型下的显式默认模型")
     created_at: datetime = Field(..., description="创建时间")
     updated_at: datetime = Field(..., description="更新时间")
 
@@ -268,3 +271,144 @@ class ModelCredentials:
     api_key: str | None = None
     base_url: str | None = None
     extra_config: dict | None = None
+
+
+# ========== 厂商目录（后端权威清单，经 API 下发前端） ==========
+
+class ModelProviderInfo(BaseModel):
+    """厂商目录条目（附当前用户实例统计）"""
+
+    provider: str = Field(..., description="厂商目录键（实例落库值）")
+    label: str = Field(..., description="展示名")
+    protocol: str = Field(..., description="主通信协议")
+    model_types: list[str] = Field(..., description="支持的模型类型白名单（注册表单类型下拉数据源）")
+    base_url: str | None = Field(None, description="默认 Base URL；None=无公共端点须用户填")
+    base_url_required: bool = Field(False, description="Base URL 是否必填")
+    api_key_required: bool = Field(True, description="API Key 是否必填")
+    doc_link: str | None = Field(None, description="厂商文档/取 Key 页外链")
+    model_placeholder: str | None = Field(None, description="模型名输入框示例")
+    has_instance: bool = Field(False, description="当前用户是否已建该厂商实例（侧栏绿点）")
+    instance_count: int = Field(0, description="当前用户在该厂商下的实例数")
+
+
+class ModelProviderListResponse(BaseModel):
+    """厂商目录列表响应"""
+
+    items: list[ModelProviderInfo] = Field(default_factory=list, description="厂商清单（声明顺序）")
+
+
+# ========== 模型实例（Provider→实例→模型 三层的实例层） ==========
+
+class ModelInstanceCreate(_CredentialGuards, BaseModel):
+    """创建模型实例请求"""
+
+    provider: str = Field(
+        ...,
+        description="厂商目录键，必须在厂商目录内",
+        min_length=1,
+        max_length=50,
+        examples=["openai", "deepseek", "ollama"],
+    )
+    name: str = Field(
+        ...,
+        description="实例名称（同用户同厂商下唯一，如 主账号/备用）",
+        min_length=1,
+        max_length=100,
+    )
+    base_url: str | None = Field(None, description="API Base URL（自建网关/本地推理必填）")
+    api_key: str | None = Field(None, description="API Key（本地/无鉴权网关可空）")
+    extra_config: dict[str, Any] | None = Field(
+        None,
+        description="实例级扩展配置（如 auth_type）；模型行 extra_config 可按键覆盖",
+    )
+
+
+class ModelInstanceUpdate(_CredentialGuards, BaseModel):
+    """更新模型实例请求（api_key 留空 = 沿用原值）"""
+
+    name: str | None = Field(None, description="实例名称", min_length=1, max_length=100)
+    base_url: str | None = Field(None, description="API Base URL")
+    api_key: str | None = Field(None, description="API Key（空串/None 均表示沿用原值）")
+    extra_config: dict[str, Any] | None = Field(None, description="实例级扩展配置")
+
+
+class ModelInstanceResponse(BaseModel):
+    """模型实例响应（API Key 已脱敏，eager 携带其下模型行）"""
+
+    id: int = Field(..., description="实例 ID")
+    user_id: int = Field(..., description="用户 ID")
+    provider: str = Field(..., description="厂商目录键")
+    label: str = Field(..., description="厂商展示名")
+    name: str = Field(..., description="实例名称")
+    protocol: str = Field(..., description="通信协议（创建时从目录固化）")
+    base_url: str | None = Field(None, description="API Base URL")
+    api_key: str | None = Field(None, description="API Key（已脱敏）")
+    api_key_configured: bool = Field(False, description="是否已配置 API Key")
+    extra_config: dict[str, Any] | None = Field(None, description="实例级扩展配置")
+    models: list[ModelConfigResponse] = Field(default_factory=list, description="实例下的模型行")
+    created_at: datetime = Field(..., description="创建时间")
+    updated_at: datetime = Field(..., description="更新时间")
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ModelInstanceListResponse(BaseModel):
+    """模型实例列表响应"""
+
+    total: int = Field(..., description="实例总数")
+    items: list[ModelInstanceResponse] = Field(..., description="实例列表")
+
+
+class AddInstanceModelRequest(_CredentialGuards, BaseModel):
+    """在实例下注册模型请求（凭据从实例取，不允许行内凭据）"""
+
+    model_type: str = Field(..., description="模型类型: llm/embedding/rerank/vlm/asr")
+    model: str = Field(..., description="模型名称", min_length=1, max_length=100)
+    extra_config: dict[str, Any] | None = Field(
+        None,
+        description="模型级扩展配置（dimension/timeout/quirks 覆盖等），按键覆盖实例级",
+    )
+
+    @field_validator('model_type')
+    @classmethod
+    def validate_model_type(cls, v: str) -> str:
+        """校验模型类型属白名单并归一为小写，且在厂商支持范围内之外的基础白名单。
+
+        Args:
+            v: 待校验的模型类型字符串。
+
+        Returns:
+            归一为小写后的模型类型。
+
+        Raises:
+            ValueError: 不在 llm/embedding/rerank/vlm/asr 白名单内。
+        """
+        allowed = {"llm", "embedding", "rerank", "vlm", "asr"}
+        if v.lower() not in allowed:
+            raise ValueError(f"不支持的模型类型: {v}，支持的类型: {allowed}")
+        return v.lower()
+
+
+class SetDefaultModelRequest(BaseModel):
+    """设置默认模型请求"""
+
+    model_type: str = Field(..., description="模型类型: llm/embedding/rerank/vlm/asr")
+
+    @field_validator('model_type')
+    @classmethod
+    def validate_model_type(cls, v: str) -> str:
+        """校验模型类型属白名单并归一为小写。
+
+        Args:
+            v: 待校验的模型类型字符串。
+
+        Returns:
+            归一为小写后的模型类型。
+
+        Raises:
+            ValueError: 不在白名单内。
+        """
+        allowed = {"llm", "embedding", "rerank", "vlm", "asr"}
+        if v.lower() not in allowed:
+            raise ValueError(f"不支持的模型类型: {v}，支持的类型: {allowed}")
+        return v.lower()

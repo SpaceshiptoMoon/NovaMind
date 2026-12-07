@@ -10,6 +10,7 @@ def _import_models() -> None:
     from novamind.features.user.models.user import User  # noqa: F401
     from novamind.features.user.models.user_disabled_app import UserDisabledApp  # noqa: F401
     from novamind.features.user.models.user_model_config import UserModelConfig  # noqa: F401
+    from novamind.features.user.models.user_model_instance import UserModelInstance  # noqa: F401
     from novamind.features.user.models.user_search_config import UserSearchConfig  # noqa: F401
 
 
@@ -23,6 +24,7 @@ async def _init(app) -> None:
 def manifest() -> FeatureManifest:
     """声明 user feature 的路由、初始化钩子与加载顺序。"""
     from novamind.features.user.api.model_config_routes import router as model_config_router
+    from novamind.features.user.api.model_instance_routes import router as model_instance_router
     from novamind.features.user.api.role_routes import router as role_router
     from novamind.features.user.api.search_config_routes import router as search_config_router
     from novamind.features.user.api.user_routes import router as user_router
@@ -33,6 +35,7 @@ def manifest() -> FeatureManifest:
             RouterSpec("user", user_router, f"{API_V1_PREFIX}/user", "用户管理"),
             RouterSpec("role", role_router, f"{API_V1_PREFIX}/user", "角色管理"),
             RouterSpec("model_config", model_config_router, f"{API_V1_PREFIX}/user", "模型配置"),
+            RouterSpec("model_instance", model_instance_router, f"{API_V1_PREFIX}/user", "模型实例"),
             RouterSpec("search_config", search_config_router, f"{API_V1_PREFIX}/user", "搜索配置"),
         ],
         depends_on=[],

@@ -1,9 +1,9 @@
-"""用户模型配置 ORM 模型：凭证分离——只存 api_key/base_url，前端传模型名称后端按名称查凭证。"""
+"""用户模型配置 ORM 模型：凭证分离——按模型名引用，凭据来自实例层或经典内联。"""
 from enum import IntEnum
 from typing import Any
 
 from novamind.core.database.base import BaseModel
-from sqlalchemy import JSON, BigInteger, Column, ForeignKey, Index, Integer, String
+from sqlalchemy import JSON, BigInteger, Boolean, Column, ForeignKey, Index, Integer, String
 
 
 class ModelType(IntEnum):
@@ -38,10 +38,27 @@ class UserModelConfig(BaseModel):
 
     # ========== 模型配置 ==========
     model_type = Column(Integer, nullable=False, comment="模型类型: 1-LLM, 2-Embedding, 3-Rerank, 4-VLM, 6-ASR")
-    protocol = Column(String(50), nullable=False, default="openai", comment="通信协议: openai/anthropic/ollama/transformers")
+    protocol = Column(String(50), nullable=False, default="openai", comment="通信协议: openai/anthropic/ollama/transformers（实例绑定行以实例为准，本列为历史快照）")
     model = Column(String(100), nullable=False, comment="模型名称（如 gpt-4o、embedding-3）")
-    base_url = Column(String(500), nullable=True, comment="API Base URL")
-    api_key = Column(String(500), nullable=True, comment="API Key（加密存储）")
+    base_url = Column(String(500), nullable=True, comment="API Base URL（经典内联凭据行使用；实例绑定行为空）")
+    api_key = Column(String(500), nullable=True, comment="API Key（加密存储；经典内联凭据行使用，实例绑定行为空）")
+
+    # ========== 实例关联（Provider→实例→模型 三层） ==========
+    instance_id = Column(
+        BigInteger,
+        ForeignKey("user_model_instances.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+        comment="所属模型实例ID；NULL=经典内联凭据行（凭据在本行）"
+    )
+
+    # ========== 默认模型标记 ==========
+    is_default = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        comment="该模型类型下的显式默认模型；无标记时回落 created_at 最近一行"
+    )
 
     # ========== 扩展信息 ==========
     extra_config = Column(JSON, nullable=True, comment="扩展配置（如 dimension、timeout、max_retries 等）")

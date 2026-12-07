@@ -20,6 +20,7 @@ from novamind.features.user.schemas.model_config_schema import (
     ModelConfigUpdate,
     ModelTestRequest,
     ModelTestResponse,
+    SetDefaultModelRequest,
 )
 from novamind.features.user.schemas.user_schema import UserMessageResponse
 from novamind.features.user.services.model_config_service import ModelConfigService
@@ -238,3 +239,22 @@ async def delete_model_config_by_name(
     user_id = current_user["id"]
     await model_config_service.delete_config_by_model(user_id, model_type, model)
     return UserMessageResponse(message=f"配置 {model_type}/{model} 已删除")
+
+
+# ========== 默认模型（显式标记优先，回落 created_at 最近一行） ==========
+
+@router.put(
+    "/model-configs/{config_id}/default",
+    response_model=ModelConfigResponse,
+    summary="设为该类型默认模型",
+    description="把指定配置设为其模型类型下的显式默认（同类型其余行清标记）；无标记时默认回落 created_at 最近一行",
+)
+async def set_default_model_config(
+    config_id: Annotated[int, Path(gt=0, description="配置 ID")],
+    data: Annotated[SetDefaultModelRequest, Body(...)],
+    current_user: Annotated[dict, Depends(require_active_user)],
+    model_config_service: Annotated[ModelConfigService, Depends(get_model_config_service)],
+):
+    """设置用户在某模型类型下的显式默认模型。"""
+    user_id = current_user["id"]
+    return await model_config_service.set_default_model(user_id, config_id, data.model_type)

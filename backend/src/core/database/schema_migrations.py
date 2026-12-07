@@ -138,4 +138,17 @@ SCHEMA_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
         "extra_config",
         "ALTER TABLE agent_sessions ADD COLUMN extra_config JSON NULL COMMENT '会话级配置（knowledge_bindings：知识范围/检索约束）'",
     ),
+    # ===== 模型注册 Provider→实例→模型 三层改造（参考 ragflow；实例表 user_model_instances 由 create_all 建） =====
+    (
+        "user_model_configs",
+        "instance_id",
+        # 列上 FK 由 ORM 声明（新装库 create_all 直接带出；存量库补列后凭 service 层归属校验兜底）。
+        # 存量内联凭据行 → 实例的归组绑定由 user feature init 钩子的回填逻辑执行。
+        "ALTER TABLE user_model_configs ADD COLUMN instance_id BIGINT NULL COMMENT '所属模型实例ID；NULL=经典内联凭据行'",
+    ),
+    (
+        "user_model_configs",
+        "is_default",
+        "ALTER TABLE user_model_configs ADD COLUMN is_default BOOLEAN NOT NULL DEFAULT 0 COMMENT '该模型类型下的显式默认模型；无标记回落 created_at 最近一行'",
+    ),
 )

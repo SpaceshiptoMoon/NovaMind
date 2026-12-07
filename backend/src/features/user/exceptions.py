@@ -182,6 +182,100 @@ class ModelConfigDeleteConflictError(ModelConfigError):
         self.impacts = impacts
 
 
+# ========== 模型实例相关异常（Provider→实例→模型 三层） ==========
+
+class ModelInstanceNotFoundError(ModelConfigError):
+    """模型实例不存在错误"""
+    http_status_code: ClassVar[int] = 404
+    _serializable_attrs: ClassVar[list[str]] = ["instance_id"]
+
+    def __init__(self, instance_id: int | None = None, message: str | None = None):
+        if message:
+            pass
+        elif instance_id:
+            message = f"模型实例 {instance_id} 不存在"
+        else:
+            message = "模型实例不存在"
+        super().__init__(message=message, code="MODEL_INSTANCE_NOT_FOUND")
+        self.instance_id = instance_id
+
+
+class ModelInstanceAlreadyExistsError(ModelConfigError):
+    """模型实例名称已存在错误（同用户同厂商下实例名唯一）"""
+    http_status_code: ClassVar[int] = 409
+    _serializable_attrs: ClassVar[list[str]] = ["name"]
+
+    def __init__(self, name: str):
+        super().__init__(
+            message=f"实例名称 '{name}' 在该厂商下已存在",
+            code="MODEL_INSTANCE_ALREADY_EXISTS"
+        )
+        self.name = name
+
+
+class ModelInstanceDeleteConflictError(ModelConfigError):
+    """模型实例删除冲突（实例下仍挂有模型行）"""
+    http_status_code: ClassVar[int] = 409
+    _serializable_attrs: ClassVar[list[str]] = ["models"]
+
+    def __init__(self, models: list):
+        super().__init__(
+            message="无法删除实例，其下仍有模型配置，请先删除或迁移这些模型",
+            code="MODEL_INSTANCE_DELETE_CONFLICT"
+        )
+        self.models = models
+
+
+class ModelProviderUnknownError(ModelConfigError):
+    """厂商不在目录内错误"""
+    http_status_code: ClassVar[int] = 400
+    _serializable_attrs: ClassVar[list[str]] = ["provider"]
+
+    def __init__(self, provider: str):
+        super().__init__(
+            message=f"未知厂商 '{provider}'，请从厂商目录中选择",
+            code="MODEL_PROVIDER_UNKNOWN"
+        )
+        self.provider = provider
+
+
+class ModelConfigInstanceBoundError(ModelConfigError):
+    """实例绑定行的凭据字段不可行内修改（凭据归实例层管理）"""
+    http_status_code: ClassVar[int] = 400
+    _serializable_attrs: ClassVar[list[str]] = ["fields"]
+
+    def __init__(self, fields: list[str]):
+        super().__init__(
+            message="该模型由实例提供连接凭据，Base URL/API Key 请在所属实例上修改",
+            code="MODEL_CONFIG_INSTANCE_BOUND"
+        )
+        self.fields = fields
+
+
+class ModelProviderTypeMismatchError(ModelConfigError):
+    """模型类型不在厂商目录支持范围内"""
+    http_status_code: ClassVar[int] = 400
+    _serializable_attrs: ClassVar[list[str]] = ["provider", "model_type"]
+
+    def __init__(self, provider: str, model_type: str):
+        super().__init__(
+            message=f"厂商 '{provider}' 不支持注册 {model_type} 类型模型",
+            code="MODEL_PROVIDER_TYPE_MISMATCH"
+        )
+        self.provider = provider
+        self.model_type = model_type
+
+
+class ModelInstanceValidationError(ModelConfigError):
+    """实例字段与厂商目录要求不符（如必填 Base URL 缺失）"""
+    http_status_code: ClassVar[int] = 400
+    _serializable_attrs: ClassVar[list[str]] = ["field"]
+
+    def __init__(self, message: str, field: str | None = None):
+        super().__init__(message=message, code="MODEL_INSTANCE_VALIDATION_ERROR")
+        self.field = field
+
+
 # ========== 搜索配置相关异常 ==========
 
 class SearchConfigError(UserError):

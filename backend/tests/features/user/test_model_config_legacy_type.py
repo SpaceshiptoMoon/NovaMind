@@ -65,26 +65,30 @@ def _make_config(model_type: int):
     return cfg
 
 
-def test_build_response_deprecated_type_does_not_crash():
+@pytest.mark.asyncio
+async def test_build_response_deprecated_type_does_not_crash():
     """_build_response 对 model_type=5 的脏行应返回 model_type='unknown'，不抛异常。"""
     from novamind.features.user.services.model_config_service import ModelConfigService
 
     # _build_response 不访问 db / port，传 None 即可
     svc = ModelConfigService(db=None)
-    resp = svc._build_response(_make_config(5))
+    resp = await svc._build_response(_make_config(5))
 
     assert resp.model_type == "unknown"
     assert resp.id == 1
     assert resp.api_key == "****"  # 脱敏，不泄露原值
+    assert resp.instance_id is None
+    assert resp.is_default is False
 
 
-def test_build_response_known_type_still_resolves():
+@pytest.mark.asyncio
+async def test_build_response_known_type_still_resolves():
     """正常编号不受影响，避免回归。"""
     from novamind.features.user.services.model_config_service import ModelConfigService
 
     svc = ModelConfigService(db=None)
-    assert svc._build_response(_make_config(2)).model_type == "embedding"
-    assert svc._build_response(_make_config(6)).model_type == "asr"
+    assert (await svc._build_response(_make_config(2))).model_type == "embedding"
+    assert (await svc._build_response(_make_config(6))).model_type == "asr"
 
 
 class _FakeRepo:
@@ -100,6 +104,13 @@ class _FakeRepo:
         return len(self._configs)
 
 
+class _FakeInstanceRepo:
+    """实例仓储桩：list_configs 响应构建会批量预取实例映射。"""
+
+    async def list_by_user(self, user_id):
+        return []
+
+
 @pytest.mark.asyncio
 async def test_list_configs_with_deprecated_type_does_not_500():
     """list_configs 在结果集中含 model_type=5 脏行时应正常返回，不抛 ValueError。"""
@@ -107,6 +118,7 @@ async def test_list_configs_with_deprecated_type_does_not_500():
 
     svc = ModelConfigService(db=None)
     svc.repo = _FakeRepo([_make_config(5), _make_config(2)])
+    svc.instance_repo = _FakeInstanceRepo()
 
     result = await svc.list_configs(user_id=10, model_type=None)
 

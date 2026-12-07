@@ -240,10 +240,25 @@ async def _drop_legacy_is_admin_column(db) -> None:
 
 
 async def init_user_components() -> None:
-    """初始化用户模块：RBAC 预置 seed、editor 废弃迁移、is_admin→role 迁移、删遗留列、默认管理员账户。"""
+    """初始化用户模块：RBAC 预置 seed、editor 废弃迁移、is_admin→role 迁移、删遗留列、模型配置实例化回填、默认管理员账户。"""
     async with get_db_session() as db:
         await _init_rbac_seed(db)
         await _deprecate_editor_role(db)
         await _migrate_is_admin_to_role(db)
         await _drop_legacy_is_admin_column(db)
+        await _backfill_model_instances(db)
     await create_admin_user()
+
+
+async def _backfill_model_instances(db) -> None:
+    """存量内联凭据行 → 实例回填（失败不阻断启动，行保持内联可用）。"""
+    from novamind.features.user.services.model_config_backfill import (
+        backfill_inline_configs_to_instances,
+    )
+
+    try:
+        bound, skipped = await backfill_inline_configs_to_instances(db)
+        if bound or skipped:
+            logger.info("模型配置实例化回填执行完毕", bound=bound, skipped=skipped)
+    except Exception as e:
+        logger.warning("模型配置实例化回填失败，存量行保持内联凭据", error=str(e))

@@ -140,6 +140,84 @@ class ModelConfigRepository:
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
 
+    async def list_by_instance(self, instance_id: int) -> list[UserModelConfig]:
+        """获取实例下的全部模型行（实例删除预检/级联清缓存用）。
+
+        Args:
+            instance_id: 实例 ID。
+
+        Returns:
+            该实例下的模型配置列表。
+        """
+        stmt = (
+            select(UserModelConfig)
+            .where(UserModelConfig.instance_id == instance_id)
+            .order_by(UserModelConfig.created_at.asc())
+        )
+        result = await self.db.execute(stmt)
+        return list(result.scalars().all())
+
+    async def get_default_config(
+        self,
+        user_id: int,
+        model_type: str,
+    ) -> UserModelConfig | None:
+        """获取用户在指定类型下的默认配置（显式标记优先，回落 created_at 最近一行）。
+
+        Args:
+            user_id: 用户 ID。
+            model_type: 模型类型（llm/embedding 等）。
+
+        Returns:
+            默认配置，无任何配置返回 None。
+        """
+        type_enum = MODEL_TYPE_MAP.get(model_type.lower())
+        if not type_enum:
+            return None
+
+        stmt = (
+            select(UserModelConfig)
+            .where(
+                UserModelConfig.user_id == user_id,
+                UserModelConfig.model_type == type_enum.value,
+            )
+            .order_by(UserModelConfig.is_default.desc(), UserModelConfig.created_at.desc())
+            .limit(1)
+        )
+        result = await self.db.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def clear_defaults(self, user_id: int, model_type: str) -> int:
+        """清除用户指定类型下的全部默认标记（设新默认前调用）。
+
+        Args:
+            user_id: 用户 ID。
+            model_type: 模型类型。
+
+        Returns:
+            被清除标记的行数。
+        """
+        type_enum = MODEL_TYPE_MAP.get(model_type.lower())
+        if not type_enum:
+            return 0
+
+        stmt = (
+            select(UserModelConfig)
+            .where(
+                UserModelConfig.user_id == user_id,
+                UserModelConfig.model_type == type_enum.value,
+                UserModelConfig.is_default.is_(True),
+            )
+        )
+        result = await self.db.execute(stmt)
+        rows = list(result.scalars().all())
+        if rows:
+            for row in rows:
+                row.is_default = False
+            async with self.db.begin_nested():
+                await self.db.flush()
+        return len(rows)
+
     async def list_by_user(
         self,
         user_id: int,
@@ -191,7 +269,8 @@ class ModelConfigRepository:
     async def create(
         self,
         user_id: int,
-        data: ModelConfigCreate
+        data: ModelConfigCreate,
+        instance_id: int | None = None,
     ) -> UserModelConfig:
         """
         创建模型配置
@@ -199,20 +278,25 @@ class ModelConfigRepository:
         Args:
             user_id: 用户 ID
             data: 配置数据
+            instance_id: 所属实例 ID；非 None 时凭据归实例层（行内 base_url/api_key 置空，
+                protocol 存实例协议快照，满足 NOT NULL 约束）
 
         Returns:
             创建的配置对象
         """
         type_enum = MODEL_TYPE_MAP.get(data.model_type.lower(), ModelType.LLM)
 
+        bound = instance_id is not None
         config = UserModelConfig(
             user_id=user_id,
             model_type=type_enum.value,
             protocol=data.protocol,
             model=data.model,
-            base_url=data.base_url,
-            api_key=data.api_key,
+            base_url=None if bound else data.base_url,
+            api_key=None if bound else data.api_key,
             extra_config=data.extra_config,
+            instance_id=instance_id,
+            is_default=False,
         )
 
         self.db.add(config)
