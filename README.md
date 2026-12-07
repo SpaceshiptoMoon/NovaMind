@@ -43,7 +43,7 @@ bash deploy.sh    # Windows PowerShell: powershell -ExecutionPolicy Bypass -File
 部署完成后打开 `http://localhost`，账号 `admin`，初始密码在根目录 `.env` 的 `ADMIN_PASSWORD`。脚本会自动完成环境检查、密钥生成、DeepDoc / 语音模型下载与健康检查。
 
 > [!NOTE]
-> 登录后按这条最小路径走到可用状态：**先在「模型管理」页配置 LLM 与 Embedding 两类必需模型**（OpenAI 兼容协议，填 base_url + API Key，支持连接测试，详见[模型接入建议](#模型接入建议)）→ 创建知识空间（创建表单中选择 Embedding 模型）→ 空间内创建知识库 → 上传文档并在文档列表页**手动触发解析**（上传仅存储，不自动解析）→ 在检索页开始检索与 AI 问答。Embedding 未配置时文档解析会失败，LLM 未配置时 AI 问答不可用。
+> 登录后按这条最小路径走到可用状态：**先在「模型管理」页配置 LLM 与 Embedding 两类必需模型**（选厂商 → 建实例填 base_url + API Key → 实例下添加模型，注册时自动连接测试，详见[模型接入建议](#模型接入建议)）→ 创建知识空间（创建表单中选择 Embedding 模型）→ 空间内创建知识库 → 上传文档并在文档列表页**手动触发解析**（上传仅存储，不自动解析）→ 在检索页开始检索与 AI 问答。Embedding 未配置时文档解析会失败，LLM 未配置时 AI 问答不可用。
 
 > [!TIP]
 > Linux 自托管需先设置 `vm.max_map_count >= 262144`（Elasticsearch 内核要求），详见[完整快速开始](#快速开始)的前置条件。手动 Docker 部署与本地开发方式见同节。
@@ -676,7 +676,7 @@ Docker 部署的差异写在 `docker-compose.yml` 的 `app.environment` 块里�
 
 ## 模型接入建议
 
-NovaMind 对模型供应方没有强绑定，只要实现 OpenAI 兼容接口，就可以接入大部分能力链路。在「模型管理」页面添加配置后即可在全部功能中选用，支持连接测试。
+NovaMind 对模型供应方没有强绑定，只要实现 OpenAI 兼容接口，就可以接入大部分能力链路。「模型管理」页按厂商组织注册：左侧厂商目录（OpenAI / DeepSeek / 智谱 / Ollama / 自定义兼容等）→ 新建实例（填一次 API Key / base_url）→ 实例下挂多个模型，注册时自动连接验证（Embedding 自动探测维度），另可设置各类别的显式默认模型。
 
 | 模型类型 | 用途 | 必需性 |
 | --- | --- | --- |
@@ -759,7 +759,7 @@ Docker 一键部署后，用户名 `admin`，初始密码在根目录 `.env` 的
 <details>
 <summary><b>模型该配在哪？和知识库配置什么关系？</b></summary>
 
-两层：「模型管理」页配置模型本身（供应商 / API Key / base_url / dimension），是用户级资源；知识库 / 空间配置只**引用**模型名（如空间的 embedding 模型、知识库解析配置里的 VLM / ASR 模型）。模型管理里没有的模型不会出现在功能下拉中。
+两层：「模型管理」页配置模型本身（厂商 → 实例持 API Key / base_url → 实例下注册模型，Embedding 自动探测 dimension），是用户级资源；知识库 / 空间配置只**引用**模型名（如空间的 embedding 模型、知识库解析配置里的 VLM / ASR 模型）——运行时按模型名解析凭据，改名不会跟随已存的引用。模型管理里没有的模型不会出现在功能下拉中。
 </details>
 
 <details>

@@ -52,7 +52,7 @@ schemas/
 
 | 路径 | 内容 |
 | --- | --- |
-| `backend/src/features/user/` | 认证、用户、模型配置、RBAC、应用门禁 |
+| `backend/src/features/user/` | 认证、用户、模型注册（厂商→实例→模型三层）、RBAC、应用门禁 |
 | `backend/src/features/knowledge_space/` | 空间、知识库、文档、成员、Wiki 生成与浏览、视频叙事文档 |
 | `backend/src/features/knowledge_ops/` | 知识运营（事件账本、四分归因、gap 闭环、建议队列、治理视图） |
 | `backend/src/features/evaluation/` | 知识库评测（测试集、评估任务、导出） |
