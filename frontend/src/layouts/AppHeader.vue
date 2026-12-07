@@ -94,6 +94,10 @@
               <el-icon><User /></el-icon>
               个人信息
             </el-dropdown-item>
+            <el-dropdown-item command="models">
+              <el-icon><Cpu /></el-icon>
+              模型管理
+            </el-dropdown-item>
             <el-dropdown-item divided command="logout">
               <el-icon><SwitchButton /></el-icon>
               退出登录
@@ -116,7 +120,7 @@
 import { ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { User, SwitchButton, Bell, Moon, Sunny } from '@element-plus/icons-vue'
+import { User, SwitchButton, Cpu, Bell, Moon, Sunny } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
 import { useNotificationStore } from '@/stores/notification'
@@ -174,6 +178,10 @@ function handleNotificationClick(n: Notification) {
 const handleCommand = async (command: string) => {
   if (command === 'profile') {
     router.push('/home/profile')
+    return
+  }
+  if (command === 'models') {
+    router.push('/home/settings/models')
     return
   }
   if (command === 'logout') {
