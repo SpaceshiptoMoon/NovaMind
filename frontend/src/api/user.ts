@@ -17,6 +17,13 @@ import type {
   UpdateModelConfigRequest,
   ModelConfigTestRequest,
   ModelConfigTestResponse,
+  ModelProviderListResponse,
+  ModelInstance,
+  ModelInstanceListResponse,
+  CreateModelInstanceRequest,
+  UpdateModelInstanceRequest,
+  AddInstanceModelRequest,
+  SetDefaultModelRequest,
   SearchEngineConfig,
   SearchEngineConfigListResponse,
   CreateSearchEngineConfigRequest,
@@ -133,6 +140,40 @@ export const userApi = {
   /** 连通性测试：向厂商发一次真实轻量请求验证配置可用 */
   testModelConfig(data: ModelConfigTestRequest) {
     return request.post<ModelConfigTestResponse>('/user/model-configs/test', data)
+  },
+  /** 测试已保存的模型配置（服务端解析实例凭据，前端无需持有明文 Key） */
+  testSavedModelConfig(configId: number) {
+    return request.post<ModelConfigTestResponse>(`/user/model-configs/${configId}/test`)
+  },
+
+  // 模型实例（Provider→实例→模型 三层，参考 ragflow）
+  /** 厂商目录清单（含 has_instance 绿点与实例计数，驱动侧栏与注册表单） */
+  getModelProviders() {
+    return request.get<ModelProviderListResponse>('/user/model-providers')
+  },
+  /** 当前用户的模型实例列表（eager 携带其下模型行，密钥脱敏） */
+  getModelInstances() {
+    return request.get<ModelInstanceListResponse>('/user/model-instances')
+  },
+  /** 创建模型实例（一份 API Key/Base URL 供多个模型共享） */
+  createModelInstance(data: CreateModelInstanceRequest) {
+    return request.post<ModelInstance>('/user/model-instances', data)
+  },
+  /** 更新模型实例（api_key 留空=沿用原值；变更后实例下模型缓存全清） */
+  updateModelInstance(instanceId: number, data: UpdateModelInstanceRequest) {
+    return request.put<ModelInstance>(`/user/model-instances/${instanceId}`, data)
+  },
+  /** 删除模型实例（其下仍有模型时后端返回 409 冲突） */
+  deleteModelInstance(instanceId: number) {
+    return request.delete<{ message: string }>(`/user/model-instances/${instanceId}`)
+  },
+  /** 在实例下注册模型（凭据取自实例，强制连接验证 + embedding 维度探测） */
+  addModelToInstance(instanceId: number, data: AddInstanceModelRequest) {
+    return request.post<ModelConfig>(`/user/model-instances/${instanceId}/models`, data)
+  },
+  /** 把指定配置设为其模型类型下的显式默认模型 */
+  setDefaultModel(configId: number, data: SetDefaultModelRequest) {
+    return request.put<ModelConfig>(`/user/model-configs/${configId}/default`, data)
   },
 
   // 搜索引擎配置（联网搜索 provider 凭证，多租户）

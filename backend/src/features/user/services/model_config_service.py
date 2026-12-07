@@ -992,6 +992,46 @@ class ModelConfigService:
 
             raise ModelConfigTestFailedError(request.model_type, error_msg)
 
+    async def test_saved_config(self, user_id: int, config_id: int) -> ModelTestResponse:
+        """用已保存凭据测试单个模型配置（ragflow use_saved_credentials 同款语义）。
+
+        前端拿不到明文密钥，无法复用草稿测试端点；本方法在服务端解析
+        实例绑定行/内联行的有效凭据后走同一测试链。
+
+        Args:
+            user_id: 当前用户 ID，用于归属校验。
+            config_id: 配置 ID。
+
+        Returns:
+            测试结果（成功含延迟；embedding 附探测维度）。
+
+        Raises:
+            ModelConfigNotFoundError: 配置不存在或不属于当前用户。
+            ModelConfigTestFailedError: 连接测试失败。
+        """
+        config = await self.repo.get_by_id(config_id)
+        if not config or config.user_id != user_id:
+            raise ModelConfigNotFoundError(config_id)
+
+        protocol, base_url, api_key = await self._resolve_config_credentials(config)
+        extra_config = config.extra_config
+        if config.instance_id:
+            instance = await self.instance_repo.get_by_id(config.instance_id)
+            if instance is not None:
+                merged = dict(instance.extra_config or {})
+                merged.update(config.extra_config or {})
+                extra_config = merged or None
+
+        request = ModelTestRequest(
+            model_type=model_type_int_to_str(config.model_type, "llm"),
+            protocol=protocol,
+            model=config.model,
+            base_url=base_url,
+            api_key=api_key or "",
+            extra_config=extra_config,
+        )
+        return await self.test_connection(user_id, request)
+
     async def _test_llm(self, request: ModelTestRequest) -> None:
         """测试 LLM 连接（探针梯子下沉 shared/connection_testers，本方法做 schema 适配）。
 

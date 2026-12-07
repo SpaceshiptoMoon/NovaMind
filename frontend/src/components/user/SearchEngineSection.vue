@@ -1,0 +1,359 @@
+<template>
+  <div class="config-section">
+    <div class="section-card">
+      <h3>我的搜索引擎配置</h3>
+      <p class="desc search-hint">
+        配置联网搜索服务商凭证；深度研究、知识增强等联网检索场景按首选 provider
+        检索，未配置或失败时回退全局默认。
+      </p>
+      <el-table :data="searchConfigs" v-loading="searchLoading">
+        <el-table-column label="服务商" width="160">
+          <template #default="{ row }: { row: SearchEngineConfig }">
+            <el-tag v-if="row.is_primary" type="success" size="small" class="primary-tag"
+              >首选</el-tag
+            >
+            <span>{{ SEARCH_PROVIDER_LABELS[row.provider] || row.provider }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="API Key" show-overflow-tooltip>
+          <template #default="{ row }: { row: SearchEngineConfig }">
+            <span v-if="row.api_key">{{ row.api_key }}</span>
+            <span v-else class="text-muted">未设置（免费）</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="扩展配置" width="200" show-overflow-tooltip>
+          <template #default="{ row }: { row: SearchEngineConfig }">
+            <span v-if="row.extra_config">{{ JSON.stringify(row.extra_config) }}</span>
+            <span v-else class="text-muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="260" fixed="right">
+          <template #default="{ row }: { row: SearchEngineConfig }">
+            <el-button
+              link
+              type="primary"
+              size="small"
+              :disabled="row.is_primary"
+              @click="handleSetSearchPrimary(row)"
+              >设为默认</el-button
+            >
+            <el-button link type="primary" size="small" @click="showEditSearchDialog(row)"
+              >编辑</el-button
+            >
+            <el-button link type="danger" size="small" @click="handleDeleteSearch(row)"
+              >删除</el-button
+            >
+          </template>
+        </el-table-column>
+      </el-table>
+    </div>
+
+    <!-- 创建/编辑对话框 -->
+    <el-dialog
+      v-model="searchDialogVisible"
+      :title="searchIsEditing ? '编辑搜索引擎' : '新增搜索引擎'"
+      width="560px"
+      destroy-on-close
+    >
+      <el-form
+        ref="searchFormRef"
+        :model="searchForm"
+        :rules="searchFormRules"
+        label-width="100px"
+      >
+        <el-form-item label="服务商" prop="provider">
+          <el-select
+            v-model="searchForm.provider"
+            :disabled="searchIsEditing"
+            placeholder="选择搜索服务商"
+          >
+            <el-option
+              v-for="opt in SEARCH_PROVIDER_OPTIONS"
+              :key="opt.value"
+              :label="opt.label"
+              :value="opt.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="API Key" prop="api_key">
+          <el-input
+            v-model="searchForm.api_key"
+            type="password"
+            show-password
+            :placeholder="searchApiKeyPlaceholder"
+          />
+          <div class="form-tip" v-if="searchIsEditing">留空表示不修改原 Key</div>
+          <div class="form-tip" v-else-if="searchForm.provider === 'duckduckgo'">
+            DuckDuckGo 免费无需 Key
+          </div>
+        </el-form-item>
+        <el-form-item label="扩展配置">
+          <el-input
+            v-model="searchExtraConfigStr"
+            type="textarea"
+            :rows="3"
+            placeholder='{"max_results": 10, "search_depth": "basic"}'
+          />
+        </el-form-item>
+        <el-form-item label="设为首选">
+          <el-switch v-model="searchForm.is_primary" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="searchDialogVisible = false">取消</el-button>
+        <el-button type="info" :loading="searchTestLoading" @click="handleTestSearchForm"
+          >测试连接</el-button
+        >
+        <el-button type="primary" :loading="searchSubmitLoading" @click="handleSubmitSearch">
+          {{ searchIsEditing ? '保存' : '创建' }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 测试结果 -->
+    <el-dialog v-model="searchTestResultVisible" title="搜索测试结果" width="420px">
+      <el-result
+        v-if="searchTestResult"
+        :icon="searchTestResult.success ? 'success' : 'error'"
+        :title="searchTestResult.message"
+      >
+        <template #sub-title>
+          <p v-if="searchTestResult.latency_ms != null">
+            延迟: {{ searchTestResult.latency_ms.toFixed(1) }} ms
+          </p>
+          <p v-if="searchTestResult.results_count != null">
+            返回结果数: {{ searchTestResult.results_count }}
+          </p>
+        </template>
+      </el-result>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 搜索引擎配置区（自 ModelConfigView 原样抽出，行为不变）。
+ *
+ * 联网搜索 provider（Tavily/SerpAPI/DuckDuckGo）凭证管理：新增/编辑/删除/
+ * 设为首选/连接测试。编辑时 API Key 留空表示不修改原 Key，编辑态 payload 不含 provider。
+ */
+import { ref, computed, onMounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
+import { userApi } from '@/api/user'
+import { parseExtraConfigJson } from './modelDisplay'
+import type { SearchEngineConfig, SearchEngineTestResponse, SearchProvider } from '@/api/types'
+
+const SEARCH_PROVIDER_OPTIONS: { value: SearchProvider; label: string }[] = [
+  { value: 'tavily', label: 'Tavily' },
+  { value: 'serpapi', label: 'SerpAPI' },
+  { value: 'duckduckgo', label: 'DuckDuckGo（免费）' },
+]
+
+const SEARCH_PROVIDER_LABELS: Record<SearchProvider, string> = {
+  tavily: 'Tavily',
+  serpapi: 'SerpAPI',
+  duckduckgo: 'DuckDuckGo',
+}
+
+const searchConfigs = ref<SearchEngineConfig[]>([])
+const searchLoading = ref(false)
+const searchDialogVisible = ref(false)
+const searchIsEditing = ref(false)
+const searchEditingId = ref<number | null>(null)
+const searchSubmitLoading = ref(false)
+const searchTestLoading = ref(false)
+const searchTestResultVisible = ref(false)
+const searchTestResult = ref<SearchEngineTestResponse | null>(null)
+const searchFormRef = ref<FormInstance>()
+const searchExtraConfigStr = ref('')
+
+const searchForm = ref({
+  provider: 'tavily' as SearchProvider,
+  api_key: '',
+  is_primary: false,
+})
+
+const searchFormRules = computed<FormRules>(() => ({
+  provider: [{ required: true, message: '请选择搜索服务商', trigger: 'change' }],
+  api_key:
+    searchForm.value.provider === 'duckduckgo'
+      ? []
+      : [{ required: true, message: '请输入 API Key', trigger: 'blur' }],
+}))
+
+const searchApiKeyPlaceholder = computed(() => {
+  if (searchForm.value.provider === 'duckduckgo') return 'DuckDuckGo 免费，无需 Key'
+  return 'tvly-... / serpapi-...'
+})
+
+async function fetchSearchConfigs() {
+  searchLoading.value = true
+  try {
+    const data = await userApi.getSearchEngineConfigs()
+    searchConfigs.value = data.items
+  } catch {
+    searchConfigs.value = []
+  } finally {
+    searchLoading.value = false
+  }
+}
+
+function showCreateSearchDialog() {
+  searchIsEditing.value = false
+  searchEditingId.value = null
+  searchForm.value = { provider: 'tavily', api_key: '', is_primary: false }
+  searchExtraConfigStr.value = ''
+  searchDialogVisible.value = true
+}
+
+function showEditSearchDialog(row: SearchEngineConfig) {
+  searchIsEditing.value = true
+  searchEditingId.value = row.id
+  searchForm.value = {
+    provider: row.provider,
+    api_key: '', // 留空 = 不改
+    is_primary: row.is_primary,
+  }
+  searchExtraConfigStr.value = row.extra_config ? JSON.stringify(row.extra_config, null, 2) : ''
+  searchDialogVisible.value = true
+}
+
+defineExpose({ showCreateSearchDialog })
+
+/** 创建或更新搜索引擎配置；编辑态 api_key 留空 = 不修改，payload 不回传 provider。 */
+async function handleSubmitSearch() {
+  await searchFormRef.value?.validate()
+  searchSubmitLoading.value = true
+  try {
+    const extraConfig = parseExtraConfigJson(searchExtraConfigStr.value)
+    if (searchIsEditing.value && searchEditingId.value) {
+      // 编辑：api_key 留空 = 不改；payload 不含 provider
+      await userApi.updateSearchEngineConfig(searchEditingId.value, {
+        api_key: searchForm.value.api_key || undefined,
+        extra_config: extraConfig,
+        is_primary: searchForm.value.is_primary,
+      })
+      ElMessage.success('搜索引擎配置已更新')
+    } else {
+      await userApi.createSearchEngineConfig({
+        provider: searchForm.value.provider,
+        api_key: searchForm.value.api_key || undefined,
+        extra_config: extraConfig,
+        is_primary: searchForm.value.is_primary,
+      })
+      ElMessage.success('搜索引擎配置已创建')
+    }
+    searchDialogVisible.value = false
+    fetchSearchConfigs()
+  } catch (e) {
+    if (e instanceof Error && e.message === 'invalid json') return
+    ElMessage.error(e instanceof Error ? e.message : '操作失败')
+  } finally {
+    searchSubmitLoading.value = false
+  }
+}
+
+/** 草稿连通性测试；编辑态 api_key 留空时无法取到原 Key，前置拦截提示填写。 */
+async function handleTestSearchForm() {
+  if (
+    !searchIsEditing.value &&
+    searchForm.value.provider !== 'duckduckgo' &&
+    !searchForm.value.api_key
+  ) {
+    ElMessage.warning('请先填写 API Key')
+    return
+  }
+  searchTestLoading.value = true
+  try {
+    const extraConfig = parseExtraConfigJson(searchExtraConfigStr.value)
+    const result = await userApi.testSearchEngineConfig({
+      provider: searchForm.value.provider,
+      api_key: searchForm.value.api_key || undefined,
+      extra_config: extraConfig,
+    })
+    searchTestResult.value = result
+    searchTestResultVisible.value = true
+  } catch (e) {
+    searchTestResult.value = {
+      success: false,
+      message: e instanceof Error ? e.message : '测试失败',
+      latency_ms: null,
+      results_count: 0,
+    }
+    searchTestResultVisible.value = true
+  } finally {
+    searchTestLoading.value = false
+  }
+}
+
+async function handleSetSearchPrimary(row: SearchEngineConfig) {
+  try {
+    await userApi.setSearchEnginePrimary(row.id)
+    ElMessage.success(`已将 ${SEARCH_PROVIDER_LABELS[row.provider]} 设为默认搜索引擎`)
+    fetchSearchConfigs()
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '设置失败')
+  }
+}
+
+async function handleDeleteSearch(row: SearchEngineConfig) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除搜索引擎配置 "${SEARCH_PROVIDER_LABELS[row.provider]}"？`,
+      '删除确认',
+      { type: 'warning' },
+    )
+    await userApi.deleteSearchEngineConfig(row.id)
+    ElMessage.success('配置已删除')
+    fetchSearchConfigs()
+  } catch (e) {
+    if (e !== 'cancel') {
+      ElMessage.error((e as { message?: string })?.message || '删除失败')
+    }
+  }
+}
+
+onMounted(() => {
+  fetchSearchConfigs()
+})
+</script>
+
+<style scoped>
+.config-section {
+  margin-bottom: var(--space-6);
+}
+
+.section-card {
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-5) var(--space-6);
+}
+
+.config-section h3 {
+  font-size: var(--text-md);
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-secondary);
+}
+
+.text-muted {
+  color: var(--color-text-muted);
+}
+
+.search-hint {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.primary-tag {
+  margin-right: var(--space-1);
+}
+
+.form-tip {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  margin-top: var(--space-1);
+}
+</style>

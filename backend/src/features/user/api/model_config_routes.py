@@ -217,6 +217,24 @@ async def test_model_config(
     return await model_config_service.test_connection(user_id, test_request)
 
 
+@router.post(
+    "/model-configs/{config_id}/test",
+    response_model=ModelTestResponse,
+    summary="测试已保存的模型配置",
+    description="用已保存凭据（实例绑定行取实例凭据）发起真实连接测试；前端无需持有明文密钥",
+)
+@get_limiter().limit("5/minute")
+async def test_saved_model_config(
+    request: Request,
+    config_id: Annotated[int, Path(gt=0, description="配置 ID")],
+    current_user: Annotated[dict, Depends(require_active_user)],
+    model_config_service: Annotated[ModelConfigService, Depends(get_model_config_service)],
+):
+    """按配置 ID 测试（服务端解析有效凭据，语义同 ragflow use_saved_credentials）。"""
+    user_id = current_user["id"]
+    return await model_config_service.test_saved_config(user_id, config_id)
+
+
 # ========== 按模型名称删除 ==========
 
 @router.delete(

@@ -122,21 +122,30 @@ export interface UserRoleAssignRequest {
 
 // ===================== 模型配置相关 =====================
 
+/** 模型类型（与后端 ModelType 白名单同源） */
+export type ModelType = 'llm' | 'embedding' | 'rerank' | 'vlm' | 'asr'
+
 export interface ModelConfig {
   id: number
   user_id: number
-  model_type: 'llm' | 'embedding' | 'rerank' | 'vlm' | 'asr'
+  model_type: ModelType
   protocol: string
   model: string
   base_url: string | null
   api_key: string | null
   extra_config: Record<string, unknown> | null
+  /** 所属模型实例 ID；null = 经典内联凭据行 */
+  instance_id: number | null
+  /** 厂商目录键（实例绑定行取实例值，内联行为 null） */
+  provider: string | null
+  /** 是否为该模型类型下的显式默认模型 */
+  is_default: boolean
   created_at: string
   updated_at: string
 }
 
 export interface CreateModelConfigRequest {
-  model_type: 'llm' | 'embedding' | 'rerank' | 'vlm' | 'asr'
+  model_type: ModelType
   protocol: string
   model: string
   base_url?: string
@@ -153,7 +162,7 @@ export interface UpdateModelConfigRequest {
 }
 
 export interface ModelConfigTestRequest {
-  model_type: 'llm' | 'embedding' | 'rerank' | 'vlm' | 'asr'
+  model_type: ModelType
   protocol?: string
   model: string
   base_url?: string
@@ -193,6 +202,81 @@ export interface AvailableModelDetail {
 export interface ModelConfigListResponse {
   total: number
   items: ModelConfig[]
+}
+
+// ===================== 模型实例（Provider→实例→模型 三层） =====================
+
+/** 厂商目录条目（后端权威清单下发，驱动注册表单与侧栏） */
+export interface ModelProviderInfo {
+  provider: string
+  label: string
+  protocol: string
+  /** 支持的模型类型白名单（注册表单类型下拉数据源） */
+  model_types: ModelType[]
+  /** 默认 Base URL；null = 无公共端点须用户填 */
+  base_url: string | null
+  base_url_required: boolean
+  api_key_required: boolean
+  doc_link: string | null
+  model_placeholder: string | null
+  /** 当前用户是否已建该厂商实例（侧栏绿点） */
+  has_instance: boolean
+  instance_count: number
+}
+
+export interface ModelProviderListResponse {
+  items: ModelProviderInfo[]
+}
+
+export interface ModelInstance {
+  id: number
+  user_id: number
+  provider: string
+  /** 厂商展示名 */
+  label: string
+  name: string
+  /** 通信协议（创建时从目录固化） */
+  protocol: string
+  base_url: string | null
+  /** 已脱敏：'****' 表示已设置 */
+  api_key: string | null
+  api_key_configured: boolean
+  extra_config: Record<string, unknown> | null
+  /** 实例下的模型行 */
+  models: ModelConfig[]
+  created_at: string
+  updated_at: string
+}
+
+export interface CreateModelInstanceRequest {
+  provider: string
+  name: string
+  base_url?: string
+  api_key?: string
+  extra_config?: Record<string, unknown>
+}
+
+export interface UpdateModelInstanceRequest {
+  name?: string
+  base_url?: string
+  api_key?: string // 留空 = 沿用原值
+  extra_config?: Record<string, unknown>
+}
+
+export interface ModelInstanceListResponse {
+  total: number
+  items: ModelInstance[]
+}
+
+/** 在实例下注册模型（凭据从实例取，不允许行内凭据） */
+export interface AddInstanceModelRequest {
+  model_type: ModelType
+  model: string
+  extra_config?: Record<string, unknown>
+}
+
+export interface SetDefaultModelRequest {
+  model_type: ModelType
 }
 
 // ===================== 搜索引擎配置相关 =====================
