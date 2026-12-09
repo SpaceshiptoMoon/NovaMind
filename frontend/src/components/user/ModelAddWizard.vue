@@ -56,6 +56,7 @@
       <el-form label-width="92px" class="wiz-form">
         <el-form-item label="Base URL" :required="baseUrlRequired">
           <el-input v-model="newInstanceForm.base_url" :placeholder="baseUrlPlaceholder" />
+          <div v-if="urlExample" class="wiz-tip">{{ urlExample }}</div>
           <div v-if="baseUrlRequired" class="wiz-tip">该接入方式必须填写 Base URL</div>
           <div v-else-if="!newInstanceForm.base_url" class="wiz-tip">留空使用协议默认地址</div>
         </el-form-item>
@@ -194,6 +195,10 @@ const autoEndpointName = computed(() => {
 const baseUrlPlaceholder = computed(
   () => targetProvider.value?.base_url || 'https://...',
 )
+
+/** 当前协议的 URL 填写示例（协议卡片定义） */
+const urlExample = computed(() => protocolDef.value?.urlExample ?? '')
+
 const baseUrlRequired = computed(() => targetProvider.value?.base_url_required ?? false)
 const apiKeyRequired = computed(() => targetProvider.value?.api_key_required ?? true)
 

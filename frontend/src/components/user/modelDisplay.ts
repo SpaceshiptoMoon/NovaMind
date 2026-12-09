@@ -46,6 +46,8 @@ export interface ProtocolOption {
   desc: string
   providerKey: string
   instanceProtocol: string
+  /** Base URL 填写示例（向导③在输入框下方展示） */
+  urlExample?: string
 }
 
 export const PROTOCOL_OPTIONS: Record<string, ProtocolOption> = {
@@ -55,6 +57,7 @@ export const PROTOCOL_OPTIONS: Record<string, ProtocolOption> = {
     desc: '任意 OpenAI 兼容端点（官方/云厂商/中转/vLLM），填 Base URL + Key',
     providerKey: 'openai_compatible',
     instanceProtocol: 'openai',
+    urlExample: '示例：https://dashscope.aliyuncs.com/compatible-mode/v1（阿里百炼）｜ https://api.deepseek.com/v1（DeepSeek）｜ https://open.bigmodel.cn/api/paas/v4（智谱）',
   },
   anthropic: {
     key: 'anthropic',
@@ -62,6 +65,7 @@ export const PROTOCOL_OPTIONS: Record<string, ProtocolOption> = {
     desc: 'Anthropic 官方或兼容网关',
     providerKey: 'anthropic',
     instanceProtocol: 'anthropic',
+    urlExample: '留空 = https://api.anthropic.com（官方默认）',
   },
   ollama: {
     key: 'ollama',
@@ -69,6 +73,7 @@ export const PROTOCOL_OPTIONS: Record<string, ProtocolOption> = {
     desc: '本地 Ollama（默认 http://localhost:11434，无需 Key）',
     providerKey: 'ollama',
     instanceProtocol: 'ollama',
+    urlExample: 'http://localhost:11434（本机默认）',
   },
   qwen_video: {
     key: 'qwen_video',
@@ -76,6 +81,7 @@ export const PROTOCOL_OPTIONS: Record<string, ProtocolOption> = {
     desc: '视频帧/URL 输入，仅 Qwen 兼容端点（百炼/vLLM）支持',
     providerKey: 'openai_compatible',
     instanceProtocol: 'openai',
+    urlExample: '示例：https://dashscope.aliyuncs.com/compatible-mode/v1（阿里百炼）',
   },
   cohere: {
     key: 'cohere',
@@ -83,6 +89,7 @@ export const PROTOCOL_OPTIONS: Record<string, ProtocolOption> = {
     desc: '/rerank 事实标准（Cohere schema），Cohere/硅基/智谱/Jina/vLLM 通用',
     providerKey: 'openai_compatible',
     instanceProtocol: 'openai',
+    urlExample: '示例：https://api.siliconflow.cn/v1（硅基）｜ https://api.cohere.com（Cohere 官方）',
   },
   'asr-local': {
     key: 'asr-local',
@@ -97,6 +104,7 @@ export const PROTOCOL_OPTIONS: Record<string, ProtocolOption> = {
     desc: '上传音频到云端转写：需填 OpenAI 兼容端点的 URL + API Key',
     providerKey: 'asr_openai_whisper',
     instanceProtocol: 'openai',
+    urlExample: '留空 = https://api.openai.com/v1（官方）；Groq/硅基填对应兼容端点',
   },
   'asr-dashscope': {
     key: 'asr-dashscope',
