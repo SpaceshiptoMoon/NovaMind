@@ -318,7 +318,7 @@ async def test_video_vlm_model_empty_raises_no_fallback(monkeypatch):
         async def get_user_default_model_name(self, user_id, model_type):
             return "default-vlm"
 
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             raise AssertionError("不应到达：vlm_model 留空应先抛错")
 
     session = _FakeSession()
@@ -386,7 +386,7 @@ async def test_storage_frames_persisted_before_tail(monkeypatch):
     )
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             return object()
 
     session = _FakeSession()
@@ -474,7 +474,7 @@ async def test_video_vlm_concurrency_read_from_yaml_config(monkeypatch):
     monkeypatch.setattr("novamind.setting.yaml_config.get_config", lambda: fake_app_config)
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             return object()
 
     session = _FakeSession()
@@ -547,7 +547,7 @@ async def test_video_vlm_concurrency_clamped_to_range(monkeypatch):
     monkeypatch.setattr("novamind.setting.yaml_config.get_config", lambda: fake_app_config)
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             return object()
 
     session = _FakeSession()
@@ -638,7 +638,7 @@ async def test_frame_seq_strategy_dispatch_and_kwargs(monkeypatch):
     )
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             return _FrameSeqVlmClient()
 
     session = _FakeSession()
@@ -661,7 +661,7 @@ async def test_frame_seq_strategy_dispatch_and_kwargs(monkeypatch):
 @pytest.mark.asyncio
 async def test_frame_seq_client_without_video_method_raises_permanent(monkeypatch):
     """S3 能力缺失：VLM client 无 generate_text_from_frames 时抛 PermanentProcessingError，
-    提示协议改为 openai_video，不静默降级。"""
+    提示协议改为 qwen_video，不静默降级。"""
     document = _make_video_document()
     document.storage = {"minio_object_name": "obj"}
     ctx = SimpleNamespace(
@@ -695,11 +695,11 @@ async def test_frame_seq_client_without_video_method_raises_permanent(monkeypatc
     )
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             return object()  # 无视频能力
 
     session = _FakeSession()
-    with pytest.raises(PermanentProcessingError, match="openai_video"):
+    with pytest.raises(PermanentProcessingError, match="qwen_video"):
         await media_processing.process_video_document(
             document=document,
             file_content=b"fake",
@@ -830,7 +830,7 @@ async def test_video_native_dispatch_scene_and_cleanup(monkeypatch):
     monkeypatch.setattr(media_processing, "run_post_parse_tail", fake_tail)
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             return _NativeVlmClient()
 
     session = _FakeSession()
@@ -886,7 +886,7 @@ async def test_video_native_closures_use_default_bucket(monkeypatch):
     monkeypatch.setattr(media_processing, "run_post_parse_tail", fake_tail)
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             return _NativeVlmClient()
 
     session = _FakeSession()
@@ -949,7 +949,7 @@ async def test_video_native_reject_falls_back_to_frame_seq(monkeypatch):
     monkeypatch.setattr(media_processing, "run_post_parse_tail", fake_tail)
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             return _NativeVlmClient()
 
     session = _FakeSession()
@@ -993,7 +993,7 @@ async def test_video_native_reject_no_fallback_config_fails(monkeypatch):
     monkeypatch.setattr(media_processing, "describe_frame_sequence", fail_seq)
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             return _NativeVlmClient()
 
     session = _FakeSession()
@@ -1028,7 +1028,7 @@ async def test_video_native_other_error_no_fallback(monkeypatch):
     monkeypatch.setattr(media_processing, "describe_frame_sequence", fail_seq)
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             return _NativeVlmClient()
 
     session = _FakeSession()
@@ -1052,11 +1052,11 @@ async def test_video_native_client_without_url_method_raises_permanent(monkeypat
     _native_video_mocks(monkeypatch, {}, minio)
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             return object()
 
     session = _FakeSession()
-    with pytest.raises(PermanentProcessingError, match="openai_video"):
+    with pytest.raises(PermanentProcessingError, match="qwen_video"):
         await media_processing.process_video_document(
             document=document,
             file_content=b"fake",

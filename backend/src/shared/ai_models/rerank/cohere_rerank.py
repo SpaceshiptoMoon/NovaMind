@@ -1,4 +1,8 @@
-"""通用 Rerank 客户端：适配标准 /rerank 端点的第三方服务商（硅基流动、智谱、DashScope 等；OpenAI 官方无 Rerank API）。"""
+"""Cohere Schema Rerank 客户端：适配 /rerank 事实标准端点（SiliconFlow/智谱/Jina/Cohere 等；OpenAI 官方无 Rerank API）。
+
+协议名 cohere：/rerank 的请求/响应 schema 由 Cohere 定义，是行业事实标准，
+各家实现的是 Cohere 兼容端点而非 OpenAI 端点。
+"""
 
 from typing import Any
 
@@ -17,10 +21,11 @@ logger = get_logger(__name__)
 
 class CompatibleRerankClient(BaseRerank):
     """
-    通用 Rerank 客户端
+    通用 Rerank 客户端（Cohere Schema）
 
-    注意：OpenAI 官方不提供 Rerank API，此客户端用于调用兼容 /rerank 端点的第三方服务商
-    （硅基流动、智谱 AI、阿里云 DashScope 等）。
+    注意：OpenAI 官方不提供 Rerank API，/rerank 端点的请求/响应 schema 由
+    Cohere 定义并被行业广泛采用（事实标准），此客户端调用各家的 Cohere 兼容
+    端点（硅基流动、智谱 AI、阿里云 DashScope 等）。
 
     API 格式: POST {base_url}{endpoint}
     端点按 base_url 自动选择：

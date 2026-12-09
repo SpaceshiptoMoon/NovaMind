@@ -487,7 +487,7 @@ async def describe_frame_sequence(
 
     Args:
         frames: 全量帧 ``[(jpeg_bytes, ts, frame_idx), ...]``，须按时间升序。
-        vlm_client: 须提供 ``generate_text_from_frames``（openai_video 协议客户端）。
+        vlm_client: 须提供 ``generate_text_from_frames``（qwen_video 协议客户端）。
         prompt_template: 描述指令模板，含 ``{time_table}`` 占位符。
         fps: 相邻帧间隔倒数（固定间隔抽帧 = 1/frame_interval）。
         logger: 日志器。
@@ -507,7 +507,7 @@ async def describe_frame_sequence(
         ``describe_grouped`` 同构；段锚点 = 段首帧 idx。
 
     Raises:
-        AttributeError: vlm_client 无 ``generate_text_from_frames``（协议未配 openai_video）。
+        AttributeError: vlm_client 无 ``generate_text_from_frames``（协议未配 qwen_video）。
         AllFrameDescriptionsFailedError: 所有段均失败。
     """
     if not frames:
@@ -517,7 +517,7 @@ async def describe_frame_sequence(
     if gen is None:
         raise AttributeError(
             "vlm_client 缺少 generate_text_from_frames 方法："
-            "请在模型管理中把 VLM 协议配置为 openai_video"
+            "请在模型管理中把 VLM 协议配置为 qwen_video"
         )
 
     chunks = _plan_frame_sequence_chunks(len(frames), chunk_frames, min_tail_frames)
@@ -700,7 +700,7 @@ async def describe_video_native(
     if gen is None:
         raise AttributeError(
             "vlm_client 缺少 generate_text_from_video_url 方法："
-            "请在模型管理中把 VLM 协议配置为 openai_video"
+            "请在模型管理中把 VLM 协议配置为 qwen_video"
         )
 
     from novamind.engines.document.media.video.video_segmentation import (

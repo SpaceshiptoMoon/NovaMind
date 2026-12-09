@@ -2,7 +2,7 @@
 
 覆盖：
 - 消息构造：帧序列（video 项含帧列表+fps）/ URL 直输（video_url 项）；
-- R5 注册表：protocol=openai_video 经 create_llm_client 构造本类实例；
+- vlm 工厂注册表：protocol=qwen_video 经 create_vlm_client 构造本类实例；
 - 继承兼容：父类文本 generate_text 照常工作（S1/S2 不受影响）；
 - 帧数硬限前置校验：>512 / <4 直接 ValueError；
 - VideoInputNotSupportedError：4xx+视频拒绝特征 → 转译；其余异常原样上抛。
@@ -11,7 +11,6 @@ import pytest
 from novamind.shared.ai_models.llm import (
     OpenAICompatibleVideoLLM,
     VideoInputNotSupportedError,
-    create_llm_client,
 )
 from novamind.shared.ai_models.llm.openai_compatible_video import (
     MAX_VIDEO_FRAMES,
@@ -20,6 +19,7 @@ from novamind.shared.ai_models.llm.openai_compatible_video import (
     build_video_url_messages,
     is_video_input_rejected,
 )
+from novamind.shared.ai_models.vlm import create_vlm_client
 
 pytestmark = pytest.mark.unit
 
@@ -45,12 +45,12 @@ def test_build_video_url_messages_structure() -> None:
     assert content[1] == {"type": "text", "text": "描述"}
 
 
-# ==================== R5 注册表 ====================
+# ==================== vlm 工厂注册表 ====================
 
 def test_factory_registry_creates_video_client() -> None:
-    """protocol=openai_video 经工厂查表构造本类实例。"""
-    client = create_llm_client(
-        protocol="openai_video", api_key="k",
+    """protocol=qwen_video 经 vlm 工厂查表构造本类实例。"""
+    client = create_vlm_client(
+        protocol="qwen_video", api_key="k",
         base_url="https://dashscope.example/v1", model_name="qwen-vl",
     )
     assert isinstance(client, OpenAICompatibleVideoLLM)
@@ -60,9 +60,28 @@ def test_factory_registry_creates_video_client() -> None:
     assert isinstance(client, OpenAICompatibleLLM)
 
 
-def test_factory_protocol_attribute() -> None:
-    """_FACTORY_PROTOCOL 挂载正确（R5 自注册契约）。"""
-    assert OpenAICompatibleVideoLLM._FACTORY_PROTOCOL == "openai_video"
+def test_factory_openai_maps_to_text_client() -> None:
+    """vlm 线的 openai 映射纯文本实现类——帧能力 fail-fast 契约不被放大。"""
+    from novamind.shared.ai_models.llm.openai_compatible import OpenAICompatibleLLM
+
+    client = create_vlm_client(
+        protocol="openai", api_key="k",
+        base_url="https://api.example/v1", model_name="gpt-4o",
+    )
+    assert isinstance(client, OpenAICompatibleLLM)
+    assert not isinstance(client, OpenAICompatibleVideoLLM)
+    assert not hasattr(client, "generate_text_from_frames")
+
+
+def test_llm_factory_no_longer_accepts_qwen_video() -> None:
+    """分线契约：qwen_video 归 vlm 工厂，llm 工厂受理该键显式报错。"""
+    from novamind.shared.ai_models.llm import create_llm_client
+
+    with pytest.raises(ValueError, match="不支持的 LLM 协议"):
+        create_llm_client(
+            protocol="qwen_video", api_key="k",
+            base_url="https://x.example/v1", model_name="m",
+        )
 
 
 # ==================== 帧数硬限前置校验 ====================

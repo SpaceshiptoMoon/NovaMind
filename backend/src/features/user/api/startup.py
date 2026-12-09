@@ -240,14 +240,84 @@ async def _drop_legacy_is_admin_column(db) -> None:
 
 
 async def init_user_components() -> None:
-    """初始化用户模块：RBAC 预置 seed、editor 废弃迁移、is_admin→role 迁移、删遗留列、模型配置实例化回填、默认管理员账户。"""
+    """初始化用户模块：RBAC 预置 seed、editor 废弃迁移、is_admin→role 迁移、删遗留列、协议改名迁移、模型配置实例化回填、默认管理员账户。"""
     async with get_db_session() as db:
         await _init_rbac_seed(db)
         await _deprecate_editor_role(db)
         await _migrate_is_admin_to_role(db)
         await _drop_legacy_is_admin_column(db)
+        await _migrate_legacy_protocol_values(db)
         await _backfill_model_instances(db)
     await create_admin_user()
+
+
+# 协议改名迁移表：(模型类型键, 旧协议值, 新协议值, 说明)。
+# 只精确命中 (model_type, protocol) 组合，天然幂等；新值与
+# shared/ai_models 各工厂注册表键、厂商目录 type_protocols 对齐。
+_PROTOCOL_VALUE_RENAMES: tuple[tuple[str, str, str, str], ...] = (
+    # rerank 的 /rerank schema 由 Cohere 定义（行业事实标准），对齐 schema 定义者
+    ("rerank", "openai", "cohere", "对齐 /rerank schema 定义者 Cohere"),
+    # vlm 视频输入格式由 Qwen 定义（OpenAI 兼容线上的非标扩展），名字归位定义者
+    ("vlm_image", "openai_video", "qwen_video", "对齐视频扩展定义者 Qwen"),
+)
+
+# 类型重分类表：(旧类型键, 协议值, 新类型键, 说明)。
+# vlm 按模态拆分后，存量"VLM+视频协议"行归入视频池；其余 4 号行语义收窄为
+# 图片池（编号 4 保留，零写入）。必须在协议改名之后执行（旧 openai_video 行
+# 先改名 qwen_video 才能被命中）。
+_TYPE_RECLASSIFICATIONS: tuple[tuple[str, str, str, str], ...] = (
+    ("vlm_image", "qwen_video", "vlm_video", "vlm 按模态拆分：视频协议行归视频池"),
+)
+
+
+async def _migrate_legacy_protocol_values(db) -> None:
+    """存量模型行协议改名 + 类型重分类（幂等数据迁移，全部命中零行时零写入）。"""
+    from sqlalchemy import text
+
+    from novamind.features.user.repository.model_config_repository import (
+        MODEL_TYPE_MAP,
+    )
+
+    for type_key, old_value, new_value, reason in _PROTOCOL_VALUE_RENAMES:
+        model_type = MODEL_TYPE_MAP[type_key].value
+        result = await db.execute(
+            text(
+                "UPDATE user_model_configs SET protocol = :new_v "
+                "WHERE model_type = :t AND protocol = :old_v"
+            ),
+            {"new_v": new_value, "t": model_type, "old_v": old_value},
+        )
+        await db.flush()
+        if result.rowcount:
+            logger.info(
+                "协议迁移：存量模型行协议改名",
+                model_type=type_key,
+                old=old_value,
+                new=new_value,
+                renamed=result.rowcount,
+                reason=reason,
+            )
+
+    for old_type_key, protocol_value, new_type_key, reason in _TYPE_RECLASSIFICATIONS:
+        old_type = MODEL_TYPE_MAP[old_type_key].value
+        new_type = MODEL_TYPE_MAP[new_type_key].value
+        result = await db.execute(
+            text(
+                "UPDATE user_model_configs SET model_type = :new_t "
+                "WHERE model_type = :old_t AND protocol = :p"
+            ),
+            {"new_t": new_type, "old_t": old_type, "p": protocol_value},
+        )
+        await db.flush()
+        if result.rowcount:
+            logger.info(
+                "类型迁移：存量模型行按模态重分类",
+                old_type=old_type_key,
+                new_type=new_type_key,
+                protocol=protocol_value,
+                renamed=result.rowcount,
+                reason=reason,
+            )
 
 
 async def _backfill_model_instances(db) -> None:

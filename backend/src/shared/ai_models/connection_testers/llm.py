@@ -18,7 +18,7 @@ from typing import Any
 from novamind.shared.ai_models.base_model import BaseLLM
 from novamind.shared.ai_models.errors import translate_provider_error
 from novamind.shared.ai_models.llm import create_llm_client
-from novamind.shared.ai_models.llm.quirks import is_stream_only_error, resolve_quirks
+from novamind.shared.ai_models.llm.quirks import LLMQuirks, is_stream_only_error, resolve_quirks
 
 # 探针预算放宽到 512：思考 token 计入 completion 预算（对齐 LiteLLM
 # health_check_max_tokens_reasoning 的同类问题），10 会被思考吃满导致
@@ -82,32 +82,7 @@ async def probe_llm_connection(
         model_name=model,
         quirks=quirks,
     )
-    try:
-        if quirks.stream_only:
-            # 声明命中：直接流式探针，收到任意内容块即视为可达
-            content = await probe_llm_stream(client)
-        elif quirks.force_thinking:
-            content = await client.generate_text(
-                prompt="Hello", max_tokens=_PROBE_MAX_TOKENS, temperature=0.1,
-                enable_thinking=True,
-            )
-        else:
-            content = await client.generate_text(
-                prompt="Hello", max_tokens=_PROBE_MAX_TOKENS, temperature=0.1
-            )
-    except Exception as e:
-        error_msg = str(e)
-        if "enable_thinking" in error_msg.lower():
-            content = await client.generate_text(
-                prompt="Hello", max_tokens=_PROBE_MAX_TOKENS, temperature=0.1,
-                enable_thinking=True,
-            )
-        elif is_stream_only_error(error_msg):
-            # reactive 兜底：声明漏了 stream-only 时的运行时回退
-            content = await probe_llm_stream(client)
-        else:
-            # 统一错误翻译：403/404 等得到中文人话（未开通/模型不存在/额度耗尽）
-            raise translate_provider_error(e, model=model) from e
+    content = await probe_with_ladder(client, quirks)
     # 空 content 视为失败：thinking 强制模型可能把 max_tokens 全部耗在思考上
     # （generate_text 只打 warning 返回空串），报成功会让用户带着坏配置上线
     if not (content or "").strip():
@@ -117,4 +92,43 @@ async def probe_llm_connection(
         )
 
 
-__all__ = ["probe_llm_connection", "probe_llm_stream"]
+async def probe_with_ladder(client: BaseLLM, quirks: LLMQuirks) -> str:
+    """quirks 声明驱动探针梯子 + reactive 回退（llm/vlm 两线共用核心）。
+
+    Args:
+        client: 已构造的客户端（llm 或 vlm 线工厂产物）。
+        quirks: 客户端构造时同源的怪癖声明。
+
+    Returns:
+        探针响应内容（可为空串，空串语义由调用方裁决）。
+
+    Raises:
+        Exception: 请求失败（已 translate_provider_error 翻译为中文人话）。
+    """
+    try:
+        if quirks.stream_only:
+            # 声明命中：直接流式探针，收到任意内容块即视为可达
+            return await probe_llm_stream(client)
+        if quirks.force_thinking:
+            return await client.generate_text(
+                prompt="Hello", max_tokens=_PROBE_MAX_TOKENS, temperature=0.1,
+                enable_thinking=True,
+            )
+        return await client.generate_text(
+            prompt="Hello", max_tokens=_PROBE_MAX_TOKENS, temperature=0.1
+        )
+    except Exception as e:
+        error_msg = str(e)
+        if "enable_thinking" in error_msg.lower():
+            return await client.generate_text(
+                prompt="Hello", max_tokens=_PROBE_MAX_TOKENS, temperature=0.1,
+                enable_thinking=True,
+            )
+        if is_stream_only_error(error_msg):
+            # reactive 兜底：声明漏了 stream-only 时的运行时回退
+            return await probe_llm_stream(client)
+        # 统一错误翻译：403/404 等得到中文人话（未开通/模型不存在/额度耗尽）
+        raise translate_provider_error(e, model=client.model) from e
+
+
+__all__ = ["probe_llm_connection", "probe_llm_stream", "probe_with_ladder"]

@@ -122,8 +122,8 @@ export interface UserRoleAssignRequest {
 
 // ===================== 模型配置相关 =====================
 
-/** 模型类型（与后端 ModelType 白名单同源） */
-export type ModelType = 'llm' | 'embedding' | 'rerank' | 'vlm' | 'asr'
+/** 模型类型（与后端 ModelType 白名单同源；vlm 按输入模态拆分） */
+export type ModelType = 'llm' | 'embedding' | 'rerank' | 'vlm_image' | 'vlm_video' | 'asr'
 
 export interface ModelConfig {
   id: number
@@ -187,7 +187,8 @@ export interface AvailableModelsResponse {
   llm: string[]
   embedding: string[]
   rerank: string[]
-  vlm: string[]
+  vlm_image: string[]
+  vlm_video: string[]
   asr: string[]
 }
 
@@ -195,7 +196,8 @@ export interface AvailableModelDetail {
   llm: AvailableModelItem[]
   embedding: AvailableModelItem[]
   rerank: AvailableModelItem[]
-  vlm: AvailableModelItem[]
+  vlm_image: AvailableModelItem[]
+  vlm_video: AvailableModelItem[]
   asr: AvailableModelItem[]
 }
 
@@ -479,7 +481,7 @@ export interface VideoParsingConfig {
   dedup_similarity_threshold?: number
   /** 分组大小（strategy=grouped），每组喂 VLM 多图的帧数，默认 3 */
   group_size?: number
-  /** 帧序列伪视频每段帧数上限（strategy=frame_seq），8~512，默认 512；需 VLM 协议 openai_video */
+  /** 帧序列伪视频每段帧数上限（strategy=frame_seq），8~512，默认 512；需 VLM 协议 qwen_video */
   frame_seq_chunk_frames?: number
   /** 单片时长上限（strategy=video_native，秒），30~540，默认 540；DashScope 10min 硬限留裕量 */
   video_native_chunk_sec?: number

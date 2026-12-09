@@ -30,6 +30,7 @@ from novamind.features.user.schemas.model_config_schema import (
 )
 from novamind.shared.ai_models.embedding import BaseEmbedding, create_embedding_client
 from novamind.shared.ai_models.llm import BaseLLM, create_llm_client
+from novamind.shared.ai_models.vlm import create_vlm_client
 from novamind.shared.ai_models.llm.quirks import resolve_quirks
 from novamind.shared.ai_models.rerank import BaseRerank, create_rerank_client
 from novamind.shared.utils.crypto import decrypt_api_key_async, encrypt_api_key_async
@@ -161,7 +162,7 @@ class ModelConfigService:
         """解析配置行的有效凭据 (protocol, base_url, 明文 api_key)。
 
         protocol 始终取行值——实例有 type_protocols 覆盖（如 OpenAI 系 vlm 行存
-        openai_video），协议是行级快照；base_url/api_key 实例绑定行取实例、
+        qwen_video），协议是行级快照；base_url/api_key 实例绑定行取实例、
         内联行取本行。实例被外部删除（FK 缺失的脏数据）时回落本行内联值——
         绑定行内联列已清空，此时自然得到空凭据并让上游调用显式失败
         （失败方向安全：宁可报缺凭据，不用错凭据）。
@@ -787,34 +788,58 @@ class ModelConfigService:
     async def get_vlm_client_by_model(
         self,
         user_id: int,
-        model: str
+        model: str,
+        model_type: str = "vlm_image",
     ) -> BaseLLM:
-        """根据模型名称获取 VLM 客户端（复用 LLM 工厂）。
+        """根据模型名称获取 VLM 客户端（vlm 独立工厂，按模态池查找）。
 
         Args:
             user_id: 归属用户 ID。
             model: 模型名称。
+            model_type: vlm_image（默认）/ vlm_video。vlm_image 池未命中时
+                回落 vlm_video 池（视频理解模型通常也懂图片，失败方向安全，
+                兼容存量把 qwen_video 模型用于图片解析的部署）；vlm_video
+                严格只查视频池（视频能力必须显式声明）。
 
         Returns:
             VLM 客户端实例。
 
         Raises:
-            ModelConfigNotFoundError: 该模型配置不存在。
+            ModelConfigNotFoundError: 两个池均未找到该模型配置。
         """
-        return await self._get_client_by_model(
-            user_id, model, "vlm",
-            create_from_credentials=lambda c: create_llm_client(
-                protocol=c.protocol,
-                api_key=c.api_key or "",
-                base_url=c.base_url or "",
-                model_name=c.model,
-                timeout=(c.extra_config or {}).get("timeout", 120),
-                max_retries=(c.extra_config or {}).get("max_retries", 3),
-                max_concurrent=(c.extra_config or {}).get("max_concurrent", 5),
-                prompt_cache_key=self._resolve_prompt_cache_key(c.extra_config, c.model),
-                quirks=resolve_quirks(c.base_url, c.model, c.extra_config),
-            ),
-        )
+        try:
+            return await self._get_client_by_model(
+                user_id, model, model_type,
+                create_from_credentials=lambda c: create_vlm_client(
+                    protocol=c.protocol,
+                    api_key=c.api_key or "",
+                    base_url=c.base_url or "",
+                    model_name=c.model,
+                    timeout=(c.extra_config or {}).get("timeout", 120),
+                    max_retries=(c.extra_config or {}).get("max_retries", 3),
+                    max_concurrent=(c.extra_config or {}).get("max_concurrent", 5),
+                    prompt_cache_key=self._resolve_prompt_cache_key(c.extra_config, c.model),
+                    quirks=resolve_quirks(c.base_url, c.model, c.extra_config),
+                ),
+            )
+        except ModelConfigNotFoundError:
+            if model_type != "vlm_image":
+                raise
+            # 图片池回落视频池（单次，不递归）
+            return await self._get_client_by_model(
+                user_id, model, "vlm_video",
+                create_from_credentials=lambda c: create_vlm_client(
+                    protocol=c.protocol,
+                    api_key=c.api_key or "",
+                    base_url=c.base_url or "",
+                    model_name=c.model,
+                    timeout=(c.extra_config or {}).get("timeout", 120),
+                    max_retries=(c.extra_config or {}).get("max_retries", 3),
+                    max_concurrent=(c.extra_config or {}).get("max_concurrent", 5),
+                    prompt_cache_key=self._resolve_prompt_cache_key(c.extra_config, c.model),
+                    quirks=resolve_quirks(c.base_url, c.model, c.extra_config),
+                ),
+            )
 
     async def get_embedding_client_by_model(
         self,
@@ -896,7 +921,8 @@ class ModelConfigService:
         try:
             testers = {
                 "llm": self._test_llm,
-                "vlm": self._test_llm,
+                "vlm_image": self._test_vlm,
+                "vlm_video": self._test_vlm,
                 "embedding": self._test_embedding,
                 "rerank": self._test_rerank,
                 "asr": self._test_asr,
@@ -923,7 +949,8 @@ class ModelConfigService:
             ModelType.LLM: "llm",
             ModelType.EMBEDDING: "embedding",
             ModelType.RERANK: "rerank",
-            ModelType.VLM: "vlm",
+            ModelType.VLM_IMAGE: "vlm_image",
+            ModelType.VLM_VIDEO: "vlm_video",
             ModelType.ASR: "asr",
         }
         return mapping.get(model_type_int, "llm")
@@ -951,7 +978,8 @@ class ModelConfigService:
             detected_dimension = None
             testers = {
                 "llm": self._test_llm,
-                "vlm": self._test_llm,
+                "vlm_image": self._test_vlm,
+                "vlm_video": self._test_vlm,
                 "embedding": self._test_embedding,
                 "rerank": self._test_rerank,
                 "asr": self._test_asr,
@@ -1052,6 +1080,26 @@ class ModelConfigService:
             client_factory=create_llm_client,
         )
 
+    async def _test_vlm(self, request: ModelTestRequest) -> None:
+        """测试 VLM 连接（vlm 独立线探针，工厂接缝同 _test_llm 约定）。
+
+        client_factory 传本模块级引用：探针测试 monkeypatch
+        ``model_config_service.create_vlm_client`` 即可拦截客户端构造。
+
+        Raises:
+            ValueError: 请求失败或返回空内容（如 thinking 吃满输出预算）。
+        """
+        from novamind.shared.ai_models.connection_testers.vlm import probe_vlm_connection
+
+        await probe_vlm_connection(
+            protocol=request.protocol,
+            api_key=request.api_key,
+            base_url=request.base_url or "",
+            model=request.model,
+            extra_config=request.extra_config,
+            client_factory=create_vlm_client,
+        )
+
     async def _test_embedding(self, request: ModelTestRequest) -> int:
         """测试 Embedding 连接，返回检测到的维度"""
         client = create_embedding_client(
@@ -1106,8 +1154,13 @@ class ModelConfigService:
 
     async def _test_rerank(self, request: ModelTestRequest) -> None:
         """测试 Rerank 连接"""
+        protocol = request.protocol
+        if protocol == "openai":
+            # 草稿测试带的是厂商主协议（目录 protocol 字段），而 rerank 行的
+            # 实际协议是 cohere（/rerank schema 定义者）；按类型归一后再入厂
+            protocol = "cohere"
         client = create_rerank_client(
-            protocol=request.protocol,
+            protocol=protocol,
             api_key=request.api_key,
             base_url=request.base_url or "",
             model_name=request.model,
@@ -1198,7 +1251,7 @@ class ModelConfigService:
 
         result = AvailableModelsWithInfoResponse()
 
-        for model_type in ["llm", "embedding", "rerank", "vlm", "asr"]:
+        for model_type in ["llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr"]:
             configs = await self.repo.list_by_user(user_id, model_type)
             seen = set()
             infos = []

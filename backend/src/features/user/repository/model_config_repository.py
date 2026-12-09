@@ -17,12 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 logger = get_logger(__name__)
 
 
-# 模型类型字符串到枚举的映射
+# 模型类型字符串到枚举的映射（vlm 按模态拆分：vlm_image 图片流 / vlm_video 视频流）
 MODEL_TYPE_MAP = {
     "llm": ModelType.LLM,
     "embedding": ModelType.EMBEDDING,
     "rerank": ModelType.RERANK,
-    "vlm": ModelType.VLM,
+    "vlm_image": ModelType.VLM_IMAGE,
+    "vlm_video": ModelType.VLM_VIDEO,
     "asr": ModelType.ASR,
 }
 
@@ -31,7 +32,8 @@ MODEL_TYPE_STR = {
     ModelType.LLM: "llm",
     ModelType.EMBEDDING: "embedding",
     ModelType.RERANK: "rerank",
-    ModelType.VLM: "vlm",
+    ModelType.VLM_IMAGE: "vlm_image",
+    ModelType.VLM_VIDEO: "vlm_video",
     ModelType.ASR: "asr",
 }
 

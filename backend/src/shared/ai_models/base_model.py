@@ -167,7 +167,7 @@ class BaseLLM(ABC):
     LLM 客户端基类
 
     约束所有 LLM 协议实现的统一接口规范。
-    每种协议（OpenAI/Anthropic/Transformers）独立实现此类。
+    每种协议（OpenAI/Anthropic/Ollama）独立实现此类。
     """
 
     # 协议能力默认值：声明该协议实现类原生支持的能力面，调用侧经
@@ -226,7 +226,7 @@ class BaseLLM(ABC):
             top_p: top_p 参数
             response_format: 响应格式约束（如 {"type": "json_object"}），不支持时忽略。
                 当前各实现生效情况：openai_compatible 透传给服务商生效；
-                anthropic/ollama/transformers 收参但静默丢弃（约束退化为纯提示词）。
+                anthropic/ollama 收参但静默丢弃（约束退化为纯提示词）。
                 调用方不应假设约束一定生效，JSON 输出须配提取容错
                 （见 shared/utils/llm_response 与 shared/ai_models/llm/json_mode）。
 
@@ -295,7 +295,7 @@ class BaseLLM(ABC):
         if not tools:
             # 纯文本路径委托 generate_text：无工具时任何协议都应可用，
             # 上层（agent_engine 无工具路径）统一走本方法，不因协议缺工具
-            # 实现而炸（历史：Transformers/Ollama 纯文本对话报「不支持工具调用」）。
+            # 实现而炸（历史：无工具调用能力的客户端纯文本对话报「不支持工具调用」）。
             content = await self.generate_text(
                 prompt=prompt,
                 max_tokens=max_tokens,
@@ -389,7 +389,7 @@ class BaseEmbedding(ABC):
     Embedding 客户端基类
 
     约束所有 Embedding 协议实现的统一接口规范。
-    每种协议（OpenAI/Local/Transformers）独立实现此类。
+    每种协议（OpenAI/Ollama）独立实现此类。
     """
 
     def __init__(
@@ -543,7 +543,7 @@ class BaseRerank(ABC):
             统一返回格式: [{"index": int, "relevance_score": float}, ...]
             - index: 原始 documents 列表中的索引
             - relevance_score: 相关性分数（注意：不同实现返回的分数范围可能不同，
-              API 服务通常返回 0-1 归一化分数，CrossEncoder 本地模型返回原始分数）
+              多数 API 服务返回 0-1 归一化分数）
 
         Raises:
             RerankError: 重排序调用失败时抛出

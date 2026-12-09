@@ -3,15 +3,13 @@
 from novamind.shared.ai_models.base_model import BaseEmbedding
 from novamind.shared.ai_models.embedding.ollama_embedding import OllamaEmbedding
 from novamind.shared.ai_models.embedding.openai_compatible import OpenAICompatibleEmbedding
-from novamind.shared.ai_models.embedding.transformers_embedding import TransformersEmbedding
 
 OllamaEmbedding._FACTORY_PROTOCOL = "ollama"
 OpenAICompatibleEmbedding._FACTORY_PROTOCOL = "openai"
-TransformersEmbedding._FACTORY_PROTOCOL = "transformers"
 
 _EMBEDDING_REGISTRY: dict[str, type[BaseEmbedding]] = {
     cls._FACTORY_PROTOCOL: cls  # type: ignore[attr-defined]
-    for cls in (OpenAICompatibleEmbedding, OllamaEmbedding, TransformersEmbedding)
+    for cls in (OpenAICompatibleEmbedding, OllamaEmbedding)
 }
 
 
@@ -30,7 +28,7 @@ def create_embedding_client(
     根据 protocol 从注册表创建对应的 Embedding 客户端
 
     Args:
-        protocol: 协议类型 (openai / ollama / transformers)
+        protocol: 协议类型 (openai / ollama)
         api_key: API 密钥
         base_url: API 基础 URL
         model_name: 模型名称
@@ -65,6 +63,5 @@ __all__ = [
     "BaseEmbedding",
     "OpenAICompatibleEmbedding",
     "OllamaEmbedding",
-    "TransformersEmbedding",
     "create_embedding_client",
 ]

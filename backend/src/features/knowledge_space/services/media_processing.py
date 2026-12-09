@@ -1076,11 +1076,11 @@ async def process_video_document(
                 f"视频 {document.filename} 解析需配置 VLM 模型，请在知识库视频解析配置中选择 VLM 模型"
             ),
         )
-    vlm_client = await mcs.get_vlm_client_by_model(document.uploader_id, vlm_model_name)
+    vlm_client = await mcs.get_vlm_client_by_model(document.uploader_id, vlm_model_name, model_type="vlm_video")
     vlm_fallback_client = None
     if vlm_fallback_model:
         vlm_fallback_client = await mcs.get_vlm_client_by_model(
-            document.uploader_id, vlm_fallback_model
+            document.uploader_id, vlm_fallback_model, model_type="vlm_video"
         )
 
     from novamind.shared.prompts.templates import PromptManager
@@ -1127,13 +1127,13 @@ async def process_video_document(
         elif strategy == "frame_seq":
             # frame_seq（S3 帧序列伪视频）：整段帧以 {"type":"video","video":[...],"fps":N}
             # 喂 VLM，模型感知时序；每段 prompt 注入帧时刻表校准时间定位。
-            # 需 VLM 协议配 openai_video（专用视频客户端），缺失即 fail fast 不兜底。
+            # 需 VLM 协议配 qwen_video（专用视频客户端），缺失即 fail fast 不兜底。
             if not hasattr(vlm_client, "generate_text_from_frames"):
                 raise PermanentProcessingError(
                     document_id=document.id,
                     error_message=(
-                        f"视频 {document.filename} frame_seq 策略需 VLM 协议为 openai_video，"
-                        "请在模型管理中把所选 VLM 模型的协议改为 openai_video"
+                        f"视频 {document.filename} frame_seq 策略需 VLM 协议为 qwen_video，"
+                        "请在模型管理中把所选 VLM 模型的协议改为 qwen_video"
                     ),
                 )
             seq_prompt = PromptManager.get_template("video_frame_sequence_description")
@@ -1161,13 +1161,13 @@ async def process_video_document(
             descriptions_count = len(seq_descs)
         elif strategy == "video_native":
             # video_native（S4 视频直输）：切片直输 VLM，慢切换场景最优。
-            # 需 VLM 协议配 openai_video；切片吃本地路径（file_path 缺席时落临时文件）。
+            # 需 VLM 协议配 qwen_video；切片吃本地路径（file_path 缺席时落临时文件）。
             if not hasattr(vlm_client, "generate_text_from_video_url"):
                 raise PermanentProcessingError(
                     document_id=document.id,
                     error_message=(
-                        f"视频 {document.filename} video_native 策略需 VLM 协议为 openai_video，"
-                        "请在模型管理中把所选 VLM 模型的协议改为 openai_video"
+                        f"视频 {document.filename} video_native 策略需 VLM 协议为 qwen_video，"
+                        "请在模型管理中把所选 VLM 模型的协议改为 qwen_video"
                     ),
                 )
 
@@ -1178,7 +1178,7 @@ async def process_video_document(
                         document_id=document.id,
                         error_message=(
                             f"视频 {document.filename} video_native 降级 frame_seq 也需 "
-                            "VLM 协议 openai_video（缺 generate_text_from_frames）"
+                            "VLM 协议 qwen_video（缺 generate_text_from_frames）"
                         ),
                     )
                 seq_prompt_fb = PromptManager.get_template("video_frame_sequence_description")

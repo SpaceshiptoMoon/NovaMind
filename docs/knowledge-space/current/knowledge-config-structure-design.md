@@ -278,8 +278,8 @@ Recommended structure:
 | `dedup` | 固定间隔+去重 | 逐帧单图 | 静态画面为主的视频 | 直方图相似度去重 |
 | `grouped` | 固定间隔 | 多帧一组多图 | 短视频连贯描述 | 无时序感知 |
 | `rewrite` | 固定间隔 | 逐帧+LLM 重写 | 逐帧结果润色 | 保留时间锚点 |
-| `frame_seq` | 固定间隔 | 整段帧序列伪视频 | 全场景通用（推荐） | 需 VLM 协议 `openai_video` |
-| `video_native` | 场景切换点 | 切片直输 | 慢切换（会议/讲座/访谈） | 需 `openai_video` + `minio.public_endpoint`；录屏不推荐 |
+| `frame_seq` | 固定间隔 | 整段帧序列伪视频 | 全场景通用（推荐） | 需 VLM 协议 `qwen_video` |
+| `video_native` | 场景切换点 | 切片直输 | 慢切换（会议/讲座/访谈） | 需 `qwen_video` + `minio.public_endpoint`；录屏不推荐 |
 | `adaptive` | 粗采候选（≤1fps） | FPS 全局代表帧 | 通用（最少帧代表全片） | 预算即 `max_frames`，零调参；特征异常自动降级均匀采样 |
 
 ### S3 `frame_seq` 帧序列伪视频（2026-10）
@@ -287,8 +287,8 @@ Recommended structure:
 整段帧以 `{"type":"video","video":[帧 data URL 列表],"fps":N}` 喂 VLM，模型感知时序。
 真实 API 实测（qwen3.8-27b，5 场景矩阵）全场景零翻车、input token 最低。
 
-- **协议要求**：VLM 模型的协议必须配 `openai_video`（专用视频客户端
-  `OpenAICompatibleVideoLLM`，模型管理里把所选 VLM 协议改为 `openai_video`）。
+- **协议要求**：VLM 模型的协议必须配 `qwen_video`（专用视频客户端
+  `OpenAICompatibleVideoLLM`，模型管理里把所选 VLM 协议改为 `qwen_video`）。
   客户端缺 `generate_text_from_frames` 时任务直接失败并提示改协议（fail fast）。
 - **只接固定间隔抽帧**：scene 帧时刻不均匀，`fps` 语义失效。
 - **短视频补帧（2026-11-01）**：几秒钟的短片按固定间隔只抽得 1-3 帧、不足
@@ -309,7 +309,7 @@ MinIO 对象，模型直接看视频（`{"type":"video_url","video_url":{"url":.
 （机制性，代码侧时间权威兜底）；录屏翻车（服务商内部分辨率压缩丢 UI 小字，
 文档标注不推荐）。
 
-- **协议/网络要求**：VLM 协议 `openai_video`；`minio.public_endpoint` 必须配置
+- **协议/网络要求**：VLM 协议 `qwen_video`；`minio.public_endpoint` 必须配置
   （外部 VLM 服务下载切片用）。2026-11-01 起为前置判定：未配置时一次
   video_native 请求都不发——`video_native_fallback_to_frame_seq=true`（默认）
   直接降级 frame_seq 并告警，false 则永久错误直达配置项（57a554e3；此前只

@@ -52,6 +52,9 @@ class _StreamOnlyLLM:
 class _RaisingLLM:
     """桩客户端：非流式抛非 stream 错误（403），流式不应被触达。"""
 
+    # 探针梯子的错误翻译按 client.model 取模型名（对齐 BaseLLM 契约）
+    model = "glm-4.5"
+
     stream_called = False
 
     async def generate_text(self, **kwargs):

@@ -50,7 +50,7 @@
             "type": "string"
           },
           "model_type": {
-            "description": "模型类型: llm/embedding/rerank/vlm/asr",
+            "description": "模型类型: llm/embedding/rerank/vlm_image/vlm_video/asr",
             "title": "Model Type",
             "type": "string"
           }
@@ -402,12 +402,20 @@
             "title": "Rerank",
             "type": "array"
           },
-          "vlm": {
-            "description": "VLM 视觉模型列表",
+          "vlm_image": {
+            "description": "VLM 图片理解模型列表",
             "items": {
               "$ref": "#/components/schemas/ModelInfo"
             },
-            "title": "Vlm",
+            "title": "Vlm Image",
+            "type": "array"
+          },
+          "vlm_video": {
+            "description": "VLM 视频理解模型列表",
+            "items": {
+              "$ref": "#/components/schemas/ModelInfo"
+            },
+            "title": "Vlm Video",
             "type": "array"
           }
         },
@@ -5453,12 +5461,20 @@
             "title": "Rerank",
             "type": "array"
           },
-          "vlm": {
-            "description": "可用的 VLM 视觉模型名称",
+          "vlm_image": {
+            "description": "可用的 VLM 图片理解模型名称",
             "items": {
               "type": "string"
             },
-            "title": "Vlm",
+            "title": "Vlm Image",
+            "type": "array"
+          },
+          "vlm_video": {
+            "description": "可用的 VLM 视频理解模型名称",
+            "items": {
+              "type": "string"
+            },
+            "title": "Vlm Video",
             "type": "array"
           }
         },
@@ -5530,7 +5546,7 @@
             "type": "string"
           },
           "model_type": {
-            "description": "模型类型: llm/embedding/rerank",
+            "description": "模型类型: llm/embedding/rerank/vlm_image/vlm_video/asr",
             "examples": [
               "llm",
               "embedding",
@@ -5540,10 +5556,10 @@
             "type": "string"
           },
           "protocol": {
-            "description": "通信协议: openai/openai_video/anthropic/ollama/transformers",
+            "description": "通信协议: openai/qwen_video/anthropic/ollama；rerank 类型为 cohere（/rerank schema 定义者）",
             "examples": [
               "openai",
-              "openai_video",
+              "qwen_video",
               "anthropic"
             ],
             "maxLength": 50,
@@ -6204,13 +6220,13 @@
             "type": "string"
           },
           "model_type": {
-            "description": "模型类型: llm/embedding/rerank",
+            "description": "模型类型: llm/embedding/rerank/vlm_image/vlm_video/asr",
             "title": "Model Type",
             "type": "string"
           },
           "protocol": {
             "default": "openai",
-            "description": "通信协议: openai/anthropic/ollama/transformers",
+            "description": "通信协议: openai/anthropic/ollama",
             "title": "Protocol",
             "type": "string"
           }
@@ -8353,7 +8369,7 @@
         "description": "设置默认模型请求",
         "properties": {
           "model_type": {
-            "description": "模型类型: llm/embedding/rerank/vlm/asr",
+            "description": "模型类型: llm/embedding/rerank/vlm_image/vlm_video/asr",
             "title": "Model Type",
             "type": "string"
           }
@@ -10311,7 +10327,7 @@
         "type": "object"
       },
       "VideoParsingConfig": {
-        "description": "Video parsing config.\n\nstrategy（视频解析策略，预设映射到抽帧/去重/描述三阶段组合）：\n- \"simple\": 固定间隔抽帧 + 不去重 + 逐帧单图描述（默认，等价旧行为）\n- \"scene\": 场景切换抽帧（直方图差）+ 不去重 + 逐帧单图描述\n- \"dedup\": 固定间隔 + 直方图相似度去重 + 逐帧单图描述\n- \"grouped\": 固定间隔 + 不去重 + 多帧一组喂 VLM 多图生成连贯描述\n- \"rewrite\": 固定间隔 + 不去重 + 逐帧描述后 LLM 重写连贯（保留时间锚点）\n- \"frame_seq\": 固定间隔抽帧的整段帧序列以伪视频喂 VLM（模型感知时序），\n  需 VLM 协议配 openai_video；只接固定间隔抽帧（scene 帧时刻不均匀，fps 语义失效）\n- \"video_native\": 切片直输 VLM（模型直接看视频，慢切换场景最优；录屏\n  不推荐——服务商内部分辨率压缩丢 UI 小字）。需 VLM 协议配 openai_video\n  + minio.public_endpoint（外部 VLM 下载切片）；抽帧强制走 scene\n  （切换点即聚片边界）；被服务商拒视频输入时自动降级 frame_seq（可关）。",
+        "description": "Video parsing config.\n\nstrategy（视频解析策略，预设映射到抽帧/去重/描述三阶段组合）：\n- \"simple\": 固定间隔抽帧 + 不去重 + 逐帧单图描述（默认，等价旧行为）\n- \"scene\": 场景切换抽帧（直方图差）+ 不去重 + 逐帧单图描述\n- \"dedup\": 固定间隔 + 直方图相似度去重 + 逐帧单图描述\n- \"grouped\": 固定间隔 + 不去重 + 多帧一组喂 VLM 多图生成连贯描述\n- \"rewrite\": 固定间隔 + 不去重 + 逐帧描述后 LLM 重写连贯（保留时间锚点）\n- \"frame_seq\": 固定间隔抽帧的整段帧序列以伪视频喂 VLM（模型感知时序），\n  需 VLM 协议配 qwen_video；只接固定间隔抽帧（scene 帧时刻不均匀，fps 语义失效）\n- \"video_native\": 切片直输 VLM（模型直接看视频，慢切换场景最优；录屏\n  不推荐——服务商内部分辨率压缩丢 UI 小字）。需 VLM 协议配 qwen_video\n  + minio.public_endpoint（外部 VLM 下载切片）；抽帧强制走 scene\n  （切换点即聚片边界）；被服务商拒视频输入时自动降级 frame_seq（可关）。",
         "properties": {
           "asr_model": {
             "anyOf": [

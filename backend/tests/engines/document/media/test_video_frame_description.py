@@ -422,7 +422,7 @@ async def test_frame_seq_all_chunks_fail_raises():
 async def test_frame_seq_client_missing_method_raises():
     """vlm_client 无 generate_text_from_frames → AttributeError 快速失败（提示协议配置）。"""
     vlm = FakeVlmClient([])  # 只有 generate_text
-    with pytest.raises(AttributeError, match="openai_video"):
+    with pytest.raises(AttributeError, match="qwen_video"):
         await describe_frame_sequence(
             _frames(4), vlm, _SEQ_PROMPT, fps=1.0, logger=fake_log,
         )
@@ -648,7 +648,7 @@ async def test_video_native_partial_failure_skipped_with_stats(fake_slice):
 async def test_video_native_client_without_method_raises():
     """client 缺 generate_text_from_video_url：AttributeError 快速失败。"""
     upload, cleanup, _, _ = _fake_upload_store()
-    with pytest.raises(AttributeError, match="openai_video"):
+    with pytest.raises(AttributeError, match="qwen_video"):
         await describe_video_native(
             "/fake/v.mp4", 100.0, [50.0], object(), _NATIVE_PROMPT,
             upload_segment=upload, cleanup_segments=cleanup, logger=fake_log,

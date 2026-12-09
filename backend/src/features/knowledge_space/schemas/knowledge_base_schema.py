@@ -303,9 +303,9 @@ class VideoParsingConfig(BaseModel):
     - "grouped": 固定间隔 + 不去重 + 多帧一组喂 VLM 多图生成连贯描述
     - "rewrite": 固定间隔 + 不去重 + 逐帧描述后 LLM 重写连贯（保留时间锚点）
     - "frame_seq": 固定间隔抽帧的整段帧序列以伪视频喂 VLM（模型感知时序），
-      需 VLM 协议配 openai_video；只接固定间隔抽帧（scene 帧时刻不均匀，fps 语义失效）
+      需 VLM 协议配 qwen_video；只接固定间隔抽帧（scene 帧时刻不均匀，fps 语义失效）
     - "video_native": 切片直输 VLM（模型直接看视频，慢切换场景最优；录屏
-      不推荐——服务商内部分辨率压缩丢 UI 小字）。需 VLM 协议配 openai_video
+      不推荐——服务商内部分辨率压缩丢 UI 小字）。需 VLM 协议配 qwen_video
       + minio.public_endpoint（外部 VLM 下载切片）；抽帧强制走 scene
       （切换点即聚片边界）；被服务商拒视频输入时自动降级 frame_seq（可关）。
     """

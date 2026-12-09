@@ -39,12 +39,12 @@ export const videoStrategyItems: Array<{
   {
     value: 'frame_seq',
     label: '帧序列',
-    desc: '整段帧序列以伪视频喂 VLM，模型感知时序（需 VLM 协议 openai_video）',
+    desc: '整段帧序列以伪视频喂 VLM，模型感知时序（需 VLM 协议 qwen_video）',
   },
   {
     value: 'video_native',
     label: '视频直输',
-    desc: '按场景切换切片直输 VLM，慢切换场景（会议/讲座）最优（需 openai_video + minio 公网端点；录屏不推荐）',
+    desc: '按场景切换切片直输 VLM，慢切换场景（会议/讲座）最优（需 qwen_video + minio 公网端点；录屏不推荐）',
   },
   {
     value: 'adaptive',

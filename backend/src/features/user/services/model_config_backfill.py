@@ -25,10 +25,12 @@ logger = get_logger(__name__)
 # 协议 → 无 base_url 目录匹配时的兜底厂商键（保证实例总在目录内、侧栏可见）
 _PROTOCOL_FALLBACK_PROVIDER: dict[str, str] = {
     "openai": "openai_compatible",
-    "openai_video": "openai_compatible",
+    "qwen_video": "openai_compatible",
     "anthropic": "anthropic",
     "ollama": "ollama",
-    "transformers": "transformers_local",
+    # rerank 行经启动期协议迁移改名为 cohere（schema 定义者）；无公共端点，
+    # 回落到自定义 OpenAI 兼容分组
+    "cohere": "openai_compatible",
     "local": "asr_local_whisper",
     "dashscope": "asr_dashscope_paraformer",
 }
@@ -43,7 +45,7 @@ _MAX_NAME_TRIES = 20
 def _match_provider(protocol: str, base_url: str | None) -> ModelProviderSpec:
     """按 base_url 精确匹配目录厂商，未命中按协议回落。
 
-    base_url 匹配优先于协议（openai_video 行挂在 OpenAI 端点上时归 OpenAI
+    base_url 匹配优先于协议（qwen_video 行挂在 OpenAI 端点上时归 OpenAI
     而非自定义兼容）；两个目录条目共享同一 base_url（OpenAI 与 Whisper 同端点）
     时取声明顺序第一个。
 

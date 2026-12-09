@@ -405,7 +405,8 @@ async function fetchAvailableModels() {
   try {
     const data = await userApi.getAvailableModelDetails()
     llmModels.value = data.llm || []
-    vlmModels.value = data.vlm || []
+    // VLM 通用下拉：图片池 + 视频池合并（图片流解析在服务端有视频池回落）
+    vlmModels.value = [...(data.vlm_image || []), ...(data.vlm_video || [])]
     asrModels.value = data.asr || []
   } catch {
     // keep page usable even if model discovery fails

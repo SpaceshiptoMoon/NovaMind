@@ -4,17 +4,19 @@
 注册表单——新增厂商只改本文件，前端零改动。运行时凭证解析不查目录
 （实例行创建时已把 protocol 固化），目录仅影响注册期 UX。
 
-model_types 必须严格对齐 ``shared/ai_models`` 各协议工厂注册表实际支持的组合：
-- llm: openai/openai_video/anthropic/ollama/transformers
-- embedding: openai/ollama/transformers
-- rerank: openai/transformers
-- vlm: 复用 llm 工厂（openai/openai_video/anthropic/ollama）
+model_types 必须严格对齐 ``shared/ai_models`` 各协议工厂注册表实际支持的组合
+（vlm 按输入模态拆分：vlm_image 图片流 / vlm_video 视频流）：
+- llm: openai/anthropic/ollama
+- embedding: openai/ollama
+- rerank: cohere（/rerank schema 由 Cohere 定义，行业事实标准）
+- vlm_image: openai/anthropic/ollama（图片理解走通用 chat 线）
+- vlm_video: qwen_video（视频帧/URL 为 Qwen 系非标扩展，仅 Qwen 兼容端点支持）
 - asr: local/openai/dashscope
 """
 from dataclasses import dataclass, field
 
 # 模型类型白名单（与 model_config_schema 的校验同源）
-MODEL_TYPES: tuple[str, ...] = ("llm", "embedding", "rerank", "vlm", "asr")
+MODEL_TYPES: tuple[str, ...] = ("llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr")
 
 
 @dataclass(frozen=True)
@@ -31,7 +33,7 @@ class ModelProviderSpec:
         api_key_required: API Key 是否必填（本地推理/无鉴权网关为 False）。
         doc_link: 厂商文档/取 Key 页外链；None 表示无。
         model_placeholder: 模型名输入框 placeholder 示例。
-        type_protocols: 模型类型 → 协议覆盖表（如 OpenAI 系 vlm 走 openai_video）。
+        type_protocols: 模型类型 → 协议覆盖表（如 Qwen 兼容端点 vlm_video 走 qwen_video）。
     """
 
     provider: str
@@ -49,7 +51,7 @@ class ModelProviderSpec:
         """解析指定模型类型应使用的通信协议。
 
         Args:
-            model_type: 模型类型（llm/embedding/rerank/vlm/asr）。
+            model_type: 模型类型（llm/embedding/rerank/vlm_image/vlm_video/asr）。
 
         Returns:
             type_protocols 命中的覆盖协议，否则返回厂商主协议。
@@ -57,25 +59,23 @@ class ModelProviderSpec:
         return self.type_protocols.get(model_type, self.protocol)
 
 
-# 厂商清单。type_protocols 统一给 OpenAI 系 vlm 挂 openai_video：
-# OpenAICompatibleVideoLLM 继承 OpenAICompatibleLLM（文本/图片完全兼容），
-# 是严格超集——图片 VLM 不受影响，视频 VLM（video_native → frame_seq 降级链）可用。
+# 厂商清单。type_protocols 只在确凿支持该扩展的厂商上声明：视频输入是 Qwen 系
+# 非标扩展（OpenAI 官方线不支持），未声明 vlm_video 类型的厂商不得挂该映射。
 _PROVIDER_SPECS: tuple[ModelProviderSpec, ...] = (
     ModelProviderSpec(
         provider="openai",
         label="OpenAI",
         protocol="openai",
-        model_types=("llm", "vlm", "embedding", "asr"),
+        model_types=("llm", "vlm_image", "embedding", "asr"),
         base_url="https://api.openai.com/v1",
         doc_link="https://platform.openai.com/api-keys",
         model_placeholder="gpt-4o-mini",
-        type_protocols={"vlm": "openai_video"},
     ),
     ModelProviderSpec(
         provider="anthropic",
         label="Anthropic",
         protocol="anthropic",
-        model_types=("llm", "vlm"),
+        model_types=("llm", "vlm_image"),
         base_url="https://api.anthropic.com",
         doc_link="https://console.anthropic.com/settings/keys",
         model_placeholder="claude-sonnet-4-5",
@@ -102,74 +102,63 @@ _PROVIDER_SPECS: tuple[ModelProviderSpec, ...] = (
         provider="zhipu",
         label="智谱 GLM",
         protocol="openai",
-        model_types=("llm", "vlm", "embedding"),
+        model_types=("llm", "vlm_image", "embedding", "rerank"),
         base_url="https://open.bigmodel.cn/api/paas/v4",
         doc_link="https://open.bigmodel.cn/usercenter/apikeys",
         model_placeholder="glm-4-plus",
-        type_protocols={"vlm": "openai_video"},
+        type_protocols={"rerank": "cohere"},
     ),
     ModelProviderSpec(
         provider="dashscope_bailian",
         label="阿里云百炼",
         protocol="openai",
-        model_types=("llm", "vlm", "embedding"),
+        model_types=("llm", "vlm_image", "vlm_video", "embedding"),
         base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
         doc_link="https://bailian.console.aliyun.com/?apiKey=1",
         model_placeholder="qwen-plus",
-        type_protocols={"vlm": "openai_video"},
+        type_protocols={"vlm_video": "qwen_video"},
     ),
     ModelProviderSpec(
         provider="siliconflow",
         label="SiliconFlow 硅基流动",
         protocol="openai",
-        model_types=("llm", "vlm", "embedding", "rerank"),
+        model_types=("llm", "vlm_image", "embedding", "rerank"),
         base_url="https://api.siliconflow.cn/v1",
         doc_link="https://cloud.siliconflow.cn/account/ak",
         model_placeholder="deepseek-ai/DeepSeek-V3",
-        type_protocols={"vlm": "openai_video"},
+        type_protocols={"rerank": "cohere"},
     ),
     ModelProviderSpec(
         provider="openrouter",
         label="OpenRouter",
         protocol="openai",
-        model_types=("llm", "vlm"),
+        model_types=("llm", "vlm_image"),
         base_url="https://openrouter.ai/api/v1",
         doc_link="https://openrouter.ai/settings/keys",
         model_placeholder="openai/gpt-4o-mini",
-        type_protocols={"vlm": "openai_video"},
     ),
     ModelProviderSpec(
         provider="openai_compatible",
         label="自定义 OpenAI 兼容",
         protocol="openai",
-        model_types=("llm", "vlm", "embedding", "rerank", "asr"),
+        model_types=("llm", "vlm_image", "vlm_video", "embedding", "rerank", "asr"),
         base_url=None,
         base_url_required=True,
         # 无鉴权自建网关（vLLM/LM Studio 裸跑）合法，故不强制 key
         api_key_required=False,
         model_placeholder="网关侧已部署的模型名",
-        type_protocols={"vlm": "openai_video"},
+        type_protocols={"vlm_video": "qwen_video", "rerank": "cohere"},
     ),
     ModelProviderSpec(
         provider="ollama",
         label="Ollama",
         protocol="ollama",
-        model_types=("llm", "vlm", "embedding"),
+        model_types=("llm", "vlm_image", "embedding"),
         base_url="http://localhost:11434",
         base_url_required=True,
         api_key_required=False,
         doc_link="https://ollama.com",
         model_placeholder="llama3.2",
-    ),
-    ModelProviderSpec(
-        provider="transformers_local",
-        label="本地 Transformers",
-        protocol="transformers",
-        model_types=("llm", "embedding", "rerank"),
-        base_url=None,
-        api_key_required=False,
-        doc_link="https://huggingface.co/models",
-        model_placeholder="Qwen/Qwen2.5-7B-Instruct（HuggingFace 模型ID）",
     ),
     # ===== ASR 专属（协议与 LLM 族不通用，单独成厂商） =====
     ModelProviderSpec(

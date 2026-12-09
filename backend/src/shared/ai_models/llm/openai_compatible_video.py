@@ -101,7 +101,7 @@ def is_video_input_rejected(exc: BaseException) -> bool:
 
 
 class OpenAICompatibleVideoLLM(OpenAICompatibleLLM):
-    """OpenAI 兼容视频 LLM 客户端（protocol=openai_video）。
+    """OpenAI 兼容视频 LLM 客户端（protocol=qwen_video）。
 
     在 OpenAICompatibleLLM 基础上扩展两种视频输入；文本与图片消息路径
     继承不变（同一模型配置可服务 S1-S4 全部策略）。

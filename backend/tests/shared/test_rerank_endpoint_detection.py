@@ -21,7 +21,7 @@ pytestmark = pytest.mark.unit
 
 
 def _client(base_url: str, endpoint: str = ""):
-    from novamind.shared.ai_models.rerank.openai_rerank import CompatibleRerankClient
+    from novamind.shared.ai_models.rerank.cohere_rerank import CompatibleRerankClient
 
     return CompatibleRerankClient(
         api_key="sk-test",

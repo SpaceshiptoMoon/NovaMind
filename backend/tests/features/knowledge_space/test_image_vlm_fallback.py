@@ -135,7 +135,7 @@ async def _drive(
     captured: dict = {}
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             captured.setdefault("clients", []).append(model)
             if model == "main-vlm" and main_error is not None:
                 class _C:
@@ -261,7 +261,7 @@ async def test_skip_on_quota_off_reraises(monkeypatch):
     captured: list = []
 
     class _MCS:
-        async def get_vlm_client_by_model(self, user_id, model):
+        async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
             captured.append(model)
 
             class _C:

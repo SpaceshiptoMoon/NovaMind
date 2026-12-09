@@ -24,11 +24,18 @@ describe('parseExtraConfigJson', () => {
 describe('类型展示契约', () => {
   it('五种模型类型标签齐备（与后端白名单同源）', () => {
     expect(Object.keys(MODEL_TYPE_LABELS).sort()).toEqual(
-      ['asr', 'embedding', 'llm', 'rerank', 'vlm'].sort(),
+      ['asr', 'embedding', 'llm', 'rerank', 'vlm_image', 'vlm_video'].sort(),
     )
   })
 
   it('面板展示顺序固定且无遗漏', () => {
-    expect(MODEL_TYPE_ORDER).toEqual(['llm', 'embedding', 'rerank', 'vlm', 'asr'])
+    expect(MODEL_TYPE_ORDER).toEqual([
+      'llm',
+      'embedding',
+      'rerank',
+      'vlm_image',
+      'vlm_video',
+      'asr',
+    ])
   })
 })

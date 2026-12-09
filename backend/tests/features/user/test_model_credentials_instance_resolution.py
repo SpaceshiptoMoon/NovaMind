@@ -1,7 +1,7 @@
 """单元测试：实例绑定行的凭证解析与更新守卫。
 
 验证不变量（正反两用例）：
-1. get_credentials_by_model 实例绑定行：protocol 取行级快照（openai_video，
+1. get_credentials_by_model 实例绑定行：protocol 取行级快照（qwen_video，
    不被实例基础协议 openai 覆盖）、base_url/api_key 取实例、extra_config
    实例级为底模型级覆盖；
 2. 经典内联行（instance_id NULL）：行为与改造前完全一致（不误伤）；
@@ -78,7 +78,7 @@ def _make_instance(extra=None):
     return inst
 
 
-def _make_config(instance_id=None, protocol="openai_video", extra=None, inline_key=None, inline_url=None):
+def _make_config(instance_id=None, protocol="qwen_video", extra=None, inline_key=None, inline_url=None):
     from novamind.features.user.models.user_model_config import UserModelConfig
 
     cfg = UserModelConfig(
@@ -94,17 +94,17 @@ def _make_config(instance_id=None, protocol="openai_video", extra=None, inline_k
 
 class TestBoundRowResolution:
     async def test_bound_row_takes_instance_credentials_and_row_protocol(self, monkeypatch):
-        """正例：绑定行凭据取实例，protocol 保持行级快照（openai_video）。"""
+        """正例：绑定行凭据取实例，protocol 保持行级快照（qwen_video）。"""
         from novamind.shared.utils.crypto import encrypt_api_key_async
 
         inst = _make_instance()
         inst.api_key = await encrypt_api_key_async("sk-instance-plain")
-        cfg = _make_config(instance_id=5, protocol="openai_video")
+        cfg = _make_config(instance_id=5, protocol="qwen_video")
         svc = _make_service(cfg, inst, monkeypatch)
 
         creds = await svc.get_credentials_by_model(10, "vlm", "gpt-4o")
         assert creds is not None
-        assert creds.protocol == "openai_video"  # 行级快照，不是实例的 openai
+        assert creds.protocol == "qwen_video"  # 行级快照，不是实例的 openai
         assert creds.base_url == "https://instance.example.com/v1"
         assert creds.api_key == "sk-instance-plain"  # 实例密文已解密
         assert creds.model == "gpt-4o"
@@ -151,7 +151,7 @@ class TestLegacyRowResolution:
         # 绑定行内联列已清空 → 空凭据显性暴露，而非拿到错误凭据
         assert creds.base_url is None
         assert creds.api_key is None
-        assert creds.protocol == "openai_video"
+        assert creds.protocol == "qwen_video"
 
 
 class TestBoundRowUpdateGuard:

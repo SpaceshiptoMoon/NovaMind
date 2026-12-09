@@ -69,15 +69,15 @@ class ModelConfigBase(_CredentialGuards, BaseModel):
 
     model_type: str = Field(
         ...,
-        description="模型类型: llm/embedding/rerank",
+        description="模型类型: llm/embedding/rerank/vlm_image/vlm_video/asr",
         examples=["llm", "embedding", "rerank"]
     )
     protocol: str = Field(
         ...,
-        description="通信协议: openai/openai_video/anthropic/ollama/transformers",
+        description="通信协议: openai/qwen_video/anthropic/ollama；rerank 类型为 cohere（/rerank schema 定义者）",
         min_length=1,
         max_length=50,
-        examples=["openai", "openai_video", "anthropic"]
+        examples=["openai", "qwen_video", "anthropic"]
     )
     model: str = Field(
         ...,
@@ -120,9 +120,9 @@ class ModelConfigBase(_CredentialGuards, BaseModel):
             归一为小写后的模型类型。
 
         Raises:
-            ValueError: 不在 llm/embedding/rerank/vlm/asr 白名单内。
+            ValueError: 不在 llm/embedding/rerank/vlm_image/vlm_video/asr 白名单内。
         """
-        allowed = {"llm", "embedding", "rerank", "vlm", "asr"}
+        allowed = {"llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr"}
         if v.lower() not in allowed:
             raise ValueError(f"不支持的模型类型: {v}，支持的类型: {allowed}")
         return v.lower()
@@ -181,11 +181,11 @@ class ModelTestRequest(_CredentialGuards, BaseModel):
 
     model_type: str = Field(
         ...,
-        description="模型类型: llm/embedding/rerank"
+        description="模型类型: llm/embedding/rerank/vlm_image/vlm_video/asr"
     )
     protocol: str = Field(
         default="openai",
-        description="通信协议: openai/anthropic/ollama/transformers"
+        description="通信协议: openai/anthropic/ollama"
     )
     model: str = Field(
         ...,
@@ -218,7 +218,7 @@ class ModelTestRequest(_CredentialGuards, BaseModel):
         Raises:
             ValueError: 不在白名单内。
         """
-        allowed = {"llm", "embedding", "rerank", "vlm", "asr"}
+        allowed = {"llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr"}
         if v.lower() not in allowed:
             raise ValueError(f"不支持的模型类型: {v}")
         return v.lower()
@@ -241,7 +241,8 @@ class ModelConfigAvailableModelsResponse(BaseModel):
     llm: list[str] = Field(default_factory=list, description="可用的 LLM 模型名称")
     embedding: list[str] = Field(default_factory=list, description="可用的 Embedding 模型名称")
     rerank: list[str] = Field(default_factory=list, description="可用的 Rerank 模型名称")
-    vlm: list[str] = Field(default_factory=list, description="可用的 VLM 视觉模型名称")
+    vlm_image: list[str] = Field(default_factory=list, description="可用的 VLM 图片理解模型名称")
+    vlm_video: list[str] = Field(default_factory=list, description="可用的 VLM 视频理解模型名称")
     asr: list[str] = Field(default_factory=list, description="可用的 ASR 语音识别模型名称")
 
 
@@ -258,7 +259,8 @@ class AvailableModelsWithInfoResponse(BaseModel):
     llm: list[ModelInfo] = Field(default_factory=list, description="LLM 模型列表")
     embedding: list[ModelInfo] = Field(default_factory=list, description="Embedding 模型列表")
     rerank: list[ModelInfo] = Field(default_factory=list, description="Rerank 模型列表")
-    vlm: list[ModelInfo] = Field(default_factory=list, description="VLM 视觉模型列表")
+    vlm_image: list[ModelInfo] = Field(default_factory=list, description="VLM 图片理解模型列表")
+    vlm_video: list[ModelInfo] = Field(default_factory=list, description="VLM 视频理解模型列表")
     asr: list[ModelInfo] = Field(default_factory=list, description="ASR 语音识别模型列表")
 
 
@@ -362,7 +364,7 @@ class ModelInstanceListResponse(BaseModel):
 class AddInstanceModelRequest(_CredentialGuards, BaseModel):
     """在实例下注册模型请求（凭据从实例取，不允许行内凭据）"""
 
-    model_type: str = Field(..., description="模型类型: llm/embedding/rerank/vlm/asr")
+    model_type: str = Field(..., description="模型类型: llm/embedding/rerank/vlm_image/vlm_video/asr")
     model: str = Field(..., description="模型名称", min_length=1, max_length=100)
     extra_config: dict[str, Any] | None = Field(
         None,
@@ -381,9 +383,9 @@ class AddInstanceModelRequest(_CredentialGuards, BaseModel):
             归一为小写后的模型类型。
 
         Raises:
-            ValueError: 不在 llm/embedding/rerank/vlm/asr 白名单内。
+            ValueError: 不在 llm/embedding/rerank/vlm_image/vlm_video/asr 白名单内。
         """
-        allowed = {"llm", "embedding", "rerank", "vlm", "asr"}
+        allowed = {"llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr"}
         if v.lower() not in allowed:
             raise ValueError(f"不支持的模型类型: {v}，支持的类型: {allowed}")
         return v.lower()
@@ -392,7 +394,7 @@ class AddInstanceModelRequest(_CredentialGuards, BaseModel):
 class SetDefaultModelRequest(BaseModel):
     """设置默认模型请求"""
 
-    model_type: str = Field(..., description="模型类型: llm/embedding/rerank/vlm/asr")
+    model_type: str = Field(..., description="模型类型: llm/embedding/rerank/vlm_image/vlm_video/asr")
 
     @field_validator('model_type')
     @classmethod
@@ -408,7 +410,7 @@ class SetDefaultModelRequest(BaseModel):
         Raises:
             ValueError: 不在白名单内。
         """
-        allowed = {"llm", "embedding", "rerank", "vlm", "asr"}
+        allowed = {"llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr"}
         if v.lower() not in allowed:
             raise ValueError(f"不支持的模型类型: {v}，支持的类型: {allowed}")
         return v.lower()

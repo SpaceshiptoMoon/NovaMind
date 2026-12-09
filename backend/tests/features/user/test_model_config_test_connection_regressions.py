@@ -247,7 +247,7 @@ async def test_test_llm_nonempty_content_passes(monkeypatch):
 
 def test_rerank_compatible_mode_uses_reranks_endpoint():
     """反例：用户误抄 compatible-mode 的 rerank 配置应走 /reranks，非原生 404 端点。"""
-    from novamind.shared.ai_models.rerank.openai_rerank import CompatibleRerankClient
+    from novamind.shared.ai_models.rerank.cohere_rerank import CompatibleRerankClient
 
     c = CompatibleRerankClient(
         api_key="sk-test",
@@ -260,7 +260,7 @@ def test_rerank_compatible_mode_uses_reranks_endpoint():
 
 def test_rerank_native_still_detected():
     """正例边界：真原生 URL（services，无 compatible 路径）仍走嵌套端点。"""
-    from novamind.shared.ai_models.rerank.openai_rerank import CompatibleRerankClient
+    from novamind.shared.ai_models.rerank.cohere_rerank import CompatibleRerankClient
 
     c = CompatibleRerankClient(
         api_key="sk-test",

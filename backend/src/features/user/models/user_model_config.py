@@ -7,13 +7,14 @@ from sqlalchemy import JSON, BigInteger, Boolean, Column, ForeignKey, Index, Int
 
 
 class ModelType(IntEnum):
-    """模型类型枚举"""
-    LLM = 1                  # 大语言模型
+    """模型类型枚举（vlm 按输入模态拆分：图片流/视频流各自选型，互不混用）"""
+    LLM = 1                  # 大语言模型（纯文本）
     EMBEDDING = 2            # 向量化模型
     RERANK = 3               # 重排序模型
-    VLM = 4                  # 视觉语言模型
+    VLM_IMAGE = 4            # 视觉语言模型——图片理解（历史上 VLM=4 的多数行属此 semantics）
     # 5 已废弃（原 MULTIMODAL_EMBEDDING），保留编号不重用避免数据库冲突
     ASR = 6                  # 语音识别模型（Whisper等）
+    VLM_VIDEO = 7            # 视觉语言模型——视频理解（协议须 qwen_video；存量 4+qwen_video 行由启动迁移重分类）
 
 
 class UserModelConfig(BaseModel):
@@ -37,8 +38,8 @@ class UserModelConfig(BaseModel):
     )
 
     # ========== 模型配置 ==========
-    model_type = Column(Integer, nullable=False, comment="模型类型: 1-LLM, 2-Embedding, 3-Rerank, 4-VLM, 6-ASR")
-    protocol = Column(String(50), nullable=False, default="openai", comment="通信协议: openai/anthropic/ollama/transformers（实例绑定行以实例为准，本列为历史快照）")
+    model_type = Column(Integer, nullable=False, comment="模型类型: 1-LLM, 2-Embedding, 3-Rerank, 4-VLM图片, 6-ASR, 7-VLM视频（存量 4+qwen_video 行由启动迁移重分类为 7）")
+    protocol = Column(String(50), nullable=False, default="openai", comment="通信协议: openai/qwen_video/anthropic/ollama/local/dashscope（rerank 为 cohere；实例绑定行以实例为准，本列为历史快照）")
     model = Column(String(100), nullable=False, comment="模型名称（如 gpt-4o、embedding-3）")
     base_url = Column(String(500), nullable=True, comment="API Base URL（经典内联凭据行使用；实例绑定行为空）")
     api_key = Column(String(500), nullable=True, comment="API Key（加密存储；经典内联凭据行使用，实例绑定行为空）")

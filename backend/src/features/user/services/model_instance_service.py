@@ -334,7 +334,7 @@ class ModelInstanceService:
         if data.model_type not in spec.model_types:
             raise ModelProviderTypeMismatchError(provider=spec.provider, model_type=data.model_type)
 
-        # 协议按类型解析（type_protocols 覆盖，如 OpenAI 系 vlm → openai_video），
+        # 协议按类型解析（type_protocols 覆盖，如 OpenAI 系 vlm → qwen_video），
         # 行级快照落库；凭据用实例明文仅做验证，不落模型行
         protocol = spec.resolve_protocol(data.model_type)
         api_key = (

@@ -12,17 +12,16 @@ from novamind.shared.ai_models.llm.openai_compatible_video import (
     VideoInputNotSupportedError,
 )
 from novamind.shared.ai_models.llm.quirks import LLMQuirks, resolve_quirks
-from novamind.shared.ai_models.llm.transformers_llm import TransformersLLM
 
 AnthropicLLM._FACTORY_PROTOCOL = "anthropic"
 OllamaLLM._FACTORY_PROTOCOL = "ollama"
 OpenAICompatibleLLM._FACTORY_PROTOCOL = "openai"
-OpenAICompatibleVideoLLM._FACTORY_PROTOCOL = "openai_video"
-TransformersLLM._FACTORY_PROTOCOL = "transformers"
 
+# 注意：qwen_video（含视频输入的超集客户端）归 vlm 工厂注册表——vlm 与 llm
+# 分线维护，llm 线不再受理该协议键（传 qwen_video 到本工厂会显式报错）
 _LLM_REGISTRY: dict[str, type[BaseLLM]] = {
     cls._FACTORY_PROTOCOL: cls  # type: ignore[attr-defined]
-    for cls in (OpenAICompatibleLLM, OpenAICompatibleVideoLLM, AnthropicLLM, OllamaLLM, TransformersLLM)
+    for cls in (OpenAICompatibleLLM, AnthropicLLM, OllamaLLM)
 }
 
 
@@ -41,7 +40,7 @@ def create_llm_client(
     根据 protocol 从注册表创建对应的 LLM 客户端
 
     Args:
-        protocol: 协议类型 (openai / anthropic / ollama / transformers)
+        protocol: 协议类型 (openai / qwen_video / anthropic / ollama)
         api_key: API 密钥
         base_url: API 基础 URL
         model_name: 模型名称
@@ -73,8 +72,8 @@ def create_llm_client(
     if cls is None:
         raise ValueError(f"不支持的 LLM 协议: {protocol}")
     client = cls(**common_kwargs, **kwargs)
-    # 兜底补设 quirks：Ollama/Transformers 构造器不透传 quirks（**kwargs 吞掉），
-    # 用户 extra_config 声明（stream_only/supports_tools 等）在这两个协议上会
+    # 兜底补设 quirks：Ollama 构造器不透传 quirks（**kwargs 吞掉），
+    # 用户 extra_config 声明（stream_only/supports_tools 等）在 Ollama 上会
     # 静默失效；已自行设置实例属性的类（OpenAI/Anthropic）不覆盖。
     if quirks is not None and not hasattr(client, "quirks"):
         client.quirks = quirks
@@ -88,7 +87,6 @@ __all__ = [
     "VideoInputNotSupportedError",
     "AnthropicLLM",
     "OllamaLLM",
-    "TransformersLLM",
     "LLMQuirks",
     "LLMCapabilities",
     "resolve_quirks",

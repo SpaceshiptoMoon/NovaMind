@@ -1024,7 +1024,8 @@ async function fetchConfig() {
     stats.value = config.stats
     embeddingModels.value = modelData.embedding || []
     llmModels.value = modelData.llm || []
-    vlmModels.value = modelData.vlm || []
+    // VLM 通用下拉：图片池 + 视频池合并（图片流解析在服务端有视频池回落）
+    vlmModels.value = [...(modelData.vlm_image || []), ...(modelData.vlm_video || [])]
     asrModels.value = modelData.asr || []
 
     // 填充基本信息

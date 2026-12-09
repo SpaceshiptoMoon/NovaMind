@@ -1,21 +1,30 @@
 /**
  * 模型管理页的展示辅助：模型类型标签与扩展配置 JSON 解析。
- * 类型清单与后端 ModelType 白名单同源（llm/embedding/rerank/vlm/asr）。
+ * 类型清单与后端 ModelType 白名单同源（llm/embedding/rerank/vlm_image/vlm_video/asr，
+ * vlm 按输入模态拆分：图片流 / 视频流）。
  */
 import { ElMessage } from 'element-plus'
 import type { ModelType } from '@/api/types'
 
 /** 模型类型的中文展示标签（默认模型面板/表格/表单共用） */
 export const MODEL_TYPE_LABELS: Record<ModelType, string> = {
-  llm: 'LLM',
+  llm: 'LLM 文本',
   embedding: 'Embedding',
   rerank: 'Rerank',
-  vlm: 'VLM 视觉',
+  vlm_image: 'VLM 图片',
+  vlm_video: 'VLM 视频',
   asr: 'ASR 语音',
 }
 
 /** 默认模型面板的固定展示顺序 */
-export const MODEL_TYPE_ORDER: ModelType[] = ['llm', 'embedding', 'rerank', 'vlm', 'asr']
+export const MODEL_TYPE_ORDER: ModelType[] = [
+  'llm',
+  'embedding',
+  'rerank',
+  'vlm_image',
+  'vlm_video',
+  'asr',
+]
 
 /** 经典配置伪厂商键（回填后仍内联持凭据的存量行分组；目录键均为小写下划线风格，不会冲突） */
 export const LEGACY_PROVIDER_KEY = '__legacy__'

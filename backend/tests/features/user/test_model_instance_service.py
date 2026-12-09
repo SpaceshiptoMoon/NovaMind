@@ -6,7 +6,7 @@
 - list_instances：实例 eager 携带模型行 + 密钥脱敏 + 目录 label 回显
 - update_instance：api_key 留空不洗密文 + 变更后实例下模型客户端缓存全清
 - delete_instance：有绑定模型 409 冲突携清单 / 空实例可删
-- add_model：目录类型白名单拒绝 / type_protocols 协议解析（vlm→openai_video）
+- add_model：目录类型白名单拒绝 / type_protocols 协议解析（vlm→qwen_video）
   正确传给配置服务并绑定实例
 
 沿用 fake-repo / 桩模式，不走真实 DB 与网络
@@ -334,18 +334,30 @@ class TestAddModel:
         with pytest.raises(ModelProviderTypeMismatchError):
             await svc.add_model(10, 1, AddInstanceModelRequest(model_type="embedding", model="x"))
 
-    async def test_vlm_resolves_openai_video_protocol(self, monkeypatch):
-        """正例：OpenAI 实例下注册 vlm → 协议解析为 openai_video 并绑定实例。"""
+    async def test_vlm_resolves_qwen_video_protocol(self, monkeypatch):
+        """正例：百炼实例下注册 vlm_video → 协议解析为 qwen_video 并绑定实例。"""
+        recording = _RecordingConfigService()
+        inst = _make_instance(provider="dashscope_bailian")
+        svc = _make_service(monkeypatch, instances=[inst], recording=recording)
+        from novamind.features.user.schemas.model_config_schema import AddInstanceModelRequest
+
+        await svc.add_model(10, 1, AddInstanceModelRequest(model_type="vlm_video", model="qwen-vl-max"))
+        call = recording.calls[0]
+        assert call["data"].protocol == "qwen_video"
+        assert call["instance_id"] == 1
+        assert call["data"].model_type == "vlm_video"
+
+    async def test_vlm_image_uses_base_protocol(self, monkeypatch):
+        """正例：OpenAI 实例下注册 vlm_image → 走厂商主协议 openai（图片无需视频扩展）。"""
         recording = _RecordingConfigService()
         inst = _make_instance(provider="openai")
         svc = _make_service(monkeypatch, instances=[inst], recording=recording)
         from novamind.features.user.schemas.model_config_schema import AddInstanceModelRequest
 
-        await svc.add_model(10, 1, AddInstanceModelRequest(model_type="vlm", model="gpt-4o"))
+        await svc.add_model(10, 1, AddInstanceModelRequest(model_type="vlm_image", model="gpt-4o"))
         call = recording.calls[0]
-        assert call["data"].protocol == "openai_video"
-        assert call["instance_id"] == 1
-        assert call["data"].model_type == "vlm"
+        assert call["data"].protocol == "openai"
+        assert call["data"].model_type == "vlm_image"
 
     async def test_llm_uses_base_protocol(self, monkeypatch):
         """正例（不误伤）：OpenAI 实例下注册 llm → 保持 openai 协议。"""

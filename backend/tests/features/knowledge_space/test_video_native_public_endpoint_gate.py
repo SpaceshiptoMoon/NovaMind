@@ -56,7 +56,7 @@ class _FakeMinio:
 
 
 class _VideoVlmClient:
-    """同时具备 openai_video 两种入口的 VLM 客户端桩（具体调用被上层函数桩拦截）。"""
+    """同时具备 qwen_video 两种入口的 VLM 客户端桩（具体调用被上层函数桩拦截）。"""
 
     async def generate_text_from_video_url(self, *a, **k):
         raise AssertionError("不应直接到达客户端")
@@ -142,7 +142,7 @@ def _patch_common(monkeypatch, *, minio: _FakeMinio, fallback: bool | None, call
 
 
 class _MCS:
-    async def get_vlm_client_by_model(self, user_id, model):
+    async def get_vlm_client_by_model(self, user_id, model, model_type="vlm_image"):
         return _VideoVlmClient()
 
 
