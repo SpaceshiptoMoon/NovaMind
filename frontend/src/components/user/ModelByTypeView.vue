@@ -1,20 +1,39 @@
 <template>
   <div class="by-type-view">
-    <!-- 按数据类型聚合的主视图：类型 → 支持协议 → 绑定的模型配置 -->
-    <section v-for="t in MODEL_TYPE_ORDER" :key="t" class="type-block">
+    <!-- 类型分类切换：点胶囊切换对应页面 -->
+    <div class="type-nav" role="tablist">
+      <button
+        v-for="t in MODEL_TYPE_ORDER"
+        :key="t"
+        type="button"
+        role="tab"
+        class="type-pill"
+        :class="{ 'is-active': selectedType === t }"
+        :aria-selected="selectedType === t"
+        @click="selectedType = t"
+      >
+        {{ MODEL_TYPE_LABELS[t] }}
+        <span v-if="boundCount(t) > 0" class="pill-count">{{ boundCount(t) }}</span>
+      </button>
+    </div>
+
+    <!-- 选中类型的页面：支持协议 → 绑定的模型配置 -->
+    <section class="type-block">
       <div class="block-head">
         <div class="head-left">
-          <h3>{{ MODEL_TYPE_LABELS[t] }}</h3>
+          <h3>{{ MODEL_TYPE_LABELS[selectedType] }}</h3>
+          <p class="block-hint">{{ MODEL_TYPE_HINTS[selectedType] }}</p>
           <div class="protocol-chips">
+            <span class="chips-label">支持协议</span>
             <el-tag
-              v-for="proto in supportedProtocols(t)"
+              v-for="proto in supportedProtocols(selectedType)"
               :key="proto"
               size="small"
               effect="plain"
               class="proto-chip"
               >{{ proto }}</el-tag
             >
-            <span v-if="supportedProtocols(t).length === 0" class="no-protocol">
+            <span v-if="supportedProtocols(selectedType).length === 0" class="no-protocol">
               目录中暂无厂商支持该类型
             </span>
           </div>
@@ -22,13 +41,13 @@
         <el-button
           type="primary"
           size="small"
-          :disabled="supportedProtocols(t).length === 0"
-          @click="emit('bind', t)"
+          :disabled="supportedProtocols(selectedType).length === 0"
+          @click="emit('bind', selectedType)"
           >+ 绑定模型配置</el-button
         >
       </div>
 
-      <el-table :data="rowsForType(t)" size="small" class="rows-table">
+      <el-table :data="rowsForType(selectedType)" size="small" class="rows-table">
         <el-table-column prop="model" label="模型" min-width="200" show-overflow-tooltip>
           <template #default="{ row }: { row: ModelConfig }">
             <span class="mono-text">{{ row.model }}</span>
@@ -76,7 +95,9 @@
           </template>
         </el-table-column>
         <template #empty>
-          <span class="empty-rows">尚未绑定模型配置</span>
+          <span class="empty-rows">
+            尚未绑定模型配置——点右上「+ 绑定模型配置」按协议注册
+          </span>
         </template>
       </el-table>
     </section>
@@ -85,20 +106,19 @@
 
 <script setup lang="ts">
 /**
- * 按数据类型聚合的主视图：数据类型 → 支持协议 → 绑定的模型配置。
- *
- * 每类型一个区块：头部聚合目录中能承接该类型的协议（type_protocols 解析后
- * 去重），主体跨实例聚合该类型全部模型行（含经典内联行），行为全部上抛
- * 父层（测试/编辑/设默认/删除/绑定）。「+ 绑定模型配置」打开向导并预选类型。
+ * 按数据类型聚合的主视图：顶部类型分类胶囊切换页面，单类型页内
+ * 展示 支持协议 → 绑定的模型配置（跨实例聚合，含经典内联行）。
+ * 「+ 绑定模型配置」打开向导并预选类型；行为全部上抛父层。
  */
+import { ref } from 'vue'
 import { MoreFilled } from '@element-plus/icons-vue'
 import type { ModelConfig, ModelInstance, ModelType } from '@/api/types'
-import { MODEL_TYPE_LABELS, MODEL_TYPE_ORDER } from './modelDisplay'
+import { MODEL_TYPE_HINTS, MODEL_TYPE_LABELS, MODEL_TYPE_ORDER } from './modelDisplay'
 
 const props = defineProps<{
   providers: { model_types: ModelType[]; type_protocols: Partial<Record<ModelType, string>>; protocol: string }[]
   instances: ModelInstance[]
-  /** 经典配置（内联凭据行），按类型并入区块 */
+  /** 经典配置（内联凭据行），按类型并入页面 */
   legacyConfigs: ModelConfig[]
   /** 实例 id → 展示名（label / name） */
   instanceNames: Record<number, string>
@@ -112,6 +132,20 @@ const emit = defineEmits<{
   'set-default': [config: ModelConfig]
 }>()
 
+const selectedType = ref<ModelType>('llm')
+
+function rowsForType(t: ModelType): ModelConfig[] {
+  const rows = [
+    ...props.instances.flatMap((i) => i.models),
+    ...props.legacyConfigs,
+  ]
+  return rows.filter((m) => m.model_type === t)
+}
+
+function boundCount(t: ModelType): number {
+  return rowsForType(t).length
+}
+
 /** 该类型支持的协议集合（承接厂商按 type_protocols 解析后去重，保持目录顺序） */
 function supportedProtocols(t: ModelType): string[] {
   const seen = new Set<string>()
@@ -120,15 +154,6 @@ function supportedProtocols(t: ModelType): string[] {
     seen.add(p.type_protocols?.[t] ?? p.protocol)
   }
   return [...seen]
-}
-
-/** 该类型下绑定的全部模型行（实例行 + 经典内联行） */
-function rowsForType(t: ModelType): ModelConfig[] {
-  const rows = [
-    ...props.instances.flatMap((i) => i.models),
-    ...props.legacyConfigs,
-  ]
-  return rows.filter((m) => m.model_type === t)
 }
 
 function ownerLabel(row: ModelConfig): string {
@@ -144,12 +169,48 @@ function handleRowCommand(cmd: string, row: ModelConfig) {
 </script>
 
 <style scoped>
-.by-type-view {
+/* ===== 类型分类胶囊 ===== */
+.type-nav {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
 }
 
+.type-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-card);
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  transition: border-color var(--transition-fast), background var(--transition-fast),
+    color var(--transition-fast);
+}
+
+.type-pill:hover {
+  border-color: var(--color-primary);
+  color: var(--color-text);
+}
+
+.type-pill.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-subtle, var(--color-bg-card));
+  color: var(--color-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.pill-count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+/* ===== 类型页面 ===== */
 .type-block {
   background: var(--color-bg-card);
   border: 1px solid var(--color-border);
@@ -171,11 +232,23 @@ function handleRowCommand(cmd: string, row: ModelConfig) {
   font-size: var(--text-md);
 }
 
+.block-hint {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-faint);
+}
+
 .protocol-chips {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
   align-items: center;
+}
+
+.chips-label {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  margin-right: var(--space-1);
 }
 
 .proto-chip {
