@@ -44,6 +44,91 @@ export const MODEL_TYPE_HINTS: Record<ModelType, string> = {
   asr: '音频转写（本地 Whisper 或云端 API）',
 }
 
+// ===== 协议优先注册（厂商目录不进 UI，用户只认协议） =====
+
+/** 协议选项：label/desc 给用户看；providerKey 是后端目录键（新建实例静默映射用）；
+ *  instanceProtocol 匹配已有实例的 protocol 值（实例主协议） */
+export interface ProtocolOption {
+  key: string
+  label: string
+  desc: string
+  providerKey: string
+  instanceProtocol: string
+}
+
+export const PROTOCOL_OPTIONS: Record<string, ProtocolOption> = {
+  openai: {
+    key: 'openai',
+    label: 'OpenAI 兼容',
+    desc: '任意 OpenAI 兼容端点（官方/云厂商/中转/vLLM），填 Base URL + Key',
+    providerKey: 'openai_compatible',
+    instanceProtocol: 'openai',
+  },
+  anthropic: {
+    key: 'anthropic',
+    label: 'Anthropic',
+    desc: 'Anthropic 官方或兼容网关',
+    providerKey: 'anthropic',
+    instanceProtocol: 'anthropic',
+  },
+  ollama: {
+    key: 'ollama',
+    label: 'Ollama',
+    desc: '本地 Ollama（默认 http://localhost:11434，无需 Key）',
+    providerKey: 'ollama',
+    instanceProtocol: 'ollama',
+  },
+  qwen_video: {
+    key: 'qwen_video',
+    label: 'Qwen 视频扩展',
+    desc: '视频帧/URL 输入，仅 Qwen 兼容端点（百炼/vLLM）支持',
+    providerKey: 'openai_compatible',
+    instanceProtocol: 'openai',
+  },
+  cohere: {
+    key: 'cohere',
+    label: 'Rerank 标准接口',
+    desc: '/rerank 事实标准（Cohere schema），Cohere/硅基/智谱/Jina/vLLM 通用',
+    providerKey: 'openai_compatible',
+    instanceProtocol: 'openai',
+  },
+  'asr-local': {
+    key: 'asr-local',
+    label: '本地 Whisper',
+    desc: 'faster-whisper 本地转写，无需任何 API 配置',
+    providerKey: 'asr_local_whisper',
+    instanceProtocol: 'local',
+  },
+  'asr-openai': {
+    key: 'asr-openai',
+    label: 'Whisper API',
+    desc: 'OpenAI 兼容转写端点（官方/Groq/硅基等）',
+    providerKey: 'asr_openai_whisper',
+    instanceProtocol: 'openai',
+  },
+  'asr-dashscope': {
+    key: 'asr-dashscope',
+    label: '阿里 Paraformer',
+    desc: 'DashScope 语音识别（paraformer 系）',
+    providerKey: 'asr_dashscope_paraformer',
+    instanceProtocol: 'dashscope',
+  },
+}
+
+/** 每个数据类型支持的协议选项（与后端工厂注册表/目录白名单对齐） */
+export const PROTOCOLS_BY_TYPE: Record<ModelType, ProtocolOption[]> = {
+  llm: [PROTOCOL_OPTIONS.openai!, PROTOCOL_OPTIONS.anthropic!, PROTOCOL_OPTIONS.ollama!,],
+  vlm_image: [PROTOCOL_OPTIONS.openai!, PROTOCOL_OPTIONS.anthropic!, PROTOCOL_OPTIONS.ollama!,],
+  vlm_video: [PROTOCOL_OPTIONS.qwen_video!,],
+  embedding: [PROTOCOL_OPTIONS.openai!, PROTOCOL_OPTIONS.ollama!,],
+  rerank: [PROTOCOL_OPTIONS.cohere!,],
+  asr: [
+    PROTOCOL_OPTIONS['asr-local']!,
+    PROTOCOL_OPTIONS['asr-openai']!,
+    PROTOCOL_OPTIONS['asr-dashscope']!,
+  ],
+}
+
 /** 经典配置伪厂商键（回填后仍内联持凭据的存量行分组；目录键均为小写下划线风格，不会冲突） */
 export const LEGACY_PROVIDER_KEY = '__legacy__'
 

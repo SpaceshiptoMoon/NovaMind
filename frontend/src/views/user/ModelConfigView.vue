@@ -4,7 +4,7 @@
       <div>
         <p class="eyebrow">Model Settings</p>
         <h2>模型管理</h2>
-        <p class="desc">按厂商注册模型：先建实例（API Key/Base URL），再按类型添加模型——文本/图片/视频能力注册时显式声明</p>
+        <p class="desc">按数据类型注册模型：选协议（OpenAI 兼容/Anthropic/Ollama/Qwen 视频等）→ 填端点凭据 → 绑定模型</p>
       </div>
       <div class="header-actions">
         <el-button type="primary" @click="openWizardForType(null)">+ 添加模型</el-button>
@@ -23,11 +23,11 @@
       <el-tab-pane label="搜索引擎" name="search" />
     </el-tabs>
 
-    <!-- 模型服务：按类型（主视图）/ 按厂商管理 -->
+    <!-- 模型服务：按类型（主视图）/ 实例管理 -->
     <template v-if="activeTab === 'models'">
       <el-radio-group v-model="modelsSubView" size="small" class="sub-view-switch">
         <el-radio-button value="by-type">按类型</el-radio-button>
-        <el-radio-button value="by-provider">按厂商管理</el-radio-button>
+        <el-radio-button value="instances">实例管理</el-radio-button>
       </el-radio-group>
 
       <ModelByTypeView
@@ -43,115 +43,30 @@
         @set-default="handleSetDefaultRow"
       />
 
-      <div v-else class="provider-layout">
-        <ModelProviderSidebar
-          :providers="providers"
-          :selected="selectedKey"
-          :legacy-count="legacyConfigs.length"
-          @select="handleSelect"
-        />
-
-        <section class="provider-detail" v-loading="loading">
-          <!-- 经典配置兜底：回填跳过的内联凭据行（只增不减，新注册请走厂商） -->
-          <template v-if="selectedKey === LEGACY_PROVIDER_KEY">
-            <div class="detail-head">
-              <div>
-                <h3>经典配置</h3>
-                <p class="detail-desc">
-                  存量内联凭据行（迁移跳过的部分）；新模型请从左侧厂商进入注册。
-                </p>
-              </div>
-            </div>
-            <div class="section-card">
-              <el-table :data="legacyConfigs" size="default">
-                <el-table-column prop="model" label="模型名称" min-width="180" show-overflow-tooltip>
-                  <template #default="{ row }: { row: ModelConfig }">
-                    <span class="mono-text">{{ row.model }}</span>
-                  </template>
-                </el-table-column>
-                <el-table-column prop="protocol" label="协议" width="120">
-                  <template #default="{ row }: { row: ModelConfig }">
-                    <el-tag size="small" effect="plain">{{ row.protocol }}</el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column prop="base_url" label="Base URL" min-width="220" show-overflow-tooltip>
-                  <template #default="{ row }: { row: ModelConfig }">
-                    <span class="mono-text text-muted">{{ row.base_url || '-' }}</span>
-                  </template>
-                </el-table-column>
-                <el-table-column label="操作" width="220" fixed="right">
-                  <template #default="{ row }: { row: ModelConfig }">
-                    <el-button link type="primary" size="small" @click="openLegacyEdit(row)"
-                      >编辑</el-button
-                    >
-                    <el-button link type="danger" size="small" @click="handleDeleteModel(row)"
-                      >删除</el-button
-                    >
-                  </template>
-                </el-table-column>
-                <template #empty>没有经典配置（存量已全部迁移为实例结构）</template>
-              </el-table>
-            </div>
-          </template>
-
-          <!-- 厂商详情：实例卡片栈 -->
-          <template v-else-if="selectedProvider">
-            <div class="detail-head">
-              <div class="detail-title">
-                <span class="provider-avatar large">{{ avatarLetter(selectedProvider.label) }}</span>
-                <div>
-                  <h3>{{ selectedProvider.label }}</h3>
-                  <p class="detail-desc">
-                    <span>{{ providerInstances.length }} 个实例</span>
-                    <a
-                      v-if="selectedProvider.doc_link"
-                      :href="selectedProvider.doc_link"
-                      target="_blank"
-                      rel="noopener"
-                      class="doc-link"
-                      >文档 / 获取 API Key ↗</a
-                    >
-                  </p>
-                  <div class="capability-chips">
-                    <el-tag
-                      v-for="t in selectedProvider.model_types"
-                      :key="t"
-                      size="small"
-                      effect="plain"
-                      class="cap-chip"
-                      >{{ MODEL_TYPE_LABELS[t] }}</el-tag
-                    >
-                  </div>
-                </div>
-              </div>
-              <el-button type="primary" @click="openCreateInstance">新建实例</el-button>
-            </div>
-
-            <template v-if="providerInstances.length > 0">
-              <ModelInstanceCard
-                v-for="inst in providerInstances"
-                :key="inst.id"
-                :instance="inst"
-                :provider="selectedProvider"
-                @edit="openEditInstance"
-                @delete="handleDeleteInstance"
-                @add-model="handleAddModel"
-                @test-model="handleTestSavedModel"
-                @edit-model="openModelEdit"
-                @delete-model="handleDeleteModel"
-                @set-default="handleSetDefaultRow"
-              />
-            </template>
-            <div v-else class="empty-state">
-              <p>该厂商还没有实例。一个实例 = 一份 API Key/Base URL，其下可挂多个模型。</p>
-              <el-button type="primary" @click="openCreateInstance">创建第一个实例</el-button>
-            </div>
-          </template>
-
-          <div v-else class="empty-state">
-            <p>从左侧选择一个厂商查看/管理实例</p>
-          </div>
-        </section>
+      <!-- 实例管理：全部接入端点平铺（编辑凭据/Base URL、管理其下模型） -->
+      <div v-else class="instance-manage" v-loading="loading">
+        <p class="manage-desc">
+          全部接入端点（按协议归组展示于「按类型」视图）；编辑 Key/Base URL 后其下模型缓存自动失效。
+        </p>
+        <template v-if="instances.length > 0">
+          <ModelInstanceCard
+            v-for="inst in instances"
+            :key="inst.id"
+            :instance="inst"
+            :provider="providerByKey[inst.provider] ?? null"
+            @edit="openEditInstance"
+            @delete="handleDeleteInstance"
+            @add-model="handleAddModel"
+            @test-model="handleTestSavedModel"
+            @edit-model="openModelEdit"
+            @delete-model="handleDeleteModel"
+            @set-default="handleSetDefaultRow"
+          />
+        </template>
+        <div v-else class="empty-state">
+          <p>还没有接入端点——用「+ 添加模型」向导创建</p>
+          <el-button type="primary" @click="openWizardForType(null)">+ 添加模型</el-button>
+        </div>
       </div>
     </template>
 
@@ -161,8 +76,8 @@
     <!-- 新建实例对话框：目录预设驱动（协议从目录固化，前端不选协议） -->
     <el-dialog v-model="instanceDialogVisible" :title="instanceDialogTitle" width="560px" destroy-on-close>
       <el-form ref="instanceFormRef" :model="instanceForm" :rules="instanceFormRules" label-width="100px">
-        <el-form-item label="厂商">
-          <el-input :value="instanceTargetProvider?.label || instanceForm.provider" disabled />
+        <el-form-item label="接入协议">
+          <el-input :value="editingInstanceProtocol" disabled />
         </el-form-item>
         <el-form-item label="实例名称" prop="name">
           <el-input v-model="instanceForm.name" placeholder="如 主账号 / 备用 / 高并发" />
@@ -295,14 +210,12 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { userApi } from '@/api/user'
 import {
-  LEGACY_PROVIDER_KEY,
   MODEL_TYPE_HINTS,
   MODEL_TYPE_GROUPS,
   MODEL_TYPE_LABELS,
   parseExtraConfigJson,
 } from '@/components/user'
 import ModelDefaultPanel from '@/components/user/ModelDefaultPanel.vue'
-import ModelProviderSidebar from '@/components/user/ModelProviderSidebar.vue'
 import ModelInstanceCard from '@/components/user/ModelInstanceCard.vue'
 import ModelAddWizard from '@/components/user/ModelAddWizard.vue'
 import ModelByTypeView from '@/components/user/ModelByTypeView.vue'
@@ -318,8 +231,8 @@ import type {
 type TabName = 'models' | 'search'
 const activeTab = ref<TabName>('models')
 
-/** 模型服务子视图：按类型（主，类型→协议→绑定配置）/ 按厂商（三层管理视图） */
-const modelsSubView = ref<'by-type' | 'by-provider'>('by-type')
+/** 模型服务子视图：按类型（主，类型→协议→绑定配置）/ 实例管理（端点平铺） */
+const modelsSubView = ref<'by-type' | 'instances'>('by-type')
 
 /** 添加模型向导（类型×协议驱动的主注册入口） */
 const wizardVisible = ref(false)
@@ -354,43 +267,21 @@ async function fetchAll() {
     providers.value = providerResp.items
     instances.value = instanceResp.items
     legacyConfigs.value = configResp.items.filter((c) => c.instance_id == null)
-    ensureSelection()
   } finally {
     loading.value = false
   }
 }
 
-// ===================== 侧栏选择 =====================
-
-/** 当前选中：厂商键 / LEGACY_PROVIDER_KEY / null（未选） */
-const selectedKey = ref<string | null>(null)
-
-const selectedProvider = computed<ModelProviderInfo | null>(
-  () => providers.value.find((p) => p.provider === selectedKey.value) ?? null,
+/** 目录键 → 目录条目（实例管理卡片取类型白名单/placeholder 用；目录不进 UI 仅作数据源） */
+const providerByKey = computed<Record<string, ModelProviderInfo>>(() =>
+  Object.fromEntries(providers.value.map((p) => [p.provider, p])),
 )
 
-const providerInstances = computed<ModelInstance[]>(() =>
-  instances.value.filter((i) => i.provider === selectedKey.value),
-)
-
-function ensureSelection() {
-  if (selectedKey.value === LEGACY_PROVIDER_KEY && legacyConfigs.value.length === 0) {
-    selectedKey.value = null
-  }
-  if (selectedKey.value && (selectedProvider.value || selectedKey.value === LEGACY_PROVIDER_KEY)) {
-    return
-  }
-  const firstConfigured = providers.value.find((p) => p.has_instance)
-  selectedKey.value = firstConfigured?.provider ?? providers.value[0]?.provider ?? null
-}
-
-function handleSelect(key: string | null) {
-  selectedKey.value = key
-}
-
-function avatarLetter(label: string): string {
-  return (label.trim()[0] || '?').toUpperCase()
-}
+/** 编辑中的实例主协议（对话框只读展示，无厂商概念） */
+const editingInstanceProtocol = computed(() => {
+  const inst = instances.value.find((i) => i.id === editingInstanceId.value)
+  return inst?.protocol ?? '-'
+})
 
 // ===================== 实例 创建/编辑 =====================
 
@@ -436,21 +327,6 @@ const instanceFormRules = computed<FormRules>(() => ({
     ? [{ required: true, message: '请输入 API Key', trigger: 'blur' }]
     : [],
 }))
-
-function openCreateInstance() {
-  if (!selectedProvider.value) return
-  isEditingInstance.value = false
-  editingInstanceId.value = null
-  instanceForm.value = {
-    provider: selectedProvider.value.provider,
-    name: '',
-    base_url: selectedProvider.value.base_url || '',
-    api_key: '',
-  }
-  instanceExtraStr.value = ''
-  verifyForm.value = { model_type: '', model: '' }
-  instanceDialogVisible.value = true
-}
 
 function openEditInstance(inst: ModelInstance) {
   isEditingInstance.value = true
@@ -628,11 +504,6 @@ function openModelEdit(row: ModelConfig) {
   modelDialogVisible.value = true
 }
 
-/** 经典配置行编辑（内联凭据仍在此行，可改 base_url/api_key）。 */
-function openLegacyEdit(row: ModelConfig) {
-  openModelEdit(row)
-}
-
 async function handleSubmitModelEdit() {
   await modelFormRef.value?.validate()
   if (!editingModel.value) return
@@ -754,95 +625,17 @@ onMounted(() => {
   margin-bottom: var(--space-4);
 }
 
-/* ===== 厂商布局：左 260px 侧栏 + 右详情 ===== */
-.provider-layout {
+/* ===== 实例管理：端点平铺 ===== */
+.instance-manage {
   display: flex;
+  flex-direction: column;
   gap: var(--space-4);
-  align-items: flex-start;
 }
 
-.provider-detail {
-  flex: 1;
-  min-width: 0;
-}
-
-.detail-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  margin-bottom: var(--space-4);
-}
-
-.detail-title {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.detail-head h3 {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-lg, 18px);
-}
-
-.detail-desc {
+.manage-desc {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--color-text-muted);
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-}
-
-/* 厂商支持类型能力徽标（目录白名单可视化） */
-.capability-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin-top: var(--space-1);
-}
-
-.cap-chip {
-  font-size: 11px;
-}
-
-.doc-link {
-  color: var(--color-primary);
-  text-decoration: none;
-  font-size: var(--text-sm);
-}
-
-.doc-link:hover {
-  text-decoration: underline;
-}
-
-.provider-avatar {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-card, #f4f5f7);
-  border: 1px solid var(--color-border);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  font-weight: var(--weight-semibold);
-  color: var(--color-text-secondary);
-  flex-shrink: 0;
-}
-
-.provider-avatar.large {
-  width: 40px;
-  height: 40px;
-  font-size: 17px;
-}
-
-.section-card {
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  padding: var(--space-5) var(--space-6);
 }
 
 .empty-state {
@@ -856,15 +649,6 @@ onMounted(() => {
 
 .empty-state p {
   margin: 0 0 var(--space-3);
-}
-
-.text-muted {
-  color: var(--color-text-muted);
-}
-
-.mono-text {
-  font-family: var(--font-mono, Menlo, Consolas, monospace);
-  font-size: 12.5px;
 }
 
 .form-tip {
@@ -893,13 +677,12 @@ onMounted(() => {
   margin-top: var(--space-2);
 }
 
-@media (max-width: 760px) {
-  .provider-layout {
-    flex-direction: column;
-  }
+.mono-text {
+  font-family: var(--font-mono, Menlo, Consolas, monospace);
+  font-size: 12.5px;
+}
 
-  .provider-layout :deep(.provider-sidebar) {
-    width: 100%;
-  }
+.text-muted {
+  color: var(--color-text-muted);
 }
 </style>
