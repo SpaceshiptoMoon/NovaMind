@@ -40,6 +40,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # pip install .，镜像依赖可与 CI 实测版本漂移。
 COPY --from=ghcr.io/astral-sh/uv:0.9.11 /uv /uvx /usr/local/bin/
 
+# PyPI 镜像源旋钮（uv 下载用，UV_DEFAULT_INDEX 生效）：默认官方源，部署配置可切
+# 镜像站（同 APT_DEBIAN_MIRROR 模式）。torch/CUDA 系列 wheel 达 GB 级，网络受限
+# 环境经此旋钮切换镜像站收益最大。非空时各 uv RUN 内 export 生效，空值零影响。
+ARG UV_INDEX_URL=""
+
 WORKDIR /app
 
 # UV_PYTHON 钉住系统解释器（避免 uv 联网下载托管 Python）；编译字节码与拷贝
@@ -59,6 +64,7 @@ ENV UV_PYTHON=/usr/local/bin/python3.12 \
 # 已缓存的 wheel，只下缺失或变更的包。
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
+    if [ -n "$UV_INDEX_URL" ]; then export UV_DEFAULT_INDEX="$UV_INDEX_URL"; fi; \
     uv sync --frozen --no-install-project --extra deepdoc-vision
 
 # GPU 部署可选层（构建参数 ASR_GPU=true，compose 经 build.args 传入）：本地 ASR
@@ -68,6 +74,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # 在容器启动时注入。
 ARG ASR_GPU=false
 RUN --mount=type=cache,target=/root/.cache/uv \
+    if [ -n "$UV_INDEX_URL" ]; then export UV_DEFAULT_INDEX="$UV_INDEX_URL"; fi; \
     if [ "$ASR_GPU" = "true" ]; then \
       uv sync --frozen --no-install-project --extra deepdoc-vision --extra asr-gpu; \
     fi
@@ -93,6 +100,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # 显卡驱动库 libcuda.so.1 不装——由宿主机驱动经 NVIDIA Container Toolkit 注入。
 ARG VISION_GPU=false
 RUN --mount=type=cache,target=/root/.cache/uv \
+    if [ -n "$UV_INDEX_URL" ]; then export UV_DEFAULT_INDEX="$UV_INDEX_URL"; fi; \
     if [ "$VISION_GPU" = "true" ]; then \
       UV_HTTP_TIMEOUT=3600 uv pip uninstall --python /app/.venv/bin/python onnxruntime \
       && UV_HTTP_TIMEOUT=3600 uv pip install --python /app/.venv/bin/python \

@@ -49,6 +49,10 @@ services:
         # 在 .env 设 APT_DEBIAN_MIRROR=https://mirrors.aliyun.com/debian 等，
         # LibreOffice 等大包下载提速（security 路径为该前缀 + "-security"）。
         APT_DEBIAN_MIRROR: ${APT_DEBIAN_MIRROR:-}
+        # PyPI 镜像源（默认空 = 官方 pypi.org）：网络受限环境在 .env 设
+        # UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple 等，torch/CUDA
+        # 系列 GB 级 wheel 下载提速（构建期 uv 经 UV_DEFAULT_INDEX 消费）。
+        UV_INDEX_URL: ${UV_INDEX_URL:-}
     container_name: novamind-app
     ports:
       - "80:8080"
