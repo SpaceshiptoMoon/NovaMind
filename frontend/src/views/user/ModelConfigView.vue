@@ -41,16 +41,16 @@
     <!-- 搜索引擎（原样抽出，行为不变） -->
     <SearchEngineSection v-else />
 
-    <!-- 模型编辑对话框（实例绑定行只可改模型名与扩展配置；凭据在端点层改） -->
+    <!-- 模型编辑对话框：模型名 + 端点凭据（Base URL/API Key，留空 = 不修改）+ 扩展配置 -->
     <el-dialog v-model="modelDialogVisible" title="编辑模型" width="520px" destroy-on-close>
       <el-form ref="modelFormRef" :model="modelForm" :rules="modelFormRules" label-width="100px">
         <el-form-item label="模型名称" prop="model">
           <el-input v-model="modelForm.model" />
         </el-form-item>
-        <el-form-item v-if="!editingModelIsBound" label="Base URL">
+        <el-form-item label="Base URL">
           <el-input v-model="modelForm.base_url" placeholder="https://..." />
         </el-form-item>
-        <el-form-item v-if="!editingModelIsBound" label="API Key">
+        <el-form-item label="API Key">
           <el-input
             v-model="modelForm.api_key"
             type="password"
@@ -199,9 +199,13 @@ const modelFormRules = computed<FormRules>(() => ({
 
 function openModelEdit(row: ModelConfig) {
   editingModel.value = row
+  // 端点凭据预填：绑定行取所属端点的 Base URL（协议优先下每条绑定自带端点）
+  const inst = row.instance_id != null
+    ? instances.value.find((i) => i.id === row.instance_id)
+    : null
   modelForm.value = {
     model: row.model,
-    base_url: row.base_url || '',
+    base_url: inst?.base_url || row.base_url || '',
     api_key: '', // 留空 = 不修改
   }
   modelExtraStr.value = row.extra_config ? JSON.stringify(row.extra_config, null, 2) : ''
@@ -220,6 +224,14 @@ async function handleSubmitModelEdit() {
   modelSubmitLoading.value = true
   try {
     if (editingModelIsBound.value) {
+      // 绑定行：先更新所属端点的 Base URL/API Key（留空 = 沿用），再改模型行本身
+      const instId = editingModel.value.instance_id
+      if (instId != null) {
+        await userApi.updateModelInstance(instId, {
+          base_url: modelForm.value.base_url.trim() || undefined,
+          api_key: modelForm.value.api_key.trim() || undefined, // 留空 = 沿用原值
+        })
+      }
       await userApi.updateModelConfig(editingModel.value.id, {
         model: modelForm.value.model,
         extra_config: extra,
