@@ -64,12 +64,17 @@
 
         <el-form-item label="高级配置">
           <el-collapse-transition>
-            <div v-show="showAdvanced">
+            <div v-show="showAdvanced" class="advanced-block">
               <el-input
                 v-model="extraConfigStr"
                 type="textarea"
-                :rows="2"
+                :rows="3"
                 placeholder='JSON：{"timeout": 60}'
+              />
+              <ExtraConfigReference
+                v-if="form.model_type"
+                :model-type="form.model_type"
+                @insert-template="extraConfigStr = $event"
               />
             </div>
           </el-collapse-transition>
@@ -110,6 +115,7 @@ import {
   parseExtraConfigJson,
   type ProtocolOption,
 } from './modelDisplay'
+import ExtraConfigReference from './ExtraConfigReference.vue'
 
 const props = defineProps<{
   modelValue: boolean

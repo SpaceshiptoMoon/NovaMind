@@ -60,6 +60,11 @@
         </el-form-item>
         <el-form-item label="扩展配置">
           <el-input v-model="modelExtraStr" type="textarea" :rows="3" placeholder='{"timeout": 60}' />
+          <ExtraConfigReference
+            v-if="editingModel"
+            :model-type="editingModel.model_type"
+            @insert-template="modelExtraStr = $event"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -111,6 +116,7 @@ import { MODEL_TYPE_LABELS, parseExtraConfigJson } from '@/components/user'
 import ModelDefaultPanel from '@/components/user/ModelDefaultPanel.vue'
 import ModelAddWizard from '@/components/user/ModelAddWizard.vue'
 import ModelByTypeView from '@/components/user/ModelByTypeView.vue'
+import ExtraConfigReference from '@/components/user/ExtraConfigReference.vue'
 import SearchEngineSection from '@/components/user/SearchEngineSection.vue'
 import type {
   ModelConfig,
