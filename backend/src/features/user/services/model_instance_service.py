@@ -86,6 +86,7 @@ class ModelInstanceService:
                 api_key_required=spec.api_key_required,
                 doc_link=spec.doc_link,
                 model_placeholder=spec.model_placeholder,
+                type_protocols=dict(spec.type_protocols),
                 has_instance=count > 0,
                 instance_count=count,
             ))

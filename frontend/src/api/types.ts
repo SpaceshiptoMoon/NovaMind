@@ -221,6 +221,8 @@ export interface ModelProviderInfo {
   api_key_required: boolean
   doc_link: string | null
   model_placeholder: string | null
+  /** 模型类型→协议覆盖表（该类型实际使用的协议；未列出的类型走主协议） */
+  type_protocols: Partial<Record<ModelType, string>>
   /** 当前用户是否已建该厂商实例（侧栏绿点） */
   has_instance: boolean
   instance_count: number

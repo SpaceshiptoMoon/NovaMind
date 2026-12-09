@@ -7,6 +7,7 @@
         <p class="desc">按厂商注册模型：先建实例（API Key/Base URL），再按类型添加模型——文本/图片/视频能力注册时显式声明</p>
       </div>
       <div class="header-actions">
+        <el-button type="primary" @click="wizardVisible = true">+ 添加模型</el-button>
         <ModelDefaultPanel
           :instances="instances"
           :legacy-configs="legacyConfigs"
@@ -250,6 +251,14 @@
         </template>
       </el-result>
     </el-dialog>
+
+    <!-- 添加模型向导：类型 × 协议/厂商 → 实例 → 模型名 -->
+    <ModelAddWizard
+      v-model="wizardVisible"
+      :providers="providers"
+      :instances="instances"
+      @registered="fetchAll"
+    />
   </div>
 </template>
 
@@ -276,6 +285,7 @@ import {
 import ModelDefaultPanel from '@/components/user/ModelDefaultPanel.vue'
 import ModelProviderSidebar from '@/components/user/ModelProviderSidebar.vue'
 import ModelInstanceCard from '@/components/user/ModelInstanceCard.vue'
+import ModelAddWizard from '@/components/user/ModelAddWizard.vue'
 import SearchEngineSection from '@/components/user/SearchEngineSection.vue'
 import type {
   ModelConfig,
@@ -287,6 +297,9 @@ import type {
 
 type TabName = 'models' | 'search'
 const activeTab = ref<TabName>('models')
+
+/** 添加模型向导（类型×协议驱动的主注册入口） */
+const wizardVisible = ref(false)
 
 // ===================== 数据加载 =====================
 

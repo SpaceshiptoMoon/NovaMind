@@ -6155,6 +6155,14 @@
             "description": "厂商目录键（实例落库值）",
             "title": "Provider",
             "type": "string"
+          },
+          "type_protocols": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "模型类型→协议覆盖表（该类型实际使用的协议；未列出的类型走主协议）",
+            "title": "Type Protocols",
+            "type": "object"
           }
         },
         "required": [

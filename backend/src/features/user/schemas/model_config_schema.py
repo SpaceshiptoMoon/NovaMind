@@ -289,6 +289,10 @@ class ModelProviderInfo(BaseModel):
     api_key_required: bool = Field(True, description="API Key 是否必填")
     doc_link: str | None = Field(None, description="厂商文档/取 Key 页外链")
     model_placeholder: str | None = Field(None, description="模型名输入框示例")
+    type_protocols: dict[str, str] = Field(
+        default_factory=dict,
+        description="模型类型→协议覆盖表（该类型实际使用的协议；未列出的类型走主协议）",
+    )
     has_instance: bool = Field(False, description="当前用户是否已建该厂商实例（侧栏绿点）")
     instance_count: int = Field(0, description="当前用户在该厂商下的实例数")
 
