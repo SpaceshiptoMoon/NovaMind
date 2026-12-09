@@ -7,6 +7,12 @@
         <p class="desc">按厂商注册模型：一个实例（API Key/Base URL）配多个模型，设显式默认</p>
       </div>
       <div class="header-actions">
+        <ModelDefaultPanel
+          :instances="instances"
+          :legacy-configs="legacyConfigs"
+          :loading="loading"
+          @set-default="handleSetDefault"
+        />
         <el-button @click="fetchAll" :loading="loading">刷新</el-button>
       </div>
     </div>
@@ -16,15 +22,8 @@
       <el-tab-pane label="搜索引擎" name="search" />
     </el-tabs>
 
-    <!-- 模型服务：默认面板 + 厂商侧栏 + 右侧详情 -->
+    <!-- 模型服务：厂商侧栏 + 右侧详情（默认模型入口已收进页头） -->
     <template v-if="activeTab === 'models'">
-      <ModelDefaultPanel
-        :instances="instances"
-        :legacy-configs="legacyConfigs"
-        :loading="loading"
-        @set-default="handleSetDefault"
-      />
-
       <div class="provider-layout">
         <ModelProviderSidebar
           :providers="providers"

@@ -1,12 +1,14 @@
 <template>
-  <div class="default-panel">
-    <div class="panel-header" @click="expanded = !expanded">
-      <h3>默认模型</h3>
-      <span class="panel-hint">业务页未显式指定模型时按此兜底（VLM/ASR 仅作表单预填建议）</span>
-      <el-icon class="chevron" :class="{ 'is-expanded': expanded }"><ArrowDown /></el-icon>
-    </div>
-    <div v-show="expanded" class="panel-grid">
-      <div v-for="t in MODEL_TYPE_ORDER" :key="t" class="panel-field">
+  <el-popover placement="bottom-end" :width="380" trigger="click">
+    <template #reference>
+      <el-badge :value="setCount" :hidden="setCount === 0" type="primary" class="default-badge">
+        <el-button>默认模型</el-button>
+      </el-badge>
+    </template>
+    <div class="popover-body">
+      <p class="popover-title">默认模型</p>
+      <p class="popover-hint">业务页未显式指定模型时按此兜底（VLM/ASR 仅作表单预填建议）</p>
+      <div v-for="t in MODEL_TYPE_ORDER" :key="t" class="pop-field">
         <label :for="`default-${t}`">{{ MODEL_TYPE_LABELS[t] }}</label>
         <el-select
           :id="`default-${t}`"
@@ -32,18 +34,17 @@
         </el-select>
       </div>
     </div>
-  </div>
+  </el-popover>
 </template>
 
 <script setup lang="ts">
 /**
- * 默认模型面板：五类模型各一个下拉（Provider→实例→模型 分组选项）。
+ * 默认模型入口（页头 Popover）：五类模型各一个下拉（Provider→实例→模型 分组选项）。
  *
- * 显式默认标记优先于"该类型最新一行"的历史兜底；VLM/ASR 运行时无兜底
- * （没选不兜底原则），此处选择仅影响表单预填建议。
+ * 低频配置收纳进页头气泡，不占正文版面；显式默认标记优先于"该类型最新一行"的
+ * 历史兜底，VLM/ASR 运行时无兜底（没选不兜底原则），选择仅影响表单预填建议。
  */
-import { ref } from 'vue'
-import { ArrowDown } from '@element-plus/icons-vue'
+import { computed } from 'vue'
 import type { ModelConfig, ModelInstance, ModelType } from '@/api/types'
 import { MODEL_TYPE_LABELS, MODEL_TYPE_ORDER } from './modelDisplay'
 
@@ -59,7 +60,14 @@ const emit = defineEmits<{
   /** clearable 清空时上抛（后端无清除端点，父层可提示忽略） */
 }>()
 
-const expanded = ref(true)
+/** 已显式设置默认的模型类型数（badge 展示，0 时隐藏）。 */
+const setCount = computed(() => {
+  const all: ModelConfig[] = [
+    ...props.instances.flatMap((i) => i.models),
+    ...props.legacyConfigs,
+  ]
+  return new Set(all.filter((m) => m.is_default).map((m) => m.model_type)).size
+})
 
 /** 某类型下当前的显式默认行（跨实例 + 经典配置）。 */
 function currentDefaultId(t: ModelType): number | undefined {
@@ -101,64 +109,37 @@ function handleChange(t: ModelType, id: number | null) {
 </script>
 
 <style scoped>
-.default-panel {
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  padding: var(--space-4) var(--space-5);
-  margin-bottom: var(--space-4);
+.default-badge :deep(.el-badge__content) {
+  z-index: 1;
 }
 
-.panel-header {
+.popover-body {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: var(--space-3);
-  cursor: pointer;
-  user-select: none;
 }
 
-.panel-header h3 {
-  font-size: var(--text-md);
+.popover-title {
   margin: 0;
-  color: var(--color-text-secondary);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
 }
 
-.panel-hint {
-  flex: 1;
+.popover-hint {
+  margin: -6px 0 0;
   font-size: var(--text-sm);
   color: var(--color-text-faint);
+  line-height: 1.4;
 }
 
-.chevron {
-  transition: transform var(--transition-fast);
-  color: var(--color-text-faint);
-}
-
-.chevron.is-expanded {
-  transform: rotate(180deg);
-}
-
-.panel-grid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: var(--space-3);
-  margin-top: var(--space-4);
-}
-
-.panel-field {
+.pop-field {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
 }
 
-.panel-field label {
+.pop-field label {
   font-size: 12px;
   color: var(--color-text-muted);
-}
-
-@media (max-width: 960px) {
-  .panel-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 </style>
