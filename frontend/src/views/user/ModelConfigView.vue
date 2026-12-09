@@ -23,15 +23,9 @@
       <el-tab-pane label="搜索引擎" name="search" />
     </el-tabs>
 
-    <!-- 模型服务：按类型（主视图）/ 实例管理 -->
+    <!-- 模型服务：按数据类型（类型 → 支持协议 → 绑定的模型配置） -->
     <template v-if="activeTab === 'models'">
-      <el-radio-group v-model="modelsSubView" size="small" class="sub-view-switch">
-        <el-radio-button value="by-type">按类型</el-radio-button>
-        <el-radio-button value="instances">实例管理</el-radio-button>
-      </el-radio-group>
-
       <ModelByTypeView
-        v-if="modelsSubView === 'by-type'"
         :providers="providers"
         :instances="instances"
         :legacy-configs="legacyConfigs"
@@ -42,105 +36,12 @@
         @delete="handleDeleteModel"
         @set-default="handleSetDefaultRow"
       />
-
-      <!-- 实例管理：端点表格（紧凑），行展开显示其下模型面板 -->
-      <div v-else class="instance-manage" v-loading="loading">
-        <div class="manage-head">
-          <p class="manage-desc">
-            全部接入端点；行展开管理其下模型。编辑 Key/Base URL 后其下模型缓存自动失效。
-          </p>
-          <el-button type="primary" size="small" @click="openWizardForType(null)">+ 添加模型</el-button>
-        </div>
-        <InstanceManageTable
-          :instances="instances"
-          :provider-map="providerByKey"
-          @edit="openEditInstance"
-          @delete="handleDeleteInstance"
-          @create="openWizardForType(null)"
-          @add-model="handleAddModel"
-          @test-model="handleTestSavedModel"
-          @edit-model="openModelEdit"
-          @delete-model="handleDeleteModel"
-          @set-default="handleSetDefaultRow"
-        />
-      </div>
     </template>
 
     <!-- 搜索引擎（原样抽出，行为不变） -->
     <SearchEngineSection v-else />
 
-    <!-- 新建实例对话框：目录预设驱动（协议从目录固化，前端不选协议） -->
-    <el-dialog v-model="instanceDialogVisible" :title="instanceDialogTitle" width="560px" destroy-on-close>
-      <el-form ref="instanceFormRef" :model="instanceForm" :rules="instanceFormRules" label-width="100px">
-        <el-form-item label="接入协议">
-          <el-input :value="editingInstanceProtocol" disabled />
-        </el-form-item>
-        <el-form-item label="实例名称" prop="name">
-          <el-input v-model="instanceForm.name" placeholder="如 主账号 / 备用 / 高并发" />
-        </el-form-item>
-        <el-form-item label="Base URL" prop="base_url">
-          <el-input v-model="instanceForm.base_url" :placeholder="baseUrlPlaceholder" />
-          <div class="form-tip" v-if="instanceTargetProvider?.base_url_required">
-            自建/本地接入，Base URL 必填
-          </div>
-        </el-form-item>
-        <el-form-item label="API Key" prop="api_key">
-          <el-input
-            v-model="instanceForm.api_key"
-            type="password"
-            show-password
-            placeholder="sk-..."
-          />
-          <div class="form-tip" v-if="isEditingInstance">留空表示不修改原 Key</div>
-          <div class="form-tip" v-else-if="!instanceTargetProvider?.api_key_required">
-            该厂商无需 API Key
-          </div>
-        </el-form-item>
-        <el-form-item label="扩展配置">
-          <el-input
-            v-model="instanceExtraStr"
-            type="textarea"
-            :rows="3"
-            placeholder='实例级扩展配置（JSON），如 {"auth_type": "bearer"}；实例下模型可按键覆盖'
-          />
-        </el-form-item>
-
-        <!-- 可选凭据验证：实例无模型可验，需提供一个模型名做真实请求 -->
-        <el-divider content-position="left">可选：验证凭据</el-divider>
-        <div class="verify-row">
-          <el-select v-model="verifyForm.model_type" placeholder="类型" class="verify-type" size="default">
-            <el-option-group
-              v-for="group in verifyTypeGroups"
-              :key="group.label"
-              :label="group.label"
-            >
-              <el-option
-                v-for="t in group.types"
-                :key="t"
-                :label="MODEL_TYPE_LABELS[t]"
-                :value="t"
-              />
-            </el-option-group>
-          </el-select>
-          <el-input v-model="verifyForm.model" placeholder="模型名（如 gpt-4o-mini）" class="verify-model" />
-          <el-button type="info" :loading="verifyLoading" @click="handleVerifyInstance"
-            >测试</el-button
-          >
-        </div>
-        <div v-if="verifyForm.model_type" class="form-tip">{{ MODEL_TYPE_HINTS[verifyForm.model_type] }}</div>
-        <p class="form-tip verify-tip">
-          用上方表单当前值向厂商发一次真实请求；留空未填的 Key 无法测试（可先保存后在模型行「测试」）。
-        </p>
-      </el-form>
-      <template #footer>
-        <el-button @click="instanceDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="instanceSubmitLoading" @click="handleSubmitInstance">
-          {{ isEditingInstance ? '保存' : '创建' }}
-        </el-button>
-      </template>
-    </el-dialog>
-
-    <!-- 模型编辑对话框（实例绑定行只可改模型名与扩展配置；凭据在实例层改） -->
+    <!-- 模型编辑对话框（实例绑定行只可改模型名与扩展配置；凭据在端点层改） -->
     <el-dialog v-model="modelDialogVisible" title="编辑模型" width="520px" destroy-on-close>
       <el-form ref="modelFormRef" :model="modelForm" :rules="modelFormRules" label-width="100px">
         <el-form-item label="模型名称" prop="model">
@@ -181,7 +82,7 @@
       </el-result>
     </el-dialog>
 
-    <!-- 添加模型向导：类型 × 协议/厂商 → 实例 → 模型名 -->
+    <!-- 添加模型向导：数据类型 × 协议 → 端点 → 模型名 -->
     <ModelAddWizard
       v-model="wizardVisible"
       :providers="providers"
@@ -194,25 +95,20 @@
 
 <script setup lang="ts">
 /**
- * 模型管理页（ragflow 式 Provider→实例→模型 三层注册）。
+ * 模型管理页：按数据类型注册（类型 → 支持协议 → 绑定的模型配置）。
  *
- * 对应路由 /home/settings/models。左厂商侧栏（目录后端下发，绿点=已配置）+
- * 右实例卡片栈；顶部显式默认模型面板（选择即生效）；经典配置兜底分组承接
- * 回填跳过的内联凭据行。搜索引擎 Tab 由 SearchEngineSection 承载（原样抽出）。
+ * 对应路由 /home/settings/models。主视图 ModelByTypeView 顶部类型分类胶囊
+ * 切换单类型页面；「+ 绑定模型配置」打开 ModelAddWizard 向导（类型预选，
+ * 协议卡片驱动，端点按主协议归组复用或内联新建）。经典配置（内联凭据行）
+ * 并入对应类型页面展示。搜索引擎 Tab 由 SearchEngineSection 承载。
  * 凭据永不在前端持有明文：模型行「测试」走按 ID 的服务端测试端点。
  */
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { userApi } from '@/api/user'
-import {
-  MODEL_TYPE_HINTS,
-  MODEL_TYPE_GROUPS,
-  MODEL_TYPE_LABELS,
-  parseExtraConfigJson,
-} from '@/components/user'
+import { MODEL_TYPE_LABELS, parseExtraConfigJson } from '@/components/user'
 import ModelDefaultPanel from '@/components/user/ModelDefaultPanel.vue'
-import InstanceManageTable from '@/components/user/InstanceManageTable.vue'
 import ModelAddWizard from '@/components/user/ModelAddWizard.vue'
 import ModelByTypeView from '@/components/user/ModelByTypeView.vue'
 import SearchEngineSection from '@/components/user/SearchEngineSection.vue'
@@ -227,9 +123,6 @@ import type {
 type TabName = 'models' | 'search'
 const activeTab = ref<TabName>('models')
 
-/** 模型服务子视图：按类型（主，类型→协议→绑定配置）/ 实例管理（端点平铺） */
-const modelsSubView = ref<'by-type' | 'instances'>('by-type')
-
 /** 添加模型向导（类型×协议驱动的主注册入口） */
 const wizardVisible = ref(false)
 const wizardInitialType = ref<ModelType | null>(null)
@@ -239,7 +132,7 @@ function openWizardForType(t: ModelType | null) {
   wizardVisible.value = true
 }
 
-/** 实例 id → 展示名（厂商 / 实例名），供类型视图归属列 */
+/** 实例 id → 展示名（协议族 / 端点名），供类型视图归属列 */
 const instanceNames = computed<Record<number, string>>(() =>
   Object.fromEntries(instances.value.map((i) => [i.id, `${i.label} / ${i.name}`])),
 )
@@ -268,192 +161,7 @@ async function fetchAll() {
   }
 }
 
-/** 目录键 → 目录条目（实例管理卡片取类型白名单/placeholder 用；目录不进 UI 仅作数据源） */
-const providerByKey = computed<Record<string, ModelProviderInfo>>(() =>
-  Object.fromEntries(providers.value.map((p) => [p.provider, p])),
-)
-
-/** 编辑中的实例主协议（对话框只读展示，无厂商概念） */
-const editingInstanceProtocol = computed(() => {
-  const inst = instances.value.find((i) => i.id === editingInstanceId.value)
-  return inst?.protocol ?? '-'
-})
-
-// ===================== 实例 创建/编辑 =====================
-
-const instanceDialogVisible = ref(false)
-const isEditingInstance = ref(false)
-const editingInstanceId = ref<number | null>(null)
-const instanceSubmitLoading = ref(false)
-const instanceFormRef = ref<FormInstance>()
-const instanceExtraStr = ref('')
-const instanceForm = ref({ provider: '', name: '', base_url: '', api_key: '' })
-const verifyForm = ref<{ model_type: ModelType | ''; model: string }>({ model_type: '', model: '' })
-const verifyLoading = ref(false)
-
-const instanceTargetProvider = computed<ModelProviderInfo | null>(
-  () => providers.value.find((p) => p.provider === instanceForm.value.provider) ?? null,
-)
-
-/** 凭据验证行的类型下拉：只在厂商白名单内按业务场景分组 */
-const verifyTypeGroups = computed(() => {
-  const allowed = instanceTargetProvider.value?.model_types ?? []
-  return MODEL_TYPE_GROUPS.map((g) => ({
-    label: g.label,
-    types: g.types.filter((t) => allowed.includes(t)),
-  })).filter((g) => g.types.length > 0)
-})
-
-const instanceDialogTitle = computed(() =>
-  isEditingInstance.value
-    ? `编辑实例 · ${instanceTargetProvider.value?.label ?? ''}`
-    : `新建实例 · ${instanceTargetProvider.value?.label ?? ''}`,
-)
-
-const baseUrlPlaceholder = computed(
-  () => instanceTargetProvider.value?.base_url || 'http://localhost:11434',
-)
-
-const instanceFormRules = computed<FormRules>(() => ({
-  name: [{ required: true, message: '请输入实例名称', trigger: 'blur' }],
-  base_url: instanceTargetProvider.value?.base_url_required
-    ? [{ required: true, message: '该厂商为自建/本地接入，Base URL 必填', trigger: 'blur' }]
-    : [],
-  api_key: instanceTargetProvider.value?.api_key_required && !isEditingInstance.value
-    ? [{ required: true, message: '请输入 API Key', trigger: 'blur' }]
-    : [],
-}))
-
-function openEditInstance(inst: ModelInstance) {
-  isEditingInstance.value = true
-  editingInstanceId.value = inst.id
-  instanceForm.value = {
-    provider: inst.provider,
-    name: inst.name,
-    base_url: inst.base_url || '',
-    api_key: '', // 留空 = 沿用原值
-  }
-  instanceExtraStr.value = inst.extra_config ? JSON.stringify(inst.extra_config, null, 2) : ''
-  verifyForm.value = { model_type: '', model: '' }
-  instanceDialogVisible.value = true
-}
-
-function _parseInstanceExtra(): Record<string, unknown> | undefined {
-  return parseExtraConfigJson(instanceExtraStr.value)
-}
-
-async function handleSubmitInstance() {
-  await instanceFormRef.value?.validate()
-  let extra: Record<string, unknown> | undefined
-  try {
-    extra = _parseInstanceExtra()
-  } catch {
-    return
-  }
-  instanceSubmitLoading.value = true
-  try {
-    if (isEditingInstance.value && editingInstanceId.value) {
-      await userApi.updateModelInstance(editingInstanceId.value, {
-        name: instanceForm.value.name,
-        base_url: instanceForm.value.base_url || undefined,
-        api_key: instanceForm.value.api_key || undefined, // 留空 = 沿用原值
-        extra_config: extra,
-      })
-      ElMessage.success('实例已更新')
-    } else {
-      await userApi.createModelInstance({
-        provider: instanceForm.value.provider,
-        name: instanceForm.value.name,
-        base_url: instanceForm.value.base_url || undefined,
-        api_key: instanceForm.value.api_key || undefined,
-        extra_config: extra,
-      })
-      ElMessage.success('实例已创建')
-    }
-    instanceDialogVisible.value = false
-    fetchAll()
-  } finally {
-    instanceSubmitLoading.value = false
-  }
-}
-
-/** 用表单当前凭据做一次真实请求（可选步骤；无凭据厂商/留空 Key 时跳过）。 */
-async function handleVerifyInstance() {
-  const provider = instanceTargetProvider.value
-  if (!provider || !verifyForm.value.model_type || !verifyForm.value.model.trim()) {
-    ElMessage.warning('请填写模型类型与模型名')
-    return
-  }
-  if (provider.api_key_required && !instanceForm.value.api_key && !isEditingInstance.value) {
-    ElMessage.warning('请先填写 API Key（或保存后用模型行「测试」验证已存凭据）')
-    return
-  }
-  verifyLoading.value = true
-  try {
-    const result = await userApi.testModelConfig({
-      model_type: verifyForm.value.model_type,
-      // 协议由目录按类型解析；草稿测试用基础协议即可（vlm 差异仅影响视频输入能力）
-      protocol: provider.protocol,
-      model: verifyForm.value.model.trim(),
-      base_url: instanceForm.value.base_url || provider.base_url || '',
-      api_key: instanceForm.value.api_key || '',
-      extra_config: _parseDraftExtraSafe(),
-    })
-    testResult.value = result
-    testResultVisible.value = true
-  } catch (e) {
-    showTestFailure(e instanceof Error ? e.message : '测试失败')
-  } finally {
-    verifyLoading.value = false
-  }
-}
-
-/** 草稿扩展配置的安全解析（测试路径失败仅忽略，不中断验证流程）。 */
-function _parseDraftExtraSafe(): Record<string, unknown> | undefined {
-  try {
-    return _parseInstanceExtra()
-  } catch {
-    return undefined
-  }
-}
-
-async function handleDeleteInstance(inst: ModelInstance) {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除实例 "${inst.name}"？其下 ${inst.models.length} 个模型将一并失去凭据来源。`,
-      '删除确认',
-      { type: 'warning' },
-    )
-    await userApi.deleteModelInstance(inst.id)
-    ElMessage.success('实例已删除')
-    fetchAll()
-  } catch (e) {
-    if (e !== 'cancel') {
-      ElMessage.error((e as { message?: string })?.message || '删除失败')
-    }
-  }
-}
-
 // ===================== 模型行操作 =====================
-
-async function handleAddModel(payload: {
-  instance: ModelInstance
-  model_type: ModelType
-  model: string
-  extra_config?: Record<string, unknown>
-}) {
-  try {
-    await userApi.addModelToInstance(payload.instance.id, {
-      model_type: payload.model_type,
-      model: payload.model,
-      extra_config: payload.extra_config,
-    })
-    ElMessage.success(`模型 ${payload.model} 已注册（保存前已通过连接验证）`)
-    fetchAll()
-  } catch (e) {
-    ElMessage.error((e as { message?: string })?.message || '注册失败')
-  }
-}
 
 const testResult = ref<ModelConfigTestResponse | null>(null)
 const testResultVisible = ref(false)
@@ -615,78 +323,5 @@ onMounted(() => {
 
 .config-tabs {
   margin-bottom: var(--space-4);
-}
-
-.sub-view-switch {
-  margin-bottom: var(--space-4);
-}
-
-/* ===== 实例管理：端点平铺 ===== */
-.instance-manage {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.manage-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.manage-desc {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-}
-
-.empty-state {
-  background: var(--color-bg-card);
-  border: 1px dashed var(--color-border);
-  border-radius: var(--radius-xl);
-  padding: var(--space-8) var(--space-5);
-  text-align: center;
-  color: var(--color-text-muted);
-}
-
-.empty-state p {
-  margin: 0 0 var(--space-3);
-}
-
-.form-tip {
-  color: var(--color-text-faint);
-  font-size: var(--text-sm);
-  line-height: 1.4;
-  margin-top: var(--space-1);
-}
-
-.verify-row {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-  margin-bottom: var(--space-1);
-}
-
-.verify-type {
-  width: 150px;
-}
-
-.verify-model {
-  flex: 1;
-}
-
-.verify-tip {
-  margin-top: var(--space-2);
-}
-
-.mono-text {
-  font-family: var(--font-mono, Menlo, Consolas, monospace);
-  font-size: 12.5px;
-}
-
-.text-muted {
-  color: var(--color-text-muted);
 }
 </style>

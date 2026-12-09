@@ -3,8 +3,6 @@
  */
 export { default as SearchEngineSection } from './SearchEngineSection.vue'
 export { default as ModelDefaultPanel } from './ModelDefaultPanel.vue'
-export { default as InstanceManageTable } from './InstanceManageTable.vue'
-export { default as InstanceModelsPanel } from './InstanceModelsPanel.vue'
 export { default as ModelAddWizard } from './ModelAddWizard.vue'
 export { default as ModelByTypeView } from './ModelByTypeView.vue'
 export {
