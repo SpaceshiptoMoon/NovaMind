@@ -132,9 +132,9 @@ function openWizardForType(t: ModelType | null) {
   wizardVisible.value = true
 }
 
-/** 实例 id → 展示名（协议族 / 端点名），供类型视图归属列 */
+/** 实例 id → 展示名（端点名），供类型视图归属列 */
 const instanceNames = computed<Record<number, string>>(() =>
-  Object.fromEntries(instances.value.map((i) => [i.id, `${i.label} / ${i.name}`])),
+  Object.fromEntries(instances.value.map((i) => [i.id, i.name])),
 )
 
 // ===================== 数据加载 =====================

@@ -43,33 +43,20 @@
       </div>
     </div>
 
-    <!-- ③ 模型（端点自动管理：无则静默新建并自动命名，多个才显示选择） -->
+    <!-- ③ 端点凭据与模型：URL / API Key 永远显式填写（所见即所得） -->
     <div v-if="form.protocol" class="wiz-section">
-      <p class="wiz-step"><span class="wiz-no">③</span> 模型</p>
+      <p class="wiz-step"><span class="wiz-no">③</span> 端点与模型</p>
 
       <el-form label-width="92px" class="wiz-form">
-        <el-form-item v-if="endpointChoices.length > 1" label="端点">
-          <el-select v-model="selectedEndpointId" style="width: 100%">
-            <el-option
-              v-for="inst in endpointChoices"
-              :key="inst.id"
-              :label="`${inst.name}（${inst.base_url || '无 Base URL'}）`"
-              :value="String(inst.id)"
-            />
-          </el-select>
+        <el-form-item label="Base URL" :required="baseUrlRequired">
+          <el-input v-model="newInstanceForm.base_url" :placeholder="baseUrlPlaceholder" />
+          <div v-if="baseUrlRequired" class="wiz-tip">该接入方式必须填写 Base URL</div>
+          <div v-else-if="!newInstanceForm.base_url" class="wiz-tip">留空使用协议默认地址</div>
         </el-form-item>
-        <template v-if="creating">
-          <el-form-item v-if="baseUrlRequired" label="Base URL" required>
-            <el-input v-model="newInstanceForm.base_url" :placeholder="targetProvider?.base_url || 'https://...'" />
-            <div class="wiz-tip">该接入方式必须填写 Base URL</div>
-          </el-form-item>
-          <el-form-item v-if="apiKeyRequired" label="API Key" required>
-            <el-input v-model="newInstanceForm.api_key" type="password" show-password placeholder="sk-..." />
-          </el-form-item>
-          <el-form-item v-else label="API Key">
-            <el-input v-model="newInstanceForm.api_key" type="password" show-password placeholder="该协议无需 API Key，可留空" />
-          </el-form-item>
-        </template>
+        <el-form-item label="API Key" :required="apiKeyRequired">
+          <el-input v-model="newInstanceForm.api_key" type="password" show-password placeholder="sk-..." />
+          <div v-if="!apiKeyRequired" class="wiz-tip">该协议无需 API Key，可留空</div>
+        </el-form-item>
 
         <el-form-item label="模型名称" required>
           <el-input v-model="form.model" :placeholder="targetProvider?.model_placeholder || '模型名称'" />
@@ -82,7 +69,7 @@
                 v-model="extraConfigStr"
                 type="textarea"
                 :rows="2"
-                placeholder='JSON：{"timeout": 60}；留空继承端点级配置'
+                placeholder='JSON：{"timeout": 60}'
               />
             </div>
           </el-collapse-transition>
@@ -104,12 +91,11 @@
 
 <script setup lang="ts">
 /**
- * 添加模型向导（协议优先）：数据类型 → 协议 → 模型。端点自动管理。
+ * 添加模型向导（协议优先）：数据类型 → 协议 → Base URL/API Key → 模型名。
  *
- * 厂商目录不进 UI——用户只认后端支持的几种协议；需要新建端点时静默映射到
- * 后端目录键（PROTOCOL_OPTIONS.providerKey）并自动命名（协议中文名+序号），
- * 已有端点按 instanceProtocol 匹配：无 → 静默新建，1 个 → 静默复用，
- * 多个 → ③出现小下拉消歧。实例卡片内的 [+ 绑定模型] 保留为快捷路径。
+ * 厂商目录不进 UI——用户只认后端支持的几种协议；每次绑定按用户填写的
+ * URL/API Key 创建独立端点（所见即所得；自动命名走协议中文名+序号，
+ * 静默映射后端目录键 PROTOCOL_OPTIONS.providerKey）。
  */
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -166,25 +152,6 @@ const protocolOptions = computed(() =>
   form.value.model_type ? PROTOCOLS_BY_TYPE[form.value.model_type as ModelType] ?? [] : [],
 )
 
-/** 主协议匹配的已有端点（跨旧目录键自然归组） */
-const instancesForProtocol = computed(() =>
-  protocolDef.value
-    ? props.instances.filter((i) => i.protocol === protocolDef.value!.instanceProtocol)
-    : [],
-)
-
-/** ③ 端点消歧下拉的数据源（1 个时静默复用，不出现 UI） */
-const endpointChoices = instancesForProtocol
-
-/** 端点自动管理：无 → 静默新建；1 个 → 静默复用；多个 → ③出现小下拉 */
-const creating = computed(() => instancesForProtocol.value.length === 0)
-
-const resolvedInstanceId = computed<number | null>(() => {
-  if (creating.value) return null
-  const hit = instancesForProtocol.value.find((i) => String(i.id) === selectedEndpointId.value)
-  return hit ? hit.id : instancesForProtocol.value[0]?.id ?? null
-})
-
 /** 新端点自动命名：协议中文名，与既有端点重名时加序号（名称唯一约束） */
 const autoEndpointName = computed(() => {
   const base = protocolDef.value?.label ?? '端点'
@@ -195,18 +162,17 @@ const autoEndpointName = computed(() => {
   return `${base}-${n}`
 })
 
-/** Base URL / API Key 输入位显隐：必填恒显；非必填仅新建端点时给可选项 */
+/** Base URL 占位与必填：必填按协议要求（自建/本地必填，云厂商可留空走默认地址） */
+const baseUrlPlaceholder = computed(
+  () => targetProvider.value?.base_url || 'https://...',
+)
 const baseUrlRequired = computed(() => targetProvider.value?.base_url_required ?? false)
 const apiKeyRequired = computed(() => targetProvider.value?.api_key_required ?? true)
 
 const canSubmit = computed(() => {
   if (!form.value.model_type || !form.value.protocol || !form.value.model.trim()) return false
-  if (creating.value) {
-    if (baseUrlRequired.value && !newInstanceForm.value.base_url.trim()) return false
-    if (apiKeyRequired.value && !newInstanceForm.value.api_key.trim()) return false
-  } else if (resolvedInstanceId.value == null) {
-    return false
-  }
+  if (baseUrlRequired.value && !newInstanceForm.value.base_url.trim()) return false
+  if (apiKeyRequired.value && !newInstanceForm.value.api_key.trim()) return false
   return true
 })
 
@@ -215,17 +181,14 @@ function selectType(t: ModelType) {
   // 类型切换可能使当前协议失配，重置②③
   if (form.value.protocol && !protocolOptions.value.some((p) => p.key === form.value.protocol)) {
     form.value.protocol = ''
-    selectedEndpointId.value = null
+    newInstanceForm.value.base_url = ''
   }
 }
 
 function selectProtocol(key: string) {
   form.value.protocol = key
-  const def = PROTOCOL_OPTIONS[key]
-  const existing = def
-    ? props.instances.filter((i) => i.protocol === def.instanceProtocol)
-    : []
-  selectedEndpointId.value = existing[0] ? String(existing[0].id) : null
+  newInstanceForm.value.base_url = ''
+  newInstanceForm.value.api_key = ''
 }
 
 watch(
@@ -233,7 +196,6 @@ watch(
   (open) => {
     if (open) {
       form.value = { model_type: '', protocol: '', model: '' }
-      selectedEndpointId.value = null
       newInstanceForm.value = { base_url: '', api_key: '' }
       showAdvanced.value = false
       extraConfigStr.value = ''
@@ -253,19 +215,14 @@ async function submit() {
   }
   submitting.value = true
   try {
-    let instanceId: number
-    if (creating.value) {
-      const inst = await userApi.createModelInstance({
-        provider: providerKey.value,
-        name: autoEndpointName.value,
-        base_url: newInstanceForm.value.base_url.trim() || undefined,
-        api_key: newInstanceForm.value.api_key.trim() || undefined,
-      })
-      instanceId = inst.id
-    } else {
-      instanceId = resolvedInstanceId.value as number
-    }
-    await userApi.addModelToInstance(instanceId, {
+    // 每次绑定创建独立端点：用户填什么就是什么（所见即所得）
+    const inst = await userApi.createModelInstance({
+      provider: providerKey.value,
+      name: autoEndpointName.value,
+      base_url: newInstanceForm.value.base_url.trim() || undefined,
+      api_key: newInstanceForm.value.api_key.trim() || undefined,
+    })
+    await userApi.addModelToInstance(inst.id, {
       model_type: form.value.model_type as ModelType,
       model: form.value.model.trim(),
       extra_config: extra,
