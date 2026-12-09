@@ -317,22 +317,39 @@ onMounted(() => {
 </script>
 
 <style scoped>
+/* Ant Design 视觉语言（页面作用域；append-to-body=false 的弹层同样继承） */
 .model-config-view {
   width: 100%;
-  padding: var(--space-5) var(--space-6);
+  padding: 16px 24px;
+  --el-color-primary: #1677ff;
+  --el-color-primary-dark-2: #0958d9;
+  --el-color-primary-light-3: #4da3ff;
+  --el-color-primary-light-5: #7cb6ff;
+  --el-color-primary-light-7: #aed1ff;
+  --el-color-primary-light-8: #cbe2ff;
+  --el-color-primary-light-9: #e6f4ff;
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-table-header-bg-color: #fafafa;
+  --el-table-header-text-color: rgba(0, 0, 0, 0.65);
+  --el-table-row-hover-bg-color: #fafafa;
+  --el-table-border-color: #f0f0f0;
+  --el-text-color-primary: rgba(0, 0, 0, 0.88);
+  --el-text-color-regular: rgba(0, 0, 0, 0.65);
+  --el-fill-color-light: #fafafa;
 }
 
 .page-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
-  gap: var(--space-4);
+  gap: 16px;
   flex-wrap: wrap;
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  padding: var(--space-5) var(--space-6);
-  margin-bottom: var(--space-5);
+  background: #fff;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  padding: 16px 24px;
+  margin-bottom: 16px;
 }
 
 .eyebrow {
@@ -345,14 +362,15 @@ onMounted(() => {
 }
 
 .page-header h2 {
-  margin: 0 0 var(--space-1);
-  font-size: 22px;
-  font-weight: var(--weight-bold);
+  margin: 0 0 4px;
+  font-size: 17px;
+  font-weight: 600;
+  color: rgba(0, 0, 0, 0.88);
 }
 
 .page-header .desc {
-  color: var(--color-text-muted);
-  font-size: var(--text-base);
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 14px;
   margin: 0;
 }
 

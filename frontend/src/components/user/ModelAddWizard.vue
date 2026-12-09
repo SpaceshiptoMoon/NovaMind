@@ -282,7 +282,8 @@ async function submit() {
 }
 
 .wiz-steps {
-  margin-bottom: var(--space-5);
+  margin-bottom: 24px;
+  --el-color-primary: #1677ff;
 }
 
 .wiz-step-title {
@@ -308,34 +309,35 @@ async function submit() {
 .type-card {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-card);
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid #d9d9d9;
+  border-radius: 8px;
+  background: #fff;
   cursor: pointer;
   text-align: left;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition: border-color 0.2s, background 0.2s;
 }
 
 .type-card:hover {
-  border-color: var(--color-primary);
+  border-color: #1677ff;
 }
 
 .type-card.is-active {
-  border-color: var(--color-primary);
-  background: var(--color-primary-subtle, var(--color-bg-card));
+  border-color: #1677ff;
+  background: #e6f4ff;
 }
 
 .type-label {
-  font-weight: var(--weight-semibold);
-  font-size: var(--text-sm);
+  font-weight: 500;
+  font-size: 14px;
+  color: rgba(0, 0, 0, 0.88);
 }
 
 .type-hint {
   font-size: 12px;
-  color: var(--color-text-faint);
-  line-height: 1.35;
+  color: rgba(0, 0, 0, 0.45);
+  line-height: 1.4;
 }
 
 .provider-list {
@@ -347,28 +349,29 @@ async function submit() {
 .provider-card {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-card);
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #d9d9d9;
+  border-radius: 8px;
+  background: #fff;
   cursor: pointer;
   text-align: left;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
+  transition: border-color 0.2s, background 0.2s;
 }
 
 .provider-card:hover {
-  border-color: var(--color-primary);
+  border-color: #1677ff;
 }
 
 .provider-card.is-active {
-  border-color: var(--color-primary);
-  background: var(--color-primary-subtle, var(--color-bg-card));
+  border-color: #1677ff;
+  background: #e6f4ff;
 }
 
 .provider-label {
-  font-weight: var(--weight-semibold);
-  font-size: var(--text-sm);
+  font-weight: 500;
+  font-size: 14px;
+  color: rgba(0, 0, 0, 0.88);
   flex-shrink: 0;
 }
 

@@ -75,7 +75,7 @@
         </el-table-column>
         <el-table-column label="操作" width="64" align="center">
           <template #default="{ row }: { row: ModelConfig }">
-            <el-dropdown trigger="click" @command="(cmd: string) => handleRowCommand(cmd, row)">
+            <el-dropdown trigger="click" :teleported="false" @command="(cmd: string) => handleRowCommand(cmd, row)">
               <el-button
                 link
                 type="primary"
@@ -180,28 +180,27 @@ function handleRowCommand(cmd: string, row: ModelConfig) {
 .type-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-card);
+  gap: 6px;
+  padding: 5px 14px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  background: #fff;
   cursor: pointer;
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  transition: border-color var(--transition-fast), background var(--transition-fast),
-    color var(--transition-fast);
+  font-size: 14px;
+  color: rgba(0, 0, 0, 0.65);
+  transition: border-color 0.2s, color 0.2s, background 0.2s;
 }
 
 .type-pill:hover {
-  border-color: var(--color-primary);
-  color: var(--color-text);
+  border-color: #1677ff;
+  color: #1677ff;
 }
 
 .type-pill.is-active {
-  border-color: var(--color-primary);
-  background: var(--color-primary-subtle, var(--color-bg-card));
-  color: var(--color-primary);
-  font-weight: var(--weight-semibold);
+  border-color: #1677ff;
+  background: #e6f4ff;
+  color: #1677ff;
+  font-weight: 500;
 }
 
 .pill-count {
@@ -212,10 +211,10 @@ function handleRowCommand(cmd: string, row: ModelConfig) {
 
 /* ===== 类型页面 ===== */
 .type-block {
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  padding: var(--space-4) var(--space-5);
+  background: #fff;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  padding: 16px 20px;
 }
 
 .block-head {
@@ -228,8 +227,10 @@ function handleRowCommand(cmd: string, row: ModelConfig) {
 }
 
 .block-head h3 {
-  margin: 0 0 var(--space-1);
-  font-size: var(--text-md);
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: rgba(0, 0, 0, 0.88);
 }
 
 .block-hint {
@@ -252,7 +253,10 @@ function handleRowCommand(cmd: string, row: ModelConfig) {
 }
 
 .proto-chip {
-  font-size: 11px;
+  font-size: 12px;
+  color: #1677ff;
+  background: #e6f4ff;
+  border-color: #91caff;
 }
 
 .no-protocol {
@@ -265,7 +269,10 @@ function handleRowCommand(cmd: string, row: ModelConfig) {
 }
 
 .default-tag {
-  margin-left: var(--space-2);
+  margin-left: 8px;
+  color: #52c41a;
+  background: #f6ffed;
+  border-color: #b7eb8f;
 }
 
 .mono-text {
