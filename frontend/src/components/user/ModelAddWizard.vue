@@ -143,6 +143,8 @@ const props = defineProps<{
   modelValue: boolean
   providers: ModelProviderInfo[]
   instances: ModelInstance[]
+  /** 打开时预选的数据类型（类型区块「绑定」入口直达②） */
+  initialType?: ModelType | null
 }>()
 
 const emit = defineEmits<{
@@ -221,6 +223,8 @@ watch(
       newInstanceForm.value = { name: '', base_url: '', api_key: '' }
       showAdvanced.value = false
       extraConfigStr.value = ''
+      // 类型区块「绑定」入口：预选类型直达②协议/厂商
+      if (props.initialType) selectType(props.initialType)
     }
   },
 )

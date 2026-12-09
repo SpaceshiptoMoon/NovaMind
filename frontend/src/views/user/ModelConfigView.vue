@@ -7,7 +7,7 @@
         <p class="desc">按厂商注册模型：先建实例（API Key/Base URL），再按类型添加模型——文本/图片/视频能力注册时显式声明</p>
       </div>
       <div class="header-actions">
-        <el-button type="primary" @click="wizardVisible = true">+ 添加模型</el-button>
+        <el-button type="primary" @click="openWizardForType(null)">+ 添加模型</el-button>
         <ModelDefaultPanel
           :instances="instances"
           :legacy-configs="legacyConfigs"
@@ -23,9 +23,27 @@
       <el-tab-pane label="搜索引擎" name="search" />
     </el-tabs>
 
-    <!-- 模型服务：厂商侧栏 + 右侧详情（默认模型入口已收进页头） -->
+    <!-- 模型服务：按类型（主视图）/ 按厂商管理 -->
     <template v-if="activeTab === 'models'">
-      <div class="provider-layout">
+      <el-radio-group v-model="modelsSubView" size="small" class="sub-view-switch">
+        <el-radio-button value="by-type">按类型</el-radio-button>
+        <el-radio-button value="by-provider">按厂商管理</el-radio-button>
+      </el-radio-group>
+
+      <ModelByTypeView
+        v-if="modelsSubView === 'by-type'"
+        :providers="providers"
+        :instances="instances"
+        :legacy-configs="legacyConfigs"
+        :instance-names="instanceNames"
+        @bind="openWizardForType"
+        @test="handleTestSavedModel"
+        @edit="openModelEdit"
+        @delete="handleDeleteModel"
+        @set-default="handleSetDefaultRow"
+      />
+
+      <div v-else class="provider-layout">
         <ModelProviderSidebar
           :providers="providers"
           :selected="selectedKey"
@@ -257,6 +275,7 @@
       v-model="wizardVisible"
       :providers="providers"
       :instances="instances"
+      :initial-type="wizardInitialType"
       @registered="fetchAll"
     />
   </div>
@@ -286,6 +305,7 @@ import ModelDefaultPanel from '@/components/user/ModelDefaultPanel.vue'
 import ModelProviderSidebar from '@/components/user/ModelProviderSidebar.vue'
 import ModelInstanceCard from '@/components/user/ModelInstanceCard.vue'
 import ModelAddWizard from '@/components/user/ModelAddWizard.vue'
+import ModelByTypeView from '@/components/user/ModelByTypeView.vue'
 import SearchEngineSection from '@/components/user/SearchEngineSection.vue'
 import type {
   ModelConfig,
@@ -298,8 +318,22 @@ import type {
 type TabName = 'models' | 'search'
 const activeTab = ref<TabName>('models')
 
+/** 模型服务子视图：按类型（主，类型→协议→绑定配置）/ 按厂商（三层管理视图） */
+const modelsSubView = ref<'by-type' | 'by-provider'>('by-type')
+
 /** 添加模型向导（类型×协议驱动的主注册入口） */
 const wizardVisible = ref(false)
+const wizardInitialType = ref<ModelType | null>(null)
+
+function openWizardForType(t: ModelType | null) {
+  wizardInitialType.value = t
+  wizardVisible.value = true
+}
+
+/** 实例 id → 展示名（厂商 / 实例名），供类型视图归属列 */
+const instanceNames = computed<Record<number, string>>(() =>
+  Object.fromEntries(instances.value.map((i) => [i.id, `${i.label} / ${i.name}`])),
+)
 
 // ===================== 数据加载 =====================
 
@@ -713,6 +747,10 @@ onMounted(() => {
 }
 
 .config-tabs {
+  margin-bottom: var(--space-4);
+}
+
+.sub-view-switch {
   margin-bottom: var(--space-4);
 }
 
