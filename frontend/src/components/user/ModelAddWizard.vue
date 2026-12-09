@@ -63,18 +63,24 @@
         </el-form-item>
 
         <el-form-item label="高级配置">
-          <el-collapse-transition>
-            <div v-show="showAdvanced">
-              <ExtraConfigForm
-                v-if="form.model_type"
-                v-model="extraConfig"
-                :model-type="form.model_type"
-              />
-            </div>
-          </el-collapse-transition>
-          <el-button link type="info" size="small" @click="showAdvanced = !showAdvanced">
-            {{ showAdvanced ? '收起' : '展开' }}
-          </el-button>
+          <el-input
+            v-model="extraConfigStr"
+            type="textarea"
+            :rows="6"
+            :placeholder="advancedPlaceholder"
+          />
+          <div class="advanced-actions">
+            <el-button
+              v-if="supportsExtraConfig(form.model_type as ModelType)"
+              link
+              type="info"
+              size="small"
+              @click="extraConfigStr = extraConfigTemplate(form.model_type as ModelType)"
+              >填入默认值</el-button
+            >
+            <span v-else class="wiz-tip">该类型不支持扩展配置</span>
+            <span class="wiz-tip">可选项；JSON 键为该类型的合法扩展配置（背景占位为默认值参考）</span>
+          </div>
         </el-form-item>
       </el-form>
     </div>
@@ -106,9 +112,10 @@ import {
   MODEL_TYPE_ORDER,
   PROTOCOLS_BY_TYPE,
   PROTOCOL_OPTIONS,
+  parseExtraConfigJson,
   type ProtocolOption,
 } from './modelDisplay'
-import ExtraConfigForm from './ExtraConfigForm.vue'
+import { extraConfigTemplate, supportsExtraConfig } from './extraConfigDocs'
 
 const props = defineProps<{
   modelValue: boolean
@@ -129,11 +136,17 @@ const form = ref<{ model_type: ModelType | ''; protocol: string; model: string }
   protocol: '',
   model: '',
 })
-const selectedEndpointId = ref<string | null>(null)
 const newInstanceForm = ref({ base_url: '', api_key: '' })
 const showAdvanced = ref(false)
-const extraConfig = ref<Record<string, unknown> | null>(null)
+const extraConfigStr = ref('')
 const submitting = ref(false)
+
+/** 高级配置背景占位：该类型合法键 + 默认值的 JSON 模板（ASR 无扩展配置时给提示） */
+const advancedPlaceholder = computed(() =>
+  form.value.model_type && supportsExtraConfig(form.value.model_type as ModelType)
+    ? extraConfigTemplate(form.value.model_type as ModelType)
+    : '该类型不支持扩展配置（相关参数在知识库解析配置中设置）',
+)
 
 const protocolDef = computed<ProtocolOption | null>(
   () => (form.value.protocol ? PROTOCOL_OPTIONS[form.value.protocol] ?? null : null),
@@ -197,7 +210,7 @@ watch(
       form.value = { model_type: '', protocol: '', model: '' }
       newInstanceForm.value = { base_url: '', api_key: '' }
       showAdvanced.value = false
-      extraConfig.value = null
+      extraConfigStr.value = ''
       // 类型区块「绑定」入口：预选类型直达②协议
       if (props.initialType) selectType(props.initialType)
     }
@@ -206,7 +219,12 @@ watch(
 
 async function submit() {
   if (!form.value.model_type || !form.value.protocol) return
-  const extra = extraConfig.value ?? undefined
+  let extra: Record<string, unknown> | undefined
+  try {
+    extra = parseExtraConfigJson(extraConfigStr.value)
+  } catch {
+    return
+  }
   submitting.value = true
   try {
     // 每次绑定创建独立端点：用户填什么就是什么（所见即所得）

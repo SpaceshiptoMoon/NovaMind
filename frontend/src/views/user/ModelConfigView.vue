@@ -59,11 +59,26 @@
           />
         </el-form-item>
         <el-form-item label="扩展配置">
-          <ExtraConfigForm
-            v-if="editingModel"
-            v-model="modelExtra"
-            :model-type="editingModel.model_type"
+          <el-input
+            v-model="modelExtraStr"
+            type="textarea"
+            :rows="6"
+            :placeholder="advancedPlaceholder"
           />
+          <div class="advanced-actions">
+            <el-button
+              v-if="editingModel && supportsExtraConfig(editingModel.model_type)"
+              link
+              type="info"
+              size="small"
+              @click="modelExtraStr = extraConfigTemplate(editingModel.model_type)"
+              >填入默认值</el-button
+            >
+            <span v-if="editingModel && !supportsExtraConfig(editingModel.model_type)" class="form-tip">
+              该类型不支持扩展配置
+            </span>
+            <span class="form-tip">可选项；JSON 键为该类型的合法扩展配置（背景占位为默认值参考）</span>
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -111,11 +126,12 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { userApi } from '@/api/user'
-import { MODEL_TYPE_LABELS } from '@/components/user'
+import { MODEL_TYPE_LABELS, parseExtraConfigJson } from '@/components/user'
+import { extraConfigTemplate, supportsExtraConfig } from '@/components/user/extraConfigDocs'
 import ModelDefaultPanel from '@/components/user/ModelDefaultPanel.vue'
 import ModelAddWizard from '@/components/user/ModelAddWizard.vue'
 import ModelByTypeView from '@/components/user/ModelByTypeView.vue'
-import ExtraConfigForm from '@/components/user/ExtraConfigForm.vue'
+
 import SearchEngineSection from '@/components/user/SearchEngineSection.vue'
 import type {
   ModelConfig,
@@ -194,8 +210,15 @@ const modelSubmitLoading = ref(false)
 const editingModel = ref<ModelConfig | null>(null)
 const modelFormRef = ref<FormInstance>()
 const modelForm = ref({ model: '', base_url: '', api_key: '' })
-/** 扩展配置结构化值（ExtraConfigForm 双向绑定；null = 未设置） */
-const modelExtra = ref<Record<string, unknown> | null>(null)
+const modelExtraStr = ref('')
+
+/** 扩展配置背景占位：该类型合法键 + 默认值的 JSON 模板 */
+const advancedPlaceholder = computed(() =>
+  editingModel.value && supportsExtraConfig(editingModel.value.model_type)
+    ? extraConfigTemplate(editingModel.value.model_type)
+    : '该类型不支持扩展配置（相关参数在知识库解析配置中设置）',
+)
+/** 扩展配置 JSON 文本（空 = 未设置） */
 
 const editingModelIsBound = computed(() => editingModel.value?.instance_id != null)
 
@@ -214,14 +237,19 @@ function openModelEdit(row: ModelConfig) {
     base_url: inst?.base_url || row.base_url || '',
     api_key: '', // 留空 = 不修改
   }
-  modelExtra.value = row.extra_config ? { ...row.extra_config } : null
+  modelExtraStr.value = row.extra_config ? JSON.stringify(row.extra_config, null, 2) : ''
   modelDialogVisible.value = true
 }
 
 async function handleSubmitModelEdit() {
   await modelFormRef.value?.validate()
   if (!editingModel.value) return
-  const extra = modelExtra.value ?? undefined
+  let extra: Record<string, unknown> | undefined
+  try {
+    extra = parseExtraConfigJson(modelExtraStr.value)
+  } catch {
+    return
+  }
   modelSubmitLoading.value = true
   try {
     if (editingModelIsBound.value) {
