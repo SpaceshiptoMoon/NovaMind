@@ -1,5 +1,5 @@
 <template>
-  <el-popover placement="bottom-end" :width="380" trigger="click">
+  <el-popover placement="bottom-end" :width="460" trigger="click">
     <template #reference>
       <el-badge :value="setCount" :hidden="setCount === 0" type="primary" class="default-badge">
         <el-button>默认模型</el-button>
@@ -8,30 +8,32 @@
     <div class="popover-body">
       <p class="popover-title">默认模型</p>
       <p class="popover-hint">业务页未显式指定模型时按此兜底（VLM/ASR 仅作表单预填建议）</p>
-      <div v-for="t in MODEL_TYPE_ORDER" :key="t" class="pop-field">
-        <label :for="`default-${t}`">{{ MODEL_TYPE_LABELS[t] }}</label>
-        <el-select
-          :id="`default-${t}`"
-          :model-value="currentDefaultId(t)"
-          placeholder="未设置"
-          clearable
-          size="default"
-          :loading="loading"
-          @change="(id: number | null) => handleChange(t, id)"
-        >
-          <el-option-group
-            v-for="group in optionGroups(t)"
-            :key="group.label"
-            :label="group.label"
+      <div class="pop-grid">
+        <div v-for="t in MODEL_TYPE_ORDER" :key="t" class="pop-field">
+          <label :for="`default-${t}`">{{ MODEL_TYPE_LABELS[t] }}</label>
+          <el-select
+            :id="`default-${t}`"
+            :model-value="currentDefaultId(t)"
+            placeholder="未设置"
+            clearable
+            size="default"
+            :loading="loading"
+            @change="(id: number | null) => handleChange(t, id)"
           >
-            <el-option
-              v-for="m in group.models"
-              :key="m.id"
-              :label="`${m.model}（${m.protocol}）`"
-              :value="m.id"
-            />
-          </el-option-group>
-        </el-select>
+            <el-option-group
+              v-for="group in optionGroups(t)"
+              :key="group.label"
+              :label="group.label"
+            >
+              <el-option
+                v-for="m in group.models"
+                :key="m.id"
+                :label="`${m.model}（${m.protocol}）`"
+                :value="m.id"
+              />
+            </el-option-group>
+          </el-select>
+        </div>
       </div>
     </div>
   </el-popover>
@@ -116,6 +118,13 @@ function handleChange(t: ModelType, id: number | null) {
 .popover-body {
   display: flex;
   flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* 6 类型两列排布（3 行），压气泡高度 */
+.pop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
 }
 

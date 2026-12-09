@@ -4,7 +4,7 @@
       <div>
         <p class="eyebrow">Model Settings</p>
         <h2>模型管理</h2>
-        <p class="desc">按厂商注册模型：一个实例（API Key/Base URL）配多个模型，设显式默认</p>
+        <p class="desc">按厂商注册模型：先建实例（API Key/Base URL），再按类型添加模型——文本/图片/视频能力注册时显式声明</p>
       </div>
       <div class="header-actions">
         <ModelDefaultPanel
@@ -93,6 +93,16 @@
                       >文档 / 获取 API Key ↗</a
                     >
                   </p>
+                  <div class="capability-chips">
+                    <el-tag
+                      v-for="t in selectedProvider.model_types"
+                      :key="t"
+                      size="small"
+                      effect="plain"
+                      class="cap-chip"
+                      >{{ MODEL_TYPE_LABELS[t] }}</el-tag
+                    >
+                  </div>
                 </div>
               </div>
               <el-button type="primary" @click="openCreateInstance">新建实例</el-button>
@@ -732,6 +742,18 @@ onMounted(() => {
   display: flex;
   gap: var(--space-3);
   align-items: center;
+}
+
+/* 厂商支持类型能力徽标（目录白名单可视化） */
+.capability-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.cap-chip {
+  font-size: 11px;
 }
 
 .doc-link {

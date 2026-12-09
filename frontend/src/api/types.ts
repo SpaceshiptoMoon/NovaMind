@@ -481,7 +481,7 @@ export interface VideoParsingConfig {
   dedup_similarity_threshold?: number
   /** 分组大小（strategy=grouped），每组喂 VLM 多图的帧数，默认 3 */
   group_size?: number
-  /** 帧序列伪视频每段帧数上限（strategy=frame_seq），8~512，默认 512；需 VLM 协议 qwen_video */
+  /** 帧序列伪视频每段帧数上限（strategy=frame_seq），8~512，默认 512；需注册 VLM(视频) 类型模型 */
   frame_seq_chunk_frames?: number
   /** 单片时长上限（strategy=video_native，秒），30~540，默认 540；DashScope 10min 硬限留裕量 */
   video_native_chunk_sec?: number
