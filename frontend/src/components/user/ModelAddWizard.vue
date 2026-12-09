@@ -6,9 +6,16 @@
     destroy-on-close
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
+    <!-- 分步指示 -->
+    <el-steps :active="step - 1" align-center finish-status="success" class="wiz-steps">
+      <el-step title="数据类型" />
+      <el-step title="协议" />
+      <el-step title="端点与模型" />
+    </el-steps>
+
     <!-- ① 数据类型 -->
-    <div class="wiz-section">
-      <p class="wiz-step"><span class="wiz-no">①</span> 数据类型——要解决什么问题</p>
+    <div v-show="step === 1" class="wiz-section">
+      <p class="wiz-step-title">选择数据类型——要解决什么问题</p>
       <div class="type-grid">
         <button
           v-for="t in MODEL_TYPE_ORDER"
@@ -25,8 +32,8 @@
     </div>
 
     <!-- ② 协议 -->
-    <div v-if="form.model_type" class="wiz-section">
-      <p class="wiz-step"><span class="wiz-no">②</span> 协议——用哪种接入方式</p>
+    <div v-show="step === 2" class="wiz-section">
+      <p class="wiz-step-title">选择协议——用哪种接入方式</p>
       <div class="provider-list">
         <button
           v-for="p in protocolOptions"
@@ -44,8 +51,7 @@
     </div>
 
     <!-- ③ 端点凭据与模型：URL / API Key 永远显式填写（所见即所得） -->
-    <div v-if="form.protocol" class="wiz-section">
-      <p class="wiz-step"><span class="wiz-no">③</span> 端点与模型</p>
+    <div v-show="step === 3" class="wiz-section">
 
       <el-form label-width="92px" class="wiz-form">
         <el-form-item label="Base URL" :required="baseUrlRequired">
@@ -87,7 +93,15 @@
 
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="!canSubmit" @click="submit">
+      <el-button v-if="step > 1" @click="step -= 1">上一步</el-button>
+      <el-button
+        v-if="step < 3"
+        type="primary"
+        :disabled="!stepValid"
+        @click="step += 1"
+        >下一步</el-button
+      >
+      <el-button v-else type="primary" :loading="submitting" :disabled="!canSubmit" @click="submit">
         注册
       </el-button>
     </template>
@@ -136,6 +150,8 @@ const form = ref<{ model_type: ModelType | ''; protocol: string; model: string }
   protocol: '',
   model: '',
 })
+/** 当前分步（1 类型 / 2 协议 / 3 端点与模型） */
+const step = ref(1)
 const newInstanceForm = ref({ base_url: '', api_key: '' })
 const showAdvanced = ref(false)
 const extraConfigStr = ref('')
@@ -181,6 +197,13 @@ const baseUrlPlaceholder = computed(
 const baseUrlRequired = computed(() => targetProvider.value?.base_url_required ?? false)
 const apiKeyRequired = computed(() => targetProvider.value?.api_key_required ?? true)
 
+/** 分步前进门槛：当前步已完成必要选择 */
+const stepValid = computed(() => {
+  if (step.value === 1) return form.value.model_type !== ''
+  if (step.value === 2) return form.value.protocol !== ''
+  return true
+})
+
 const canSubmit = computed(() => {
   if (!form.value.model_type || !form.value.protocol || !form.value.model.trim()) return false
   if (baseUrlRequired.value && !newInstanceForm.value.base_url.trim()) return false
@@ -195,18 +218,21 @@ function selectType(t: ModelType) {
     form.value.protocol = ''
     newInstanceForm.value.base_url = ''
   }
+  step.value = 2
 }
 
 function selectProtocol(key: string) {
   form.value.protocol = key
   newInstanceForm.value.base_url = ''
   newInstanceForm.value.api_key = ''
+  step.value = 3
 }
 
 watch(
   () => props.modelValue,
   (open) => {
     if (open) {
+      step.value = 1
       form.value = { model_type: '', protocol: '', model: '' }
       newInstanceForm.value = { base_url: '', api_key: '' }
       showAdvanced.value = false
@@ -255,6 +281,16 @@ async function submit() {
   margin-bottom: var(--space-4);
 }
 
+.wiz-steps {
+  margin-bottom: var(--space-5);
+}
+
+.wiz-step-title {
+  margin: 0 0 var(--space-3);
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-md);
+}
+
 .wiz-step {
   display: flex;
   align-items: center;
@@ -263,11 +299,6 @@ async function submit() {
   font-weight: var(--weight-semibold);
   font-size: var(--text-md);
 }
-
-.wiz-no {
-  color: var(--color-primary);
-}
-
 .type-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
