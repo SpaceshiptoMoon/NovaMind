@@ -43,30 +43,26 @@
         @set-default="handleSetDefaultRow"
       />
 
-      <!-- 实例管理：全部接入端点平铺（编辑凭据/Base URL、管理其下模型） -->
+      <!-- 实例管理：端点表格（紧凑），行展开显示其下模型面板 -->
       <div v-else class="instance-manage" v-loading="loading">
-        <p class="manage-desc">
-          全部接入端点（按协议归组展示于「按类型」视图）；编辑 Key/Base URL 后其下模型缓存自动失效。
-        </p>
-        <template v-if="instances.length > 0">
-          <ModelInstanceCard
-            v-for="inst in instances"
-            :key="inst.id"
-            :instance="inst"
-            :provider="providerByKey[inst.provider] ?? null"
-            @edit="openEditInstance"
-            @delete="handleDeleteInstance"
-            @add-model="handleAddModel"
-            @test-model="handleTestSavedModel"
-            @edit-model="openModelEdit"
-            @delete-model="handleDeleteModel"
-            @set-default="handleSetDefaultRow"
-          />
-        </template>
-        <div v-else class="empty-state">
-          <p>还没有接入端点——用「+ 添加模型」向导创建</p>
-          <el-button type="primary" @click="openWizardForType(null)">+ 添加模型</el-button>
+        <div class="manage-head">
+          <p class="manage-desc">
+            全部接入端点；行展开管理其下模型。编辑 Key/Base URL 后其下模型缓存自动失效。
+          </p>
+          <el-button type="primary" size="small" @click="openWizardForType(null)">+ 添加模型</el-button>
         </div>
+        <InstanceManageTable
+          :instances="instances"
+          :provider-map="providerByKey"
+          @edit="openEditInstance"
+          @delete="handleDeleteInstance"
+          @create="openWizardForType(null)"
+          @add-model="handleAddModel"
+          @test-model="handleTestSavedModel"
+          @edit-model="openModelEdit"
+          @delete-model="handleDeleteModel"
+          @set-default="handleSetDefaultRow"
+        />
       </div>
     </template>
 
@@ -216,7 +212,7 @@ import {
   parseExtraConfigJson,
 } from '@/components/user'
 import ModelDefaultPanel from '@/components/user/ModelDefaultPanel.vue'
-import ModelInstanceCard from '@/components/user/ModelInstanceCard.vue'
+import InstanceManageTable from '@/components/user/InstanceManageTable.vue'
 import ModelAddWizard from '@/components/user/ModelAddWizard.vue'
 import ModelByTypeView from '@/components/user/ModelByTypeView.vue'
 import SearchEngineSection from '@/components/user/SearchEngineSection.vue'
@@ -630,6 +626,14 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+.manage-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
 }
 
 .manage-desc {

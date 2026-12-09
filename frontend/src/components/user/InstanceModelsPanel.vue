@@ -1,33 +1,10 @@
 <template>
-  <div class="instance-card">
-    <div class="card-head">
-      <div class="head-info">
-        <span class="inst-name">{{ instance.name }}</span>
-        <el-tag size="small" effect="plain">{{ instance.protocol }}</el-tag>
-        <span v-if="instance.base_url" class="mono-text text-muted inst-url">{{
-          instance.base_url
-        }}</span>
-      </div>
-      <div class="head-actions">
-        <el-dropdown trigger="click" @command="handleHeadCommand">
-          <el-button link type="primary" size="small" :icon="MoreFilled" :aria-label="`实例操作：${instance.name}`" />
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="edit">编辑实例</el-dropdown-item>
-              <el-dropdown-item command="delete" class="danger-item">删除实例</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-      </div>
-    </div>
-
+  <div class="models-panel">
     <el-table :data="instance.models" size="small" class="models-table">
       <el-table-column prop="model" label="模型" min-width="180" show-overflow-tooltip>
         <template #default="{ row }: { row: ModelConfig }">
           <span class="mono-text">{{ row.model }}</span>
-          <el-tag v-if="row.is_default" type="success" size="small" class="default-tag"
-            >默认</el-tag
-          >
+          <el-tag v-if="row.is_default" type="success" size="small" class="default-tag">默认</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="类型" width="110">
@@ -35,7 +12,7 @@
           <el-tag size="small" effect="plain">{{ MODEL_TYPE_LABELS[row.model_type] }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="信息" min-width="120" show-overflow-tooltip>
+      <el-table-column label="信息" min-width="110" show-overflow-tooltip>
         <template #default="{ row }: { row: ModelConfig }">
           <span v-if="row.extra_config?.dimension != null" class="mono-text text-muted">
             dim={{ row.extra_config?.dimension }}
@@ -43,7 +20,7 @@
           <span v-else class="text-muted">-</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="64" fixed="right" align="center">
+      <el-table-column label="操作" width="64" align="center">
         <template #default="{ row }: { row: ModelConfig }">
           <el-dropdown trigger="click" @command="(cmd: string) => handleRowCommand(cmd, row)">
             <el-button
@@ -64,26 +41,17 @@
           </el-dropdown>
         </template>
       </el-table-column>
-      <template #empty>尚未注册模型</template>
+      <template #empty>尚未绑定模型</template>
     </el-table>
 
-    <!-- 添加模型：内联折叠表单（凭据从实例取，只需类型 + 模型名） -->
+    <!-- 添加模型：内联折叠表单（凭据从端点取，只需类型 + 模型名） -->
     <div class="add-model-area">
       <el-button v-if="!adding" link type="primary" size="small" @click="adding = true">
-        + 添加模型
+        + 绑定模型
       </el-button>
       <div v-else class="add-model-form">
-        <el-select
-          v-model="addForm.model_type"
-          placeholder="模型类型"
-          size="default"
-          class="add-type"
-        >
-          <el-option-group
-            v-for="group in typeGroups"
-            :key="group.label"
-            :label="group.label"
-          >
+        <el-select v-model="addForm.model_type" placeholder="模型类型" size="default" class="add-type">
+          <el-option-group v-for="group in typeGroups" :key="group.label" :label="group.label">
             <el-option
               v-for="t in group.types"
               :key="t"
@@ -98,13 +66,7 @@
           size="default"
           class="add-model-input"
         />
-        <el-button
-          type="primary"
-          size="default"
-          :loading="submitting"
-          @click="submitAdd"
-          >注册</el-button
-        >
+        <el-button type="primary" size="default" :loading="submitting" @click="submitAdd">绑定</el-button>
         <el-button size="default" @click="resetAdd">取消</el-button>
         <el-button link type="info" size="small" class="advanced-toggle" @click="showAdvanced = !showAdvanced">
           {{ showAdvanced ? '收起高级配置' : '高级配置' }}
@@ -117,41 +79,43 @@
             v-model="extraConfigStr"
             type="textarea"
             :rows="2"
-            placeholder='扩展配置（JSON）：{"timeout": 60}；留空使用实例级配置'
+            placeholder='扩展配置（JSON）：{"timeout": 60}；留空继承端点级配置'
           />
         </div>
       </el-collapse-transition>
     </div>
 
     <p v-if="provider?.api_key_required === false" class="form-tip">
-      该厂商无需 API Key；注册时将用实例凭据做连接验证（无凭据厂商跳过验证）。
+      该协议无需 API Key；绑定时将用端点凭据做连接验证（无凭据协议跳过验证）。
     </p>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 模型实例卡片：实例凭据概览 + 其下模型行表格 + 内联添加模型表单。
+ * 端点下的模型面板：模型行表格 + 内联绑定表单（实例管理表格展开区用）。
  *
- * 行为全部上抛父层（编辑/删除/注册/测试/设为默认），本组件只持有
- * 添加模型的草稿状态；凭据永不出现在卡片上（仅掩码状态展示）。
- * 行内/实例级操作均收进 ⋯ 下拉菜单，扩展配置 JSON 藏在「高级配置」折叠里。
+ * 行为全部上抛父层（绑定/测试/编辑/设默认/删除），本组件只持有绑定草稿状态；
+ * 凭据永不出现在面板上。类型下拉按端点协议支持的类型白名单分组。
  */
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { MoreFilled } from '@element-plus/icons-vue'
 import type { ModelConfig, ModelInstance, ModelProviderInfo, ModelType } from '@/api/types'
-import { MODEL_TYPE_HINTS, MODEL_TYPE_LABELS, MODEL_TYPE_GROUPS, parseExtraConfigJson } from './modelDisplay'
+import {
+  MODEL_TYPE_GROUPS,
+  MODEL_TYPE_HINTS,
+  MODEL_TYPE_LABELS,
+  parseExtraConfigJson,
+} from './modelDisplay'
 
 const props = defineProps<{
   instance: ModelInstance
-  /** 所属厂商目录条目（驱动类型下拉与模型名 placeholder；可为 null） */
+  /** 所属目录条目（类型白名单/placeholder 数据源；可为 null） */
   provider: ModelProviderInfo | null
 }>()
 
 const emit = defineEmits<{
-  edit: [instance: ModelInstance]
-  delete: [instance: ModelInstance]
   'add-model': [payload: { instance: ModelInstance; model_type: ModelType; model: string; extra_config?: Record<string, unknown> }]
   'test-model': [config: ModelConfig]
   'edit-model': [config: ModelConfig]
@@ -163,17 +127,17 @@ const adding = ref(false)
 const submitting = ref(false)
 const showAdvanced = ref(false)
 const extraConfigStr = ref('')
-const addForm = reactive<{ model_type: ModelType | '' ; model: string }>({
+const addForm = reactive<{ model_type: ModelType | ''; model: string }>({
   model_type: '',
   model: '',
 })
 
-/** 厂商支持的模型类型（目录下发；无目录信息时兜底全部类型） */
+/** 端点支持的模型类型（目录下发；无目录信息时兜底全部类型） */
 const providerModelTypes = computed<ModelType[]>(
   () => props.provider?.model_types ?? ['llm', 'embedding', 'rerank', 'vlm_image', 'vlm_video', 'asr'],
 )
 
-/** 类型下拉分组：只在厂商白名单内按业务场景聚类 */
+/** 类型下拉分组：只在白名单内按业务场景聚类 */
 const typeGroups = computed(() =>
   MODEL_TYPE_GROUPS.map((g) => ({
     label: g.label,
@@ -189,13 +153,6 @@ function resetAdd() {
   extraConfigStr.value = ''
 }
 
-/** 实例头部 ⋯ 菜单分发。 */
-function handleHeadCommand(cmd: string) {
-  if (cmd === 'edit') emit('edit', props.instance)
-  else if (cmd === 'delete') emit('delete', props.instance)
-}
-
-/** 模型行 ⋯ 菜单分发。 */
 function handleRowCommand(cmd: string, row: ModelConfig) {
   if (cmd === 'test') emit('test-model', row)
   else if (cmd === 'edit') emit('edit-model', row)
@@ -203,7 +160,7 @@ function handleRowCommand(cmd: string, row: ModelConfig) {
   else if (cmd === 'delete') emit('delete-model', row)
 }
 
-async function submitAdd() {
+function submitAdd() {
   if (!addForm.model_type) {
     ElMessage.warning('请选择模型类型')
     return
@@ -234,39 +191,12 @@ async function submitAdd() {
 </script>
 
 <style scoped>
-.instance-card {
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  padding: var(--space-4) var(--space-5);
-  margin-bottom: var(--space-4);
+.models-table {
+  margin-bottom: var(--space-2);
 }
 
-.card-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  margin-bottom: var(--space-3);
-}
-
-.head-info {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.inst-name {
-  font-weight: var(--weight-semibold);
-  font-size: var(--text-md);
-}
-
-.inst-url {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.default-tag {
+  margin-left: var(--space-2);
 }
 
 .mono-text {
@@ -278,16 +208,7 @@ async function submitAdd() {
   color: var(--color-text-muted);
 }
 
-.models-table {
-  margin-bottom: var(--space-2);
-}
-
-.default-tag {
-  margin-left: var(--space-2);
-}
-
-/* ⋯ 菜单里的危险项标红 */
-.instance-card :deep(.danger-item) {
+.models-panel :deep(.danger-item) {
   color: var(--el-color-danger);
 }
 
