@@ -246,16 +246,19 @@
             v-model="configForm.videoVlmModel"
             clearable
             filterable
-            placeholder="必选：留空将报错要求显式选择"
+            placeholder="必选：需 VLM(视频) 类型模型，留空将报错要求显式选择"
             style="width: 100%"
           >
             <el-option
-              v-for="model in vlmModels"
+              v-for="model in vlmVideoModels"
               :key="model.model"
               :label="model.model"
               :value="model.model"
             />
           </el-select>
+          <span class="field-hint">
+            仅列出 VLM(视频) 类型模型（注册时类型选「VLM 视频」，协议 qwen_video）；图片模型不支持视频输入
+          </span>
         </el-form-item>
         <el-form-item label="备用 VLM">
           <el-select
@@ -266,7 +269,7 @@
             style="width: 100%"
           >
             <el-option
-              v-for="model in vlmModels"
+              v-for="model in vlmVideoModels"
               :key="model.model"
               :label="model.model"
               :value="model.model"
@@ -601,7 +604,10 @@ const props = defineProps<{
   hasImage: boolean
   hasVideo: boolean
   hasAudio: boolean
+  /** VLM 合并池（图片池+视频池）：图片解析下拉用（服务端有视频池回落） */
   vlmModels: AvailableModelItem[]
+  /** VLM 视频池：视频解析下拉严格使用（视频能力必须显式声明） */
+  vlmVideoModels: AvailableModelItem[]
   asrModels: AvailableModelItem[]
   llmModels: AvailableModelItem[]
 }>()

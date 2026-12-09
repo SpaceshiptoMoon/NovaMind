@@ -79,12 +79,18 @@
           size="default"
           class="add-type"
         >
-          <el-option
-            v-for="t in providerModelTypes"
-            :key="t"
-            :label="MODEL_TYPE_LABELS[t]"
-            :value="t"
-          />
+          <el-option-group
+            v-for="group in typeGroups"
+            :key="group.label"
+            :label="group.label"
+          >
+            <el-option
+              v-for="t in group.types"
+              :key="t"
+              :label="MODEL_TYPE_LABELS[t]"
+              :value="t"
+            />
+          </el-option-group>
         </el-select>
         <el-input
           v-model="addForm.model"
@@ -103,6 +109,7 @@
         <el-button link type="info" size="small" class="advanced-toggle" @click="showAdvanced = !showAdvanced">
           {{ showAdvanced ? '收起高级配置' : '高级配置' }}
         </el-button>
+        <div v-if="addForm.model_type" class="type-hint">{{ MODEL_TYPE_HINTS[addForm.model_type] }}</div>
       </div>
       <el-collapse-transition>
         <div v-show="adding && showAdvanced" class="advanced">
@@ -134,7 +141,7 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { MoreFilled } from '@element-plus/icons-vue'
 import type { ModelConfig, ModelInstance, ModelProviderInfo, ModelType } from '@/api/types'
-import { MODEL_TYPE_LABELS, parseExtraConfigJson } from './modelDisplay'
+import { MODEL_TYPE_HINTS, MODEL_TYPE_LABELS, MODEL_TYPE_GROUPS, parseExtraConfigJson } from './modelDisplay'
 
 const props = defineProps<{
   instance: ModelInstance
@@ -164,6 +171,14 @@ const addForm = reactive<{ model_type: ModelType | '' ; model: string }>({
 /** 厂商支持的模型类型（目录下发；无目录信息时兜底全部类型） */
 const providerModelTypes = computed<ModelType[]>(
   () => props.provider?.model_types ?? ['llm', 'embedding', 'rerank', 'vlm_image', 'vlm_video', 'asr'],
+)
+
+/** 类型下拉分组：只在厂商白名单内按业务场景聚类 */
+const typeGroups = computed(() =>
+  MODEL_TYPE_GROUPS.map((g) => ({
+    label: g.label,
+    types: g.types.filter((t) => providerModelTypes.value.includes(t)),
+  })).filter((g) => g.types.length > 0),
 )
 
 function resetAdd() {
@@ -298,6 +313,13 @@ async function submitAdd() {
 
 .advanced-toggle {
   margin-left: auto;
+}
+
+.type-hint {
+  flex-basis: 100%;
+  color: var(--color-text-faint);
+  font-size: var(--text-sm);
+  line-height: 1.4;
 }
 
 .advanced {

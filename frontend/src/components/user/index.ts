@@ -8,6 +8,8 @@ export { default as ModelInstanceCard } from './ModelInstanceCard.vue'
 export {
   MODEL_TYPE_LABELS,
   MODEL_TYPE_ORDER,
+  MODEL_TYPE_GROUPS,
+  MODEL_TYPE_HINTS,
   LEGACY_PROVIDER_KEY,
   parseExtraConfigJson,
 } from './modelDisplay'

@@ -169,18 +169,25 @@
         <el-divider content-position="left">可选：验证凭据</el-divider>
         <div class="verify-row">
           <el-select v-model="verifyForm.model_type" placeholder="类型" class="verify-type" size="default">
-            <el-option
-              v-for="t in instanceTargetProvider?.model_types ?? []"
-              :key="t"
-              :label="MODEL_TYPE_LABELS[t]"
-              :value="t"
-            />
+            <el-option-group
+              v-for="group in verifyTypeGroups"
+              :key="group.label"
+              :label="group.label"
+            >
+              <el-option
+                v-for="t in group.types"
+                :key="t"
+                :label="MODEL_TYPE_LABELS[t]"
+                :value="t"
+              />
+            </el-option-group>
           </el-select>
           <el-input v-model="verifyForm.model" placeholder="模型名（如 gpt-4o-mini）" class="verify-model" />
           <el-button type="info" :loading="verifyLoading" @click="handleVerifyInstance"
             >测试</el-button
           >
         </div>
+        <div v-if="verifyForm.model_type" class="form-tip">{{ MODEL_TYPE_HINTS[verifyForm.model_type] }}</div>
         <p class="form-tip verify-tip">
           用上方表单当前值向厂商发一次真实请求；留空未填的 Key 无法测试（可先保存后在模型行「测试」）。
         </p>
@@ -251,6 +258,8 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { userApi } from '@/api/user'
 import {
   LEGACY_PROVIDER_KEY,
+  MODEL_TYPE_HINTS,
+  MODEL_TYPE_GROUPS,
   MODEL_TYPE_LABELS,
   parseExtraConfigJson,
 } from '@/components/user'
@@ -341,6 +350,15 @@ const verifyLoading = ref(false)
 const instanceTargetProvider = computed<ModelProviderInfo | null>(
   () => providers.value.find((p) => p.provider === instanceForm.value.provider) ?? null,
 )
+
+/** 凭据验证行的类型下拉：只在厂商白名单内按业务场景分组 */
+const verifyTypeGroups = computed(() => {
+  const allowed = instanceTargetProvider.value?.model_types ?? []
+  return MODEL_TYPE_GROUPS.map((g) => ({
+    label: g.label,
+    types: g.types.filter((t) => allowed.includes(t)),
+  })).filter((g) => g.types.length > 0)
+})
 
 const instanceDialogTitle = computed(() =>
   isEditingInstance.value

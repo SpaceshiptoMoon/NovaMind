@@ -89,6 +89,7 @@
           :has-video="hasVideo"
           :has-audio="hasAudio"
           :vlm-models="vlmModels"
+          :vlm-video-models="vlmVideoModels"
           :asr-models="asrModels"
           :llm-models="llmModels"
         />
@@ -196,6 +197,8 @@ let baselinePayload = ''
 
 const llmModels = ref<AvailableModelItem[]>([])
 const vlmModels = ref<AvailableModelItem[]>([])
+/** VLM 视频池：视频解析下拉严格使用（vlm_video 类型行） */
+const vlmVideoModels = ref<AvailableModelItem[]>([])
 const asrModels = ref<AvailableModelItem[]>([])
 
 const configForm = reactive({
@@ -405,8 +408,10 @@ async function fetchAvailableModels() {
   try {
     const data = await userApi.getAvailableModelDetails()
     llmModels.value = data.llm || []
-    // VLM 通用下拉：图片池 + 视频池合并（图片流解析在服务端有视频池回落）
+    // VLM 合并池：图片解析下拉用（服务端有视频池回落，老部署可见性不破）
     vlmModels.value = [...(data.vlm_image || []), ...(data.vlm_video || [])]
+    // 视频池严格单列
+    vlmVideoModels.value = data.vlm_video || []
     asrModels.value = data.asr || []
   } catch {
     // keep page usable even if model discovery fails
