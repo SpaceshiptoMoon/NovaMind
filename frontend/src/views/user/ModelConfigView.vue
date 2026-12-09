@@ -8,12 +8,6 @@
       </div>
       <div class="header-actions">
         <el-button type="primary" @click="openWizardForType(null)">+ 添加模型</el-button>
-        <ModelDefaultPanel
-          :instances="instances"
-          :legacy-configs="legacyConfigs"
-          :loading="loading"
-          @set-default="handleSetDefault"
-        />
         <el-button @click="fetchAll" :loading="loading">刷新</el-button>
       </div>
     </div>
@@ -128,7 +122,6 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { userApi } from '@/api/user'
 import { MODEL_TYPE_LABELS, parseExtraConfigJson } from '@/components/user'
 import { extraConfigTemplate, supportsExtraConfig } from '@/components/user/extraConfigDocs'
-import ModelDefaultPanel from '@/components/user/ModelDefaultPanel.vue'
 import ModelAddWizard from '@/components/user/ModelAddWizard.vue'
 import ModelByTypeView from '@/components/user/ModelByTypeView.vue'
 
