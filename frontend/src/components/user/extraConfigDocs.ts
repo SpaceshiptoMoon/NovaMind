@@ -13,6 +13,8 @@ export interface ExtraConfigField {
   desc: string
   /** 适用范围标注（如仅某协议） */
   note?: string
+  /** 字符串枚举可选取值（如 auth_type: api_key | bearer） */
+  enum?: string[]
 }
 
 /** LLM/VLM 族共有键构造器 */
@@ -30,7 +32,7 @@ function llmFamilyFields(modelType: 'llm' | 'vlm_image' | 'vlm_video'): ExtraCon
     ...(isOpenAiFamily
       ? [{ key: 'prompt_cache_key', type: 'string' as const, desc: '提示缓存键（OpenAI 兼容）' }]
       : []),
-    { key: 'auth_type', type: 'string', default: 'api_key', desc: '凭据头语义：api_key（x-api-key）或 bearer（Bearer）', note: '仅 Anthropic 协议' },
+    { key: 'auth_type', type: 'string', default: 'api_key', desc: '凭据头语义：x-api-key 或 Bearer', note: '仅 Anthropic 协议', enum: ['api_key', 'bearer'] },
   ]
 }
 

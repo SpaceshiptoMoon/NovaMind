@@ -122,7 +122,6 @@ export const PROTOCOLS_BY_TYPE: Record<ModelType, ProtocolOption[]> = {
 }
 
 /** 经典配置伪厂商键（回填后仍内联持凭据的存量行分组；目录键均为小写下划线风格，不会冲突） */
-export const LEGACY_PROVIDER_KEY = '__legacy__'
 
 /**
  * 解析扩展配置 textarea 的 JSON 文本。

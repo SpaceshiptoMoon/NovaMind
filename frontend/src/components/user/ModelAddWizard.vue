@@ -64,17 +64,11 @@
 
         <el-form-item label="高级配置">
           <el-collapse-transition>
-            <div v-show="showAdvanced" class="advanced-block">
-              <el-input
-                v-model="extraConfigStr"
-                type="textarea"
-                :rows="3"
-                placeholder='JSON：{"timeout": 60}'
-              />
-              <ExtraConfigReference
+            <div v-show="showAdvanced">
+              <ExtraConfigForm
                 v-if="form.model_type"
+                v-model="extraConfig"
                 :model-type="form.model_type"
-                @insert-template="extraConfigStr = $event"
               />
             </div>
           </el-collapse-transition>
@@ -112,10 +106,9 @@ import {
   MODEL_TYPE_ORDER,
   PROTOCOLS_BY_TYPE,
   PROTOCOL_OPTIONS,
-  parseExtraConfigJson,
   type ProtocolOption,
 } from './modelDisplay'
-import ExtraConfigReference from './ExtraConfigReference.vue'
+import ExtraConfigForm from './ExtraConfigForm.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -139,7 +132,7 @@ const form = ref<{ model_type: ModelType | ''; protocol: string; model: string }
 const selectedEndpointId = ref<string | null>(null)
 const newInstanceForm = ref({ base_url: '', api_key: '' })
 const showAdvanced = ref(false)
-const extraConfigStr = ref('')
+const extraConfig = ref<Record<string, unknown> | null>(null)
 const submitting = ref(false)
 
 const protocolDef = computed<ProtocolOption | null>(
@@ -204,7 +197,7 @@ watch(
       form.value = { model_type: '', protocol: '', model: '' }
       newInstanceForm.value = { base_url: '', api_key: '' }
       showAdvanced.value = false
-      extraConfigStr.value = ''
+      extraConfig.value = null
       // 类型区块「绑定」入口：预选类型直达②协议
       if (props.initialType) selectType(props.initialType)
     }
@@ -213,12 +206,7 @@ watch(
 
 async function submit() {
   if (!form.value.model_type || !form.value.protocol) return
-  let extra: Record<string, unknown> | undefined
-  try {
-    extra = parseExtraConfigJson(extraConfigStr.value)
-  } catch {
-    return
-  }
+  const extra = extraConfig.value ?? undefined
   submitting.value = true
   try {
     // 每次绑定创建独立端点：用户填什么就是什么（所见即所得）

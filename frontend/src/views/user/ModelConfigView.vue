@@ -59,11 +59,10 @@
           />
         </el-form-item>
         <el-form-item label="扩展配置">
-          <el-input v-model="modelExtraStr" type="textarea" :rows="3" placeholder='{"timeout": 60}' />
-          <ExtraConfigReference
+          <ExtraConfigForm
             v-if="editingModel"
+            v-model="modelExtra"
             :model-type="editingModel.model_type"
-            @insert-template="modelExtraStr = $event"
           />
         </el-form-item>
       </el-form>
@@ -112,11 +111,11 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { userApi } from '@/api/user'
-import { MODEL_TYPE_LABELS, parseExtraConfigJson } from '@/components/user'
+import { MODEL_TYPE_LABELS } from '@/components/user'
 import ModelDefaultPanel from '@/components/user/ModelDefaultPanel.vue'
 import ModelAddWizard from '@/components/user/ModelAddWizard.vue'
 import ModelByTypeView from '@/components/user/ModelByTypeView.vue'
-import ExtraConfigReference from '@/components/user/ExtraConfigReference.vue'
+import ExtraConfigForm from '@/components/user/ExtraConfigForm.vue'
 import SearchEngineSection from '@/components/user/SearchEngineSection.vue'
 import type {
   ModelConfig,
@@ -194,8 +193,9 @@ const modelDialogVisible = ref(false)
 const modelSubmitLoading = ref(false)
 const editingModel = ref<ModelConfig | null>(null)
 const modelFormRef = ref<FormInstance>()
-const modelExtraStr = ref('')
 const modelForm = ref({ model: '', base_url: '', api_key: '' })
+/** 扩展配置结构化值（ExtraConfigForm 双向绑定；null = 未设置） */
+const modelExtra = ref<Record<string, unknown> | null>(null)
 
 const editingModelIsBound = computed(() => editingModel.value?.instance_id != null)
 
@@ -214,19 +214,14 @@ function openModelEdit(row: ModelConfig) {
     base_url: inst?.base_url || row.base_url || '',
     api_key: '', // 留空 = 不修改
   }
-  modelExtraStr.value = row.extra_config ? JSON.stringify(row.extra_config, null, 2) : ''
+  modelExtra.value = row.extra_config ? { ...row.extra_config } : null
   modelDialogVisible.value = true
 }
 
 async function handleSubmitModelEdit() {
   await modelFormRef.value?.validate()
   if (!editingModel.value) return
-  let extra: Record<string, unknown> | undefined
-  try {
-    extra = parseExtraConfigJson(modelExtraStr.value)
-  } catch {
-    return
-  }
+  const extra = modelExtra.value ?? undefined
   modelSubmitLoading.value = true
   try {
     if (editingModelIsBound.value) {
