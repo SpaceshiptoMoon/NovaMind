@@ -62,9 +62,10 @@ class AppLifespanManager:
         app.state.config = config
         self.logger.info("配置已加载", project=config.project.name, version=config.project.version)
 
-        # 装配加密密钥（shared/utils/crypto 不得直接读 setting；须在任意加解密前注入）
-        from novamind.shared.utils.crypto import configure_encryption_key
-        configure_encryption_key(config.security.encryption_key)
+        # 装配加密密钥：core.bootstrap 官方入口（幂等；同时注册懒解析器，
+        # 供脱离启动期的脚本经同一入口初始化）
+        from novamind.core.bootstrap import ensure_crypto_key
+        ensure_crypto_key()
 
         # 打印关键配置信息（脱敏）
         self.logger.info("========== 配置信息 ==========")

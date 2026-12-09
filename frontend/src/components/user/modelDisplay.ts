@@ -26,14 +26,6 @@ export const MODEL_TYPE_ORDER: ModelType[] = [
   'asr',
 ]
 
-/** 注册表单的类型分组（按业务场景聚类，6 类型平铺难以辨识） */
-export const MODEL_TYPE_GROUPS: { label: string; types: ModelType[] }[] = [
-  { label: '文本生成', types: ['llm'] },
-  { label: '视觉理解', types: ['vlm_image', 'vlm_video'] },
-  { label: '检索增强', types: ['embedding', 'rerank'] },
-  { label: '语音识别', types: ['asr'] },
-]
-
 /** 每个类型的能力提示（注册表单选中即显，降低"图片/视频 VLM"混淆） */
 export const MODEL_TYPE_HINTS: Record<ModelType, string> = {
   llm: '文本生成/对话/摘要，走通用 chat 线',

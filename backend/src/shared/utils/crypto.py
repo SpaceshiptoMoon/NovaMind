@@ -6,6 +6,7 @@ import asyncio
 import base64
 import hashlib
 import os
+from collections.abc import Callable
 
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes
@@ -15,17 +16,45 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 _CIPHER_VERSION = "v2:"
 
-# 宿主装配点注入（configure_encryption_key）。shared 层不得直接读 setting。
+# 宿主装配点注入（configure_encryption_key）。shared 层不得直接读 setting；
+# 外部脚本/维护工具请调用 novamind.core.bootstrap.ensure_crypto_key()（core 层官方引导）。
 _default_encryption_key: str | None = None
+_default_key_resolver: Callable[[], str | None] | None = None
 
 
 def configure_encryption_key(key: str) -> None:
-    """启动期注入 ``security.encryption_key``。
-
-    必须在任意无 ``key`` 参数的加解密调用前由装配点（startup_manager）执行一次。
-    """
+    """启动期注入 ``security.encryption_key``（显式注入，优先级最高）。"""
     global _default_encryption_key
     _default_encryption_key = key
+
+
+def set_default_key_resolver(resolver: Callable[[], str | None] | None) -> None:
+    """注册默认密钥解析器（依赖倒置：shared 不感知 setting，装配点注入取值函数）。
+
+    仅在显式注入缺失时调用；解析结果会缓存为显式值。
+    """
+    global _default_key_resolver
+    _default_key_resolver = resolver
+
+
+def _resolve_default_key() -> str | None:
+    """取默认密钥：显式注入优先，其次解析器，均缺失返回 None（由调用方报错）。"""
+    global _default_encryption_key
+    if _default_encryption_key:
+        return _default_encryption_key
+    if _default_key_resolver:
+        key = _default_key_resolver()
+        if key:
+            _default_encryption_key = key
+            return key
+    return None
+
+
+def _raise_missing_key() -> None:
+    raise ValueError(
+        "未配置加密密钥（security.encryption_key）：应用内由启动装配点注入；"
+        "外部脚本请先调用 novamind.core.bootstrap.ensure_crypto_key()"
+    )
 
 
 def _hkdf_derive(raw_key: bytes) -> bytes:
@@ -40,21 +69,17 @@ def _hkdf_derive(raw_key: bytes) -> bytes:
 
 def _get_encryption_key_v1() -> bytes:
     """旧版 SHA-256 派生（仅用于解密旧 CBC 数据）"""
-    raw_key = _default_encryption_key
+    raw_key = _resolve_default_key()
     if not raw_key:
-        raise ValueError(
-            "未配置加密密钥（security.encryption_key）：请在启动期调用 configure_encryption_key"
-        )
+        _raise_missing_key()
     return hashlib.sha256(raw_key.encode("utf-8")).digest()
 
 
 def _get_encryption_key() -> bytes:
     """获取当前版本加密密钥（HKDF 派生）"""
-    raw_key = _default_encryption_key
+    raw_key = _resolve_default_key()
     if not raw_key:
-        raise ValueError(
-            "未配置加密密钥（security.encryption_key）：请在启动期调用 configure_encryption_key"
-        )
+        _raise_missing_key()
     return _hkdf_derive(raw_key.encode("utf-8"))
 
 
