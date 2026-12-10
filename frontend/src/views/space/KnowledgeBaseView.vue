@@ -20,12 +20,13 @@
           <el-icon><Plus /></el-icon>
           新建知识库
         </el-button>
+        <el-button
+          v-if="canSeeOps"
+          @click="router.push(`/home/spaces/${spaceId}/ops`)"
+        >知识运营</el-button>
         <el-button @click="fetchKnowledgeBases">刷新</el-button>
       </div>
     </div>
-
-    <!-- 知识运营大入口（空间管理员/平台 admin 可见）：健康摘要 + 四待办维度计数直链 -->
-    <OpsEntryCard v-if="canSeeOps" :space-id="spaceId" />
 
     <!-- 统计卡条：点击切换归档筛选（第四卡纯展示：文档总数汇总） -->
     <div class="stat-grid">
@@ -218,7 +219,6 @@ import { knowledgeBaseApi } from '@/api/knowledge'
 import { useSpaceStore } from '@/stores/space'
 import { usePermissionStore } from '@/stores/permission'
 import { useMySpaceRole } from '@/composables/useMySpaceRole'
-import OpsEntryCard from '@/components/knowledge/ops/OpsEntryCard.vue'
 import type { KnowledgeBase } from '@/api/types'
 import type { FormInstance, FormRules } from 'element-plus'
 import EmptyState from '@/components/common/EmptyState.vue'
