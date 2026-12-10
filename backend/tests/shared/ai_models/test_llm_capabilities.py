@@ -12,7 +12,7 @@ class _FullCapLLM:
 
 
 class _NoCapLLM:
-    """模拟 Transformers 类：全 False 协议默认。"""
+    """模拟无能力协议桩：全 False 协议默认。"""
 
     capabilities = LLMCapabilities(tools=False, thinking=False)
     quirks = LLMQuirks()

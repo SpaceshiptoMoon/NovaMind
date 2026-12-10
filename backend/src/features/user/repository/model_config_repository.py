@@ -116,31 +116,6 @@ class ModelConfigRepository:
         result = await self.db.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def list_available_configs(
-        self,
-        user_id: int,
-        model_type: str
-    ) -> list[UserModelConfig]:
-        """
-        获取用户的可用配置
-
-        Args:
-            user_id: 用户 ID
-            model_type: 模型类型
-
-        Returns:
-            配置列表
-        """
-        type_enum = MODEL_TYPE_MAP.get(model_type.lower())
-        if not type_enum:
-            return []
-
-        stmt = select(UserModelConfig).where(
-            UserModelConfig.user_id == user_id,
-            UserModelConfig.model_type == type_enum.value,
-        ).order_by(UserModelConfig.model)
-        result = await self.db.execute(stmt)
-        return list(result.scalars().all())
 
     async def list_by_instance(self, instance_id: int) -> list[UserModelConfig]:
         """获取实例下的全部模型行（实例删除预检/级联清缓存用）。
@@ -342,14 +317,4 @@ class ModelConfigRepository:
         await self.db.flush()
         return result.rowcount > 0
 
-    async def delete_by_user(self, user_id: int) -> int:
-        """
-        删除用户的所有配置
 
-        Returns:
-            删除的记录数
-        """
-        stmt = delete(UserModelConfig).where(UserModelConfig.user_id == user_id)
-        result = await self.db.execute(stmt)
-        await self.db.flush()
-        return result.rowcount

@@ -56,7 +56,7 @@ KNOWN_SAVEPOINT_GAPS: dict[str, int] = {
     "src/features/knowledge_space/repository/space_repository.py": 6,
     "src/features/knowledge_space/repository/wiki_issue_repository.py": 1,
     "src/features/knowledge_space/repository/wiki_repository.py": 7,
-    "src/features/user/repository/model_config_repository.py": 4,
+    "src/features/user/repository/model_config_repository.py": 3,
 }
 
 

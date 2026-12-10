@@ -1,6 +1,7 @@
 """知识库请求/响应 Schema：切分/解析配置结构（含旧扁平配置的向后兼容迁移）。"""
 
 from datetime import datetime
+from novamind.features.knowledge_space.schemas.serializers import serialize_status_int
 from typing import Annotated, Any, Literal
 
 from novamind.engines.document.pipeline.config_defaults import (
@@ -732,17 +733,7 @@ class KnowledgeBaseResponse(BaseModel):
 
     @field_serializer("status")
     def serialize_status(self, value) -> int:
-        """状态枚举序列化为 int（None 兜底 1）。
-
-        Args:
-            value: 待序列化的状态值，可能是枚举、整数或 None。
-
-        Returns:
-            枚举取其 value；整数原样返回；None 兜底 1（活跃）。
-        """
-        if hasattr(value, "value"):
-            return value.value
-        return int(value) if value is not None else 1
+        return serialize_status_int(value, default=1)
 
 
 class NumericLimit(BaseModel):

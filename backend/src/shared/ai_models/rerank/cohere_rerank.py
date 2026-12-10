@@ -52,7 +52,7 @@ class CompatibleRerankClient(BaseRerank):
         **kwargs,
     ):
         """
-        初始化 OpenAI 兼容 Rerank 客户端
+        初始化 Cohere Schema Rerank 客户端
 
         Args:
             api_key: API 密钥
@@ -173,7 +173,7 @@ class CompatibleRerankClient(BaseRerank):
                 })
 
             logger.debug(
-                "OpenAI Rerank 完成",
+                "Cohere Rerank 完成",
                 model=self.model,
                 endpoint=self.endpoint,
                 input_count=len(documents),

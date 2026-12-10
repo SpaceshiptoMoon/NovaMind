@@ -13,6 +13,7 @@ from novamind.features.user.exceptions import (
     ModelConfigNotFoundError,
     ModelConfigTestFailedError,
 )
+from novamind.features.user.model_provider_catalog import MODEL_TYPES
 from novamind.features.user.models.user_model_config import ModelType, UserModelConfig
 from novamind.features.user.models.user_model_instance import UserModelInstance
 from novamind.features.user.repository.model_config_repository import (
@@ -1332,7 +1333,7 @@ class ModelConfigService:
 
         result = AvailableModelsWithInfoResponse()
 
-        for model_type in ["llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr"]:
+        for model_type in MODEL_TYPES:
             configs = await self.repo.list_by_user(user_id, model_type)
             seen = set()
             infos = []

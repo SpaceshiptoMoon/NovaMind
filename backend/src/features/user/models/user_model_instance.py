@@ -2,7 +2,7 @@
 from typing import Any
 
 from novamind.core.database.base import BaseModel
-from sqlalchemy import JSON, BigInteger, Column, ForeignKey, Index, Integer, String
+from sqlalchemy import JSON, BigInteger, Column, ForeignKey, Index, String
 
 
 class UserModelInstance(BaseModel):

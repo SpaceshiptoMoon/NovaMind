@@ -89,11 +89,6 @@ _VLM_QUOTA_OR_AUTH_MARKERS = (
     "permission denied",
 )
 
-# 转写锚点行前缀匹配：「[HH:MM:SS#idx]（可选说话人标签）正文」——
-# 清洗/切分共用（批次②③）。
-_ANCHOR_LINE_RE = re.compile(r"^(\[\d{2}:\d{2}:\d{2}#\d+\])")
-
-
 def is_vlm_quota_or_auth_error(exc: BaseException) -> bool:
     """判断 VLM 调用异常是否属于配额/鉴权类（可降级，无需重试）。
 
@@ -322,14 +317,6 @@ async def _run_asr_transcription(
         speaker_count=speaker_count,
         lock_held=True,
     )
-
-
-def _split_anchor_line(line: str) -> tuple[str, str] | None:
-    """拆分「[锚点] 文本」行为 (锚点前缀, 正文)；无锚点返回 None。"""
-    m = _ANCHOR_LINE_RE.match(line)
-    if not m:
-        return None
-    return m.group(1), line[m.end():].lstrip()
 
 
 async def clean_transcript_lines(

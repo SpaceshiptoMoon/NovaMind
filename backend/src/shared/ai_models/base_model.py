@@ -228,7 +228,7 @@ class BaseLLM(ABC):
                 当前各实现生效情况：openai_compatible 透传给服务商生效；
                 anthropic/ollama 收参但静默丢弃（约束退化为纯提示词）。
                 调用方不应假设约束一定生效，JSON 输出须配提取容错
-                （见 shared/utils/llm_response 与 shared/ai_models/llm/json_mode）。
+                （见 shared/utils/llm_response）。
 
         Returns:
             生成的文本

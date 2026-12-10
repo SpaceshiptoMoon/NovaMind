@@ -1,6 +1,6 @@
 """BaseLLM 无工具委托测试：tools 为空时任何协议都可走 generate_with_tools（系列）。
 
-历史 bug：Transformers/Ollama 纯文本对话报「此 LLM 后端不支持工具调用」——
+历史 bug：无工具调用能力的后端纯文本对话报「此 LLM 后端不支持工具调用」——
 agent_engine 无工具路径也统一调 generate_with_tools(tools=None)。
 """
 from collections.abc import AsyncGenerator
@@ -10,7 +10,7 @@ from novamind.shared.ai_models.base_model import BaseLLM, LLMResponseWithTools
 
 
 class _TextOnlyLLM(BaseLLM):
-    """只实现纯文本两方法的协议桩（模拟 Ollama/Transformers 现状）。"""
+    """只实现纯文本两方法的协议桩（模拟无工具调用能力的后端现状）。"""
 
     async def generate_text(self, prompt, max_tokens=2048, temperature=0.7,
                             top_p=0.8, response_format=None, enable_thinking=False) -> str:

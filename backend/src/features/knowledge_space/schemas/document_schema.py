@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer
+from novamind.features.knowledge_space.schemas.serializers import serialize_status_int
 
 
 # 延迟导入以避免循环依赖
@@ -44,17 +45,7 @@ class DocumentResponse(BaseModel):
 
     @field_serializer('status')
     def serialize_status(self, value) -> int:
-        """序列化状态枚举为整数。
-
-        Args:
-            value: 待序列化的状态值，可能是枚举、整数或 None。
-
-        Returns:
-            枚举取其 value；整数原样返回；None 兜底 0。
-        """
-        if hasattr(value, 'value'):
-            return value.value
-        return int(value) if value is not None else 0
+        return serialize_status_int(value, default=0)
 
     @computed_field
     @property

@@ -9,6 +9,7 @@ from novamind.features.knowledge_space.models.knowledge_space import (
     SpaceVisibility,
 )
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+from novamind.features.knowledge_space.schemas.serializers import serialize_status_int
 
 
 class SpaceEmbeddingConfig(BaseModel):
@@ -115,17 +116,7 @@ class SpaceResponse(BaseModel):
 
     @field_serializer('status')
     def serialize_status(self, value) -> int:
-        """序列化状态枚举为整数。
-
-        Args:
-            value: 待序列化的状态值，可能是枚举、整数或 None。
-
-        Returns:
-            枚举取其 value；整数原样返回；None 兜底 1（活跃）。
-        """
-        if hasattr(value, 'value'):
-            return value.value
-        return int(value) if value is not None else 1
+        return serialize_status_int(value, default=1)
 
     def get_description(self) -> str:
         """获取描述（从 config 中提取）"""

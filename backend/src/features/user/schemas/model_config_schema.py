@@ -3,7 +3,29 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from novamind.features.user.model_provider_catalog import MODEL_TYPES
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# 模型类型白名单单一来源（厂商目录 MODEL_TYPES），四类请求校验器共享
+_ALLOWED_MODEL_TYPES = set(MODEL_TYPES)
+
+
+def validate_model_type_value(v: str) -> str:
+    """校验模型类型属目录白名单并归一为小写。
+
+    Args:
+        v: 待校验的模型类型字符串。
+
+    Returns:
+        归一为小写后的模型类型。
+
+    Raises:
+        ValueError: 不在白名单内。
+    """
+    lowered = v.lower()
+    if lowered not in _ALLOWED_MODEL_TYPES:
+        raise ValueError(f"不支持的模型类型: {v}，支持的类型: {sorted(_ALLOWED_MODEL_TYPES)}")
+    return lowered
 
 # ========== 凭据/端点通用格式守卫（mixin） ==========
 
@@ -111,21 +133,7 @@ class ModelConfigBase(_CredentialGuards, BaseModel):
     @field_validator('model_type')
     @classmethod
     def validate_model_type(cls, v: str) -> str:
-        """验证模型类型属白名单并归一为小写。
-
-        Args:
-            v: 待校验的模型类型字符串。
-
-        Returns:
-            归一为小写后的模型类型。
-
-        Raises:
-            ValueError: 不在 llm/embedding/rerank/vlm_image/vlm_video/asr 白名单内。
-        """
-        allowed = {"llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr"}
-        if v.lower() not in allowed:
-            raise ValueError(f"不支持的模型类型: {v}，支持的类型: {allowed}")
-        return v.lower()
+        return validate_model_type_value(v)
 
 
 class ModelConfigCreate(ModelConfigBase):
@@ -207,21 +215,7 @@ class ModelTestRequest(_CredentialGuards, BaseModel):
     @field_validator('model_type')
     @classmethod
     def validate_model_type(cls, v: str) -> str:
-        """校验模型类型属白名单（llm/embedding/rerank/vlm/asr）并归一为小写。
-
-        Args:
-            v: 待校验的模型类型字符串。
-
-        Returns:
-            归一为小写后的模型类型。
-
-        Raises:
-            ValueError: 不在白名单内。
-        """
-        allowed = {"llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr"}
-        if v.lower() not in allowed:
-            raise ValueError(f"不支持的模型类型: {v}")
-        return v.lower()
+        return validate_model_type_value(v)
 
 
 class ModelTestResponse(BaseModel):
@@ -378,21 +372,7 @@ class AddInstanceModelRequest(_CredentialGuards, BaseModel):
     @field_validator('model_type')
     @classmethod
     def validate_model_type(cls, v: str) -> str:
-        """校验模型类型属白名单并归一为小写，且在厂商支持范围内之外的基础白名单。
-
-        Args:
-            v: 待校验的模型类型字符串。
-
-        Returns:
-            归一为小写后的模型类型。
-
-        Raises:
-            ValueError: 不在 llm/embedding/rerank/vlm_image/vlm_video/asr 白名单内。
-        """
-        allowed = {"llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr"}
-        if v.lower() not in allowed:
-            raise ValueError(f"不支持的模型类型: {v}，支持的类型: {allowed}")
-        return v.lower()
+        return validate_model_type_value(v)
 
 
 class SetDefaultModelRequest(BaseModel):
@@ -403,18 +383,4 @@ class SetDefaultModelRequest(BaseModel):
     @field_validator('model_type')
     @classmethod
     def validate_model_type(cls, v: str) -> str:
-        """校验模型类型属白名单并归一为小写。
-
-        Args:
-            v: 待校验的模型类型字符串。
-
-        Returns:
-            归一为小写后的模型类型。
-
-        Raises:
-            ValueError: 不在白名单内。
-        """
-        allowed = {"llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr"}
-        if v.lower() not in allowed:
-            raise ValueError(f"不支持的模型类型: {v}，支持的类型: {allowed}")
-        return v.lower()
+        return validate_model_type_value(v)

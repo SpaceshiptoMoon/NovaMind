@@ -174,10 +174,14 @@ def _checksum_registered(repo_id: str, filename: str) -> bool:
 
 
 def main() -> int:
+    from novamind.engines.document.media.audio.audio_utils import (
+        LOCAL_WHISPER_SUPPORTED_MODELS,
+    )
+
     parser = argparse.ArgumentParser(description="下载本地 faster-whisper ASR 模型")
     parser.add_argument(
         "--model",
-        choices=["tiny", "base", "small", "medium", "large-v2", "large-v3"],
+        choices=list(LOCAL_WHISPER_SUPPORTED_MODELS),
         help="模型档位（默认按 YAML local_whisper_model / 引擎默认档解析）",
     )
     parser.add_argument("--model-dir", help="目标模型目录（默认按运行时优先级解析）")

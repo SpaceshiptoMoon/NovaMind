@@ -46,18 +46,8 @@ class ModelInstanceRepository:
         result = await self.db.execute(stmt)
         return list(result.scalars().all())
 
-    async def count_by_user(self, user_id: int) -> int:
-        """统计用户实例总数。
 
-        Args:
-            user_id: 用户 ID。
 
-        Returns:
-            实例数量。
-        """
-        stmt = select(func.count(UserModelInstance.id)).where(UserModelInstance.user_id == user_id)
-        result = await self.db.execute(stmt)
-        return result.scalar() or 0
 
     async def exists_name(
         self,

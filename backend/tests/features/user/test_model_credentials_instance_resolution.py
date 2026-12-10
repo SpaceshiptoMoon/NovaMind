@@ -82,7 +82,7 @@ def _make_config(instance_id=None, protocol="qwen_video", extra=None, inline_key
     from novamind.features.user.models.user_model_config import UserModelConfig
 
     cfg = UserModelConfig(
-        id=100, user_id=10, model_type=4,  # vlm
+        id=100, user_id=10, model_type=4,  # vlm_image
         protocol=protocol, model="gpt-4o",
         base_url=inline_url, api_key=inline_key, extra_config=extra,
         instance_id=instance_id, is_default=False,
@@ -102,7 +102,7 @@ class TestBoundRowResolution:
         cfg = _make_config(instance_id=5, protocol="qwen_video")
         svc = _make_service(cfg, inst, monkeypatch)
 
-        creds = await svc.get_credentials_by_model(10, "vlm", "gpt-4o")
+        creds = await svc.get_credentials_by_model(10, "vlm_image", "gpt-4o")
         assert creds is not None
         assert creds.protocol == "qwen_video"  # 行级快照，不是实例的 openai
         assert creds.base_url == "https://instance.example.com/v1"
@@ -119,7 +119,7 @@ class TestBoundRowResolution:
         cfg = _make_config(instance_id=5, extra={"timeout": 30, "dimension": 1024})
         svc = _make_service(cfg, inst, monkeypatch)
 
-        creds = await svc.get_credentials_by_model(10, "vlm", "gpt-4o")
+        creds = await svc.get_credentials_by_model(10, "vlm_image", "gpt-4o")
         assert creds.extra_config == {"auth_type": "bearer", "timeout": 30, "dimension": 1024}
 
 
@@ -136,7 +136,7 @@ class TestLegacyRowResolution:
         cfg.extra_config = {"quirk": True}
         svc = _make_service(cfg, None, monkeypatch)
 
-        creds = await svc.get_credentials_by_model(10, "vlm", "gpt-4o")
+        creds = await svc.get_credentials_by_model(10, "vlm_image", "gpt-4o")
         assert creds.protocol == "openai"
         assert creds.base_url == "https://inline.example.com/v1"
         assert creds.api_key == "sk-inline"
@@ -147,7 +147,7 @@ class TestLegacyRowResolution:
         cfg = _make_config(instance_id=999, inline_key=None, inline_url=None)
         svc = _make_service(cfg, None, monkeypatch)  # 实例仓储查不到 999
 
-        creds = await svc.get_credentials_by_model(10, "vlm", "gpt-4o")
+        creds = await svc.get_credentials_by_model(10, "vlm_image", "gpt-4o")
         # 绑定行内联列已清空 → 空凭据显性暴露，而非拿到错误凭据
         assert creds.base_url is None
         assert creds.api_key is None
