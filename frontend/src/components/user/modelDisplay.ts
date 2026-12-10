@@ -115,6 +115,9 @@ export const PROTOCOL_OPTIONS: Record<string, ProtocolOption> = {
   },
 }
 
+/** 本地 faster-whisper 支持的转写档位（与后端 LOCAL_WHISPER_SUPPORTED_MODELS 对齐，不含 large-v2） */
+export const LOCAL_WHISPER_TIERS = ['tiny', 'base', 'small', 'medium', 'large-v3'] as const
+
 /** 每个数据类型支持的协议选项（与后端工厂注册表/目录白名单对齐） */
 export const PROTOCOLS_BY_TYPE: Record<ModelType, ProtocolOption[]> = {
   llm: [PROTOCOL_OPTIONS.openai!, PROTOCOL_OPTIONS.anthropic!, PROTOCOL_OPTIONS.ollama!,],

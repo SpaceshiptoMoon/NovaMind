@@ -70,7 +70,16 @@
         </el-form-item>
 
         <el-form-item label="模型名称" required>
-          <el-input v-model="form.model" :placeholder="targetProvider?.model_placeholder || '模型名称'" />
+          <el-select
+            v-if="isLocalWhisper"
+            v-model="form.model"
+            :teleported="false"
+            placeholder="选择转写档位"
+            style="width: 100%"
+          >
+            <el-option v-for="t in LOCAL_WHISPER_TIERS" :key="t" :label="t" :value="t" />
+          </el-select>
+          <el-input v-else v-model="form.model" :placeholder="targetProvider?.model_placeholder || '模型名称'" />
         </el-form-item>
 
         <el-form-item label="高级配置">
@@ -135,6 +144,7 @@ import {
   type ProtocolOption,
 } from './modelDisplay'
 import { extraConfigTemplate, supportsExtraConfig } from './extraConfigDocs'
+import { LOCAL_WHISPER_TIERS } from './modelDisplay'
 
 const props = defineProps<{
   modelValue: boolean
@@ -210,6 +220,9 @@ const apiKeyRequired = computed(() => targetProvider.value?.api_key_required ?? 
  *  Base URL 仅在「必填或协议有默认地址」时显示（如 dashscope ASR 无 URL 概念，隐藏） */
 const showBaseUrl = computed(() => baseUrlRequired.value || !!targetProvider.value?.base_url)
 const showApiKey = computed(() => protocolDef.value?.key !== 'asr-local')
+
+/** 本地 Whisper：模型名 = 转写档位下拉 */
+const isLocalWhisper = computed(() => protocolDef.value?.key === 'asr-local')
 
 /** 分步前进门槛：当前步已完成必要选择 */
 const stepValid = computed(() => {
