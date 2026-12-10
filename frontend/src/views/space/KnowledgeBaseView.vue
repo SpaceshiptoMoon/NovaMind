@@ -20,10 +20,6 @@
           <el-icon><Plus /></el-icon>
           新建知识库
         </el-button>
-        <el-button
-          v-if="canSeeOps"
-          @click="router.push(`/home/spaces/${spaceId}/ops`)"
-        >知识运营</el-button>
         <el-button @click="fetchKnowledgeBases">刷新</el-button>
       </div>
     </div>
