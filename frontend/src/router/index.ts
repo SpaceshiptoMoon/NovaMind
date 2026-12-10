@@ -222,14 +222,6 @@ const router = createRouter({
               meta: { title: '空间设置' },
             },
             {
-              // 空间评测落地页（顶栏「评测」一级导航）：列出空间内知识库，
-              // 点击进入 KB 评测工作台
-              path: ':id/evaluation',
-              name: 'SpaceEvaluation',
-              component: () => import('@/views/space/SpaceEvaluationView.vue'),
-              meta: { title: '评测' },
-            },
-            {
               // 知识运营区：收件箱式一页（结论行+待办流+折叠明细）为默认子页，
               // gaps/queue/health 保留为下钻子路由（从收件箱折叠区进入）；
               // overview 职能由收件箱吸收，旧路径 redirect 保通知链接与书签兼容
