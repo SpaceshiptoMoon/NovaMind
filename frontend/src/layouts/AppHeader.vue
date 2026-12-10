@@ -6,15 +6,19 @@
       <SpaceSwitcher variant="header" />
       <template v-if="currentSpaceId">
         <div class="header-divider" />
-        <button
-          v-if="canSeeOps"
-          type="button"
-          class="ops-nav-link"
-          :class="{ 'is-active': route.path === `/home/spaces/${currentSpaceId}/ops` }"
-          @click="router.push(`/home/spaces/${currentSpaceId}/ops`)"
-        >
-          知识运营
-        </button>
+        <nav class="top-nav" aria-label="空间工作台导航">
+          <button
+            v-for="item in spaceNav"
+            :key="item.key"
+            v-show="item.visible"
+            type="button"
+            class="top-nav-item"
+            :class="{ 'is-active': isNavActive(item) }"
+            @click="router.push(item.to())"
+          >
+            {{ item.label }}
+          </button>
+        </nav>
       </template>
       <template v-if="crumbStore.items.length > 0">
         <div class="header-divider" />
@@ -155,6 +159,26 @@ const currentSpaceId = computed(() => spaceStore.currentSpace?.id ?? null)
 const spaceIdRef = computed(() => currentSpaceId.value) as unknown as Ref<number>
 const { isSpaceAdmin } = useMySpaceRole(spaceIdRef)
 const canSeeOps = computed(() => permStore.isAdmin || isSpaceAdmin.value)
+
+/** 空间工作台一级导航（顶栏）：路由随当前空间切换；运营项按角色门控 */
+const spaceNav = computed(() => {
+  const sid = currentSpaceId.value
+  if (sid == null) return []
+  return [
+    { key: 'kbs', label: '知识库', visible: true, to: () => `/home/spaces/${sid}/knowledge-bases`, match: `/home/spaces/${sid}/knowledge-bases` },
+    { key: 'search', label: '知识检索', visible: true, to: () => `/home/spaces/${sid}/search`, match: `/home/spaces/${sid}/search` },
+    { key: 'ops', label: '知识运营', visible: canSeeOps.value, to: () => `/home/spaces/${sid}/ops`, match: `/home/spaces/${sid}/ops` },
+    { key: 'settings', label: '空间设置', visible: true, to: () => `/home/spaces/${sid}/settings`, match: `/home/spaces/${sid}/settings` },
+  ]
+})
+
+function isNavActive(item: { match: string }): boolean {
+  // 知识库为空间首页：/spaces/:id 精确归属知识库项；其余按前缀匹配
+  if (item.match.endsWith('/knowledge-bases')) {
+    return route.path === item.match || route.path === `/home/spaces/${currentSpaceId.value}`
+  }
+  return route.path.startsWith(item.match)
+}
 const userStore = useUserStore()
 const { theme, toggleTheme } = useTheme()
 
@@ -257,23 +281,30 @@ const handleCommand = async (command: string) => {
 }
 
 /* 切换器与面包屑之间的细分隔线 */
-.ops-nav-link {
+.top-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.top-nav-item {
   border: none;
   background: transparent;
-  padding: 4px 10px;
+  padding: 5px 12px;
   border-radius: 6px;
   font-size: 14px;
   color: rgba(0, 0, 0, 0.65);
   cursor: pointer;
+  white-space: nowrap;
   transition: color 0.2s, background 0.2s;
 }
 
-.ops-nav-link:hover {
+.top-nav-item:hover {
   color: #1677ff;
   background: #e6f4ff;
 }
 
-.ops-nav-link.is-active {
+.top-nav-item.is-active {
   color: #1677ff;
   background: #e6f4ff;
   font-weight: 500;
