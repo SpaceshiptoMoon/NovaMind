@@ -205,6 +205,7 @@ const spaceNav = computed(() => {
     { key: 'kbs', label: '知识库', visible: true, to: () => `/home/spaces/${sid}/knowledge-bases`, match: `/home/spaces/${sid}/knowledge-bases` },
     { key: 'search', label: '知识检索', visible: true, to: () => `/home/spaces/${sid}/search`, match: `/home/spaces/${sid}/search` },
     { key: 'ops', label: '知识运营', visible: canSeeOps.value, to: () => `/home/spaces/${sid}/ops`, match: `/home/spaces/${sid}/ops` },
+    { key: 'evaluation', label: '评测', visible: true, to: () => `/home/spaces/${sid}/evaluation`, match: `/home/spaces/${sid}/evaluation` },
     { key: 'settings', label: '空间设置', visible: true, to: () => `/home/spaces/${sid}/settings`, match: `/home/spaces/${sid}/settings` },
   ]
 })
