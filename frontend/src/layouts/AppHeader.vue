@@ -3,6 +3,10 @@
     <!-- 左区：空间切换器（原侧栏上移，内联 chip 形态）+ 分隔线 + 面包屑 +
          页头动作（如空间设置）。面包屑链路自 KB 级起——空间名由切换器承载 -->
     <div class="header-left">
+      <button type="button" class="brand-link" @click="router.push('/home')" aria-label="回首页">
+        <UnicornIcon :size="18" />
+        <span class="brand-name">NovaMind</span>
+      </button>
       <SpaceSwitcher variant="header" />
       <template v-if="currentSpaceId">
         <div class="header-divider" />
@@ -42,6 +46,16 @@
     </div>
 
     <div class="header-right">
+      <!-- 全局检索：回车跳全局检索页（q 透传） -->
+      <el-input
+        v-model="globalSearch"
+        class="global-search"
+        placeholder="全局搜索"
+        :prefix-icon="Search"
+        clearable
+        @keyup.enter="goGlobalSearch"
+      />
+
       <!-- 主题切换 -->
       <el-icon :size="20" class="theme-toggle" @click="toggleTheme">
         <Sunny v-if="theme === 'dark'" />
@@ -114,6 +128,22 @@
               <el-icon><Cpu /></el-icon>
               模型管理
             </el-dropdown-item>
+            <el-dropdown-item command="api-keys">
+              <el-icon><Key /></el-icon>
+              API 密钥
+            </el-dropdown-item>
+            <template v-if="permStore.hasPermission('user.manage')">
+              <el-dropdown-item divided command="admin/users">
+                <el-icon><User /></el-icon>
+                用户管理
+              </el-dropdown-item>
+            </template>
+            <template v-if="permStore.hasPermission('role.manage')">
+              <el-dropdown-item command="admin/roles">
+                <el-icon><Cpu /></el-icon>
+                角色管理
+              </el-dropdown-item>
+            </template>
             <el-dropdown-item divided command="logout">
               <el-icon><SwitchButton /></el-icon>
               退出登录
@@ -136,7 +166,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { User, SwitchButton, Cpu, Bell, Moon, Sunny } from '@element-plus/icons-vue'
+import { User, SwitchButton, Cpu, Key, Bell, Moon, Sunny, Search } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { useSpaceStore } from '@/stores/space'
 import { usePermissionStore } from '@/stores/permission'
@@ -152,6 +182,13 @@ import { useTheme } from '@/composables/useTheme'
 
 const router = useRouter()
 const route = useRoute()
+
+// 全局检索：回车跳全局检索页（q 透传）
+const globalSearch = ref('')
+function goGlobalSearch() {
+  const q = globalSearch.value.trim()
+  router.push(q ? `/home/search?q=${encodeURIComponent(q)}` : '/home/search')
+}
 const spaceStore = useSpaceStore()
 const permStore = usePermissionStore()
 
@@ -229,6 +266,18 @@ const handleCommand = async (command: string) => {
   }
   if (command === 'models') {
     router.push('/home/settings/models')
+    return
+  }
+  if (command === 'api-keys') {
+    router.push('/home/settings/api-keys')
+    return
+  }
+  if (command === 'admin/users') {
+    router.push('/home/admin/users')
+    return
+  }
+  if (command === 'admin/roles') {
+    router.push('/home/admin/roles')
     return
   }
   if (command === 'logout') {
@@ -527,4 +576,34 @@ const handleCommand = async (command: string) => {
     padding: 0 var(--space-2);
   }
 }
+.brand-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: rgba(0, 0, 0, 0.88);
+}
+
+.brand-link:hover {
+  background: #e6f4ff;
+}
+
+.brand-name {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.global-search {
+  width: 180px;
+  transition: width 0.2s;
+}
+
+.global-search:focus-within {
+  width: 240px;
+}
+
 </style>

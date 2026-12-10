@@ -1,22 +1,6 @@
 <template>
   <aside class="workbench-sidebar" :class="{ collapsed }" aria-label="工作台侧栏">
-    <!-- 品牌行：展开态右缘是收起箭头；折叠态下方紧跟显式展开钮（控件必须可见可点） -->
-    <div class="brand-row" :title="collapsed ? 'NovaMind' : undefined">
-      <span class="brand-mark"><UnicornIcon :size="18" /></span>
-      <span v-if="!collapsed" class="brand-name">NovaMind</span>
-      <button
-        v-if="!collapsed"
-        type="button"
-        class="brand-collapse"
-        title="收起侧栏"
-        aria-label="收起侧栏"
-        @click="collapsed = true"
-      >
-        <el-icon :size="14"><Fold /></el-icon>
-      </button>
-    </div>
-
-    <!-- 折叠轨的展开钮（紧随 logo，与轨上图标同形态） -->
+    <!-- 折叠轨的展开钮（置顶：品牌已上移顶栏） -->
     <button
       v-if="collapsed"
       type="button"
@@ -34,40 +18,6 @@
       <KbRegister v-if="!collapsed && sidebarSpaceId" :space-id="sidebarSpaceId" />
     </div>
 
-    <!-- 系统沉底：低频工具不占常驻行——展开态为文字行（点开向上弹菜单），
-         折叠态为单图标（向右弹菜单）。分隔线只留这一条，锚定底缘 -->
-    <div class="system-slot">
-      <el-popover
-        v-if="!collapsed"
-        placement="top-start"
-        :width="180"
-        :show-arrow="false"
-        trigger="click"
-      >
-        <template #reference>
-          <button type="button" class="system-row" title="系统" aria-label="系统菜单">
-            <el-icon :size="14"><Setting /></el-icon>
-            <span class="system-row-text">系统</span>
-            <el-icon :size="12" class="system-row-chevron"><ArrowUp /></el-icon>
-          </button>
-        </template>
-        <SidebarSystemGroup class="popover-system" />
-      </el-popover>
-      <el-popover
-        v-else
-        placement="right-start"
-        :width="180"
-        :show-arrow="false"
-        trigger="click"
-      >
-        <template #reference>
-          <button type="button" class="collapsed-system" title="系统" aria-label="系统菜单">
-            <el-icon :size="16"><Setting /></el-icon>
-          </button>
-        </template>
-        <SidebarSystemGroup class="popover-system" />
-      </el-popover>
-    </div>
   </aside>
 </template>
 
@@ -86,12 +36,11 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowUp, Expand, Fold, Setting } from '@element-plus/icons-vue'
+import { Expand, Fold } from '@element-plus/icons-vue'
 import { useSpaceStore } from '@/stores/space'
 import { useUserStore } from '@/stores/user'
 import UnicornIcon from '@/components/common/UnicornIcon.vue'
 import KbRegister from './KbRegister.vue'
-import SidebarSystemGroup from './SidebarSystemGroup.vue'
 
 const COLLAPSED_KEY = 'novamind:sidebar-collapsed'
 /** 折叠的初始默认视口阈值：平板及以下以内容为优先 */
@@ -235,73 +184,6 @@ onMounted(() => {
 
 /* ===== 系统沉底槽 ===== */
 /* 全侧栏唯一保留的分隔线：锚定底缘工具区，与 KB 主体分区 */
-.system-slot {
-  flex-shrink: 0;
-  border-top: 1px solid var(--color-border-light);
-  padding-top: var(--space-1);
-}
-
-.system-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  height: 32px;
-  padding: 0 var(--space-3);
-  border: none;
-  background: none;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  text-align: left;
-  font-size: var(--text-sm);
-  border-radius: var(--radius-md);
-  transition:
-    color var(--transition-fast),
-    background var(--transition-fast);
-}
-
-.system-row:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text);
-}
-
-/* 字形列统一 18px 宽：与 KB 行/系统菜单项的文字起点同一竖线 */
-.system-row .el-icon {
-  flex-shrink: 0;
-  width: 18px;
-}
-
-.system-row-chevron {
-  margin-left: auto;
-  color: var(--color-text-faint);
-}
-
-.collapsed .system-slot {
-  display: flex;
-  justify-content: center;
-}
-
-/* 折叠态系统图标钮：窄轨上与品牌/展开钮同轴居中 */
-.collapsed-system {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border: none;
-  background: none;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  border-radius: var(--radius-md);
-  transition:
-    color var(--transition-fast),
-    background var(--transition-fast);
-}
-
-.collapsed-system:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text);
-}
 
 /* 折叠轨的展开钮：与轨上图标钮同形态（36px 居中、hover 浅底） */
 .rail-expand {
