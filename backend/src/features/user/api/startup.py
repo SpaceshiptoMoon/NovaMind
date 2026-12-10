@@ -240,7 +240,7 @@ async def _drop_legacy_is_admin_column(db) -> None:
 
 
 async def init_user_components() -> None:
-    """初始化用户模块：RBAC 预置 seed、editor 废弃迁移、is_admin→role 迁移、删遗留列、协议改名迁移、模型配置实例化回填、默认管理员账户。"""
+    """初始化用户模块：RBAC 预置 seed、editor 废弃迁移、is_admin→role 迁移、删遗留列、协议改名迁移、本地 ASR 档位供给、模型配置实例化回填、默认管理员账户。"""
     async with get_db_session() as db:
         await _init_rbac_seed(db)
         await _deprecate_editor_role(db)
@@ -248,7 +248,118 @@ async def init_user_components() -> None:
         await _drop_legacy_is_admin_column(db)
         await _migrate_legacy_protocol_values(db)
         await _backfill_model_instances(db)
+        await _sync_local_whisper_models(db)
     await create_admin_user()
+
+
+async def _sync_local_whisper_models(db) -> None:
+    """按本机已下载的 faster-whisper 档位，自动为管理员补齐本地 ASR 模型行（幂等供给）。
+
+    本地 ASR 是基础设施供给语义：档位清单由 YAML/部署决定并下载，启动期把
+    「磁盘上已有模型文件的档位」注册为管理员名下的模型行（共享"本地 Whisper"
+    端点，无 URL/Key），用户无需手动添加。管理员尚未创建（首次启动）或本机
+    无任何已下载档位时跳过，下一启动补齐；用户删除的档位行会随启动重新供给
+    （预装配语义）。多用户部署时如需为其他用户供给，可复制该模式扩展。
+    """
+    from pathlib import Path
+
+    from sqlalchemy import select
+
+    from novamind.engines.document.media.audio import default_faster_whisper_cache_dir
+    from novamind.features.user.models.user import User as UserModel
+    from novamind.features.user.models.user_model_config import UserModelConfig
+    from novamind.features.user.models.user_model_instance import UserModelInstance
+    from novamind.features.user.repository.model_config_repository import (
+        MODEL_TYPE_MAP,
+    )
+    from novamind.features.user.repository.model_instance_repository import (
+        ModelInstanceRepository,
+    )
+
+    async def _downloaded_tiers() -> list[str]:
+        """本机已下载完整模型文件的档位（audio_utils 白名单内的档位名）。"""
+        from novamind.engines.document.media.audio.audio_utils import (
+            LOCAL_WHISPER_SUPPORTED_MODELS,
+        )
+
+        tiers: list[str] = []
+        for slug in LOCAL_WHISPER_SUPPORTED_MODELS:
+            if (Path(default_faster_whisper_cache_dir(slug)) / "model.bin").exists():
+                tiers.append(slug)
+        return tiers
+
+    admin_username = get_config().admin.username
+    admin = (
+        await db.execute(select(UserModel).where(UserModel.username == admin_username))
+    ).scalar_one_or_none()
+    if admin is None:
+        logger.info("本地 ASR 供给跳过：管理员账户尚未创建", username=admin_username)
+        return
+
+    tiers = await _downloaded_tiers()
+    if not tiers:
+        logger.info("本地 ASR 供给跳过：本机无已下载的 faster-whisper 档位")
+        return
+
+    # 共享"本地 Whisper"端点（协议 local，无 URL/Key 语义），幂等创建
+    local_provider = "asr_local_whisper"
+    instance = (
+        await db.execute(
+            select(UserModelInstance).where(
+                UserModelInstance.user_id == admin.id,
+                UserModelInstance.provider == local_provider,
+            )
+        )
+    ).scalar_one_or_none()
+    if instance is None:
+        instance = await ModelInstanceRepository(db).create(
+            admin.id,
+            provider=local_provider,
+            protocol="local",
+            name="本地 Whisper",
+            base_url=None,
+            api_key=None,
+            extra_config=None,
+        )
+        logger.info("本地 ASR 供给：已创建共享端点", instance_id=instance.id)
+
+    created = 0
+    asr_type = MODEL_TYPE_MAP["asr"].value
+    for tier in tiers:
+        exists = (
+            await db.execute(
+                select(UserModelConfig.id).where(
+                    UserModelConfig.user_id == admin.id,
+                    UserModelConfig.model_type == asr_type,
+                    UserModelConfig.model == tier,
+                )
+            )
+        ).scalar_one_or_none()
+        if exists is not None:
+            continue
+        db.add(
+            UserModelConfig(
+                user_id=admin.id,
+                model_type=asr_type,
+                protocol="local",
+                model=tier,
+                base_url=None,
+                api_key=None,
+                extra_config=None,
+                instance_id=instance.id,
+                is_default=False,
+            )
+        )
+        created += 1
+    await db.flush()
+    if created:
+        logger.info(
+            "本地 ASR 供给：已补齐档位模型行",
+            admin_id=admin.id,
+            tiers=tiers,
+            created=created,
+        )
+
 
 
 # 协议改名迁移表：(模型类型键, 旧协议值, 新协议值, 说明)。

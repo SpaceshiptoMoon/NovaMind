@@ -54,32 +54,19 @@
     <div v-show="step === 3" class="wiz-section">
 
       <el-form label-width="92px" class="wiz-form">
-        <div v-if="!showBaseUrl && !showApiKey" class="wiz-tip local-free-tip">
-          本地模型无需任何配置：没有 Base URL、没有 API Key，直接绑定即可
-          （模型名填档位：tiny / base / small / medium / large-v3）
-        </div>
         <el-form-item v-if="showBaseUrl" label="Base URL" :required="baseUrlRequired">
           <el-input v-model="newInstanceForm.base_url" :placeholder="baseUrlPlaceholder" />
           <div v-if="urlExample" class="wiz-tip">{{ urlExample }}</div>
           <div v-if="baseUrlRequired" class="wiz-tip">该接入方式必须填写 Base URL</div>
           <div v-else-if="!newInstanceForm.base_url" class="wiz-tip">留空使用协议默认地址</div>
         </el-form-item>
-        <el-form-item v-if="showApiKey" label="API Key" :required="apiKeyRequired">
+        <el-form-item label="API Key" :required="apiKeyRequired">
           <el-input v-model="newInstanceForm.api_key" type="password" show-password placeholder="sk-..." />
           <div v-if="!apiKeyRequired" class="wiz-tip">该协议无需 API Key，可留空</div>
         </el-form-item>
 
         <el-form-item label="模型名称" required>
-          <el-select
-            v-if="isLocalWhisper"
-            v-model="form.model"
-            :teleported="false"
-            placeholder="选择转写档位"
-            style="width: 100%"
-          >
-            <el-option v-for="t in LOCAL_WHISPER_TIERS" :key="t" :label="t" :value="t" />
-          </el-select>
-          <el-input v-else v-model="form.model" :placeholder="targetProvider?.model_placeholder || '模型名称'" />
+          <el-input v-model="form.model" :placeholder="targetProvider?.model_placeholder || '模型名称'" />
         </el-form-item>
 
         <el-form-item label="高级配置">
@@ -144,7 +131,6 @@ import {
   type ProtocolOption,
 } from './modelDisplay'
 import { extraConfigTemplate, supportsExtraConfig } from './extraConfigDocs'
-import { LOCAL_WHISPER_TIERS } from './modelDisplay'
 
 const props = defineProps<{
   modelValue: boolean
@@ -216,13 +202,8 @@ const urlExample = computed(() => protocolDef.value?.urlExample ?? '')
 const baseUrlRequired = computed(() => targetProvider.value?.base_url_required ?? false)
 const apiKeyRequired = computed(() => targetProvider.value?.api_key_required ?? true)
 
-/** 字段显隐：本地协议（asr-local）零配置——URL/Key 都无语义，直接隐藏；
- *  Base URL 仅在「必填或协议有默认地址」时显示（如 dashscope ASR 无 URL 概念，隐藏） */
+/** 字段显隐：Base URL 在「必填或协议有默认地址」时显示（如 dashscope ASR 无 URL 概念则隐藏） */
 const showBaseUrl = computed(() => baseUrlRequired.value || !!targetProvider.value?.base_url)
-const showApiKey = computed(() => protocolDef.value?.key !== 'asr-local')
-
-/** 本地 Whisper：模型名 = 转写档位下拉 */
-const isLocalWhisper = computed(() => protocolDef.value?.key === 'asr-local')
 
 /** 分步前进门槛：当前步已完成必要选择 */
 const stepValid = computed(() => {

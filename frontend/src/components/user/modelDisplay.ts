@@ -33,7 +33,7 @@ export const MODEL_TYPE_HINTS: Record<ModelType, string> = {
   vlm_video: '视频理解，仅 Qwen 兼容端点（百炼/vLLM 自托管）支持，协议 qwen_video',
   embedding: '文本向量化，用于语义检索（自动探测维度）',
   rerank: '检索结果重排序，走 /rerank 事实标准接口',
-  asr: '音频转写（本地 Whisper 或云端 API）',
+  asr: '音频转写（本地档位系统自动供给，或绑定云端 API）',
 }
 
 // ===== 协议优先注册（厂商目录不进 UI，用户只认协议） =====
@@ -91,13 +91,6 @@ export const PROTOCOL_OPTIONS: Record<string, ProtocolOption> = {
     instanceProtocol: 'openai',
     urlExample: '示例：https://api.siliconflow.cn/v1（硅基）｜ https://api.cohere.com（Cohere 官方）',
   },
-  'asr-local': {
-    key: 'asr-local',
-    label: '本地 Whisper（免费）',
-    desc: '在本机 GPU 上转写，音频不出服务器：无需 URL/Key/联网，开箱即用（模型已随部署装好）',
-    providerKey: 'asr_local_whisper',
-    instanceProtocol: 'local',
-  },
   'asr-openai': {
     key: 'asr-openai',
     label: 'Whisper API（按量付费）',
@@ -115,9 +108,6 @@ export const PROTOCOL_OPTIONS: Record<string, ProtocolOption> = {
   },
 }
 
-/** 本地 faster-whisper 支持的转写档位（与后端 LOCAL_WHISPER_SUPPORTED_MODELS 对齐，不含 large-v2） */
-export const LOCAL_WHISPER_TIERS = ['tiny', 'base', 'small', 'medium', 'large-v3'] as const
-
 /** 每个数据类型支持的协议选项（与后端工厂注册表/目录白名单对齐） */
 export const PROTOCOLS_BY_TYPE: Record<ModelType, ProtocolOption[]> = {
   llm: [PROTOCOL_OPTIONS.openai!, PROTOCOL_OPTIONS.anthropic!, PROTOCOL_OPTIONS.ollama!,],
@@ -125,11 +115,7 @@ export const PROTOCOLS_BY_TYPE: Record<ModelType, ProtocolOption[]> = {
   vlm_video: [PROTOCOL_OPTIONS.qwen_video!,],
   embedding: [PROTOCOL_OPTIONS.openai!, PROTOCOL_OPTIONS.ollama!,],
   rerank: [PROTOCOL_OPTIONS.cohere!,],
-  asr: [
-    PROTOCOL_OPTIONS['asr-local']!,
-    PROTOCOL_OPTIONS['asr-openai']!,
-    PROTOCOL_OPTIONS['asr-dashscope']!,
-  ],
+  asr: [PROTOCOL_OPTIONS['asr-openai']!, PROTOCOL_OPTIONS['asr-dashscope']!],
 }
 
 /** 经典配置伪厂商键（回填后仍内联持凭据的存量行分组；目录键均为小写下划线风格，不会冲突） */
