@@ -16,6 +16,7 @@ from novamind.shared.ai_models.base_model import (
     LLMResponseWithTools,
     ToolCall,
 )
+from novamind.shared.ai_models.constants import OLLAMA_DEFAULT_BASE_URL
 from novamind.shared.ai_models.errors import translate_provider_error
 from novamind.shared.logging import get_logger
 from tenacity import (
@@ -44,7 +45,7 @@ class OllamaLLM(BaseLLM):
     def __init__(
         self,
         api_key: str = "",
-        base_url: str = "http://localhost:11434",
+        base_url: str = OLLAMA_DEFAULT_BASE_URL,
         model_name: str = "llama3",
         timeout: int = 60,
         max_retries: int = 3,

@@ -7,6 +7,7 @@ Ollama 原生 Embedding 客户端
 
 import httpx
 from novamind.shared.ai_models.base_model import BaseEmbedding
+from novamind.shared.ai_models.constants import OLLAMA_DEFAULT_BASE_URL
 from novamind.shared.logging import get_logger
 from tenacity import (
     retry,
@@ -29,7 +30,7 @@ class OllamaEmbedding(BaseEmbedding):
     def __init__(
         self,
         api_key: str = "",
-        base_url: str = "http://localhost:11434",
+        base_url: str = OLLAMA_DEFAULT_BASE_URL,
         model_name: str = "nomic-embed-text",
         expected_dimension: int | None = None,
         timeout: int = 60,

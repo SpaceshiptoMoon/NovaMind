@@ -15,6 +15,8 @@ model_types 必须严格对齐 ``shared/ai_models`` 各协议工厂注册表实�
 """
 from dataclasses import dataclass, field
 
+from novamind.shared.ai_models.constants import OLLAMA_DEFAULT_BASE_URL
+
 # 模型类型白名单（与 model_config_schema 的校验同源）
 MODEL_TYPES: tuple[str, ...] = ("llm", "embedding", "rerank", "vlm_image", "vlm_video", "asr")
 
@@ -154,7 +156,7 @@ _PROVIDER_SPECS: tuple[ModelProviderSpec, ...] = (
         label="Ollama",
         protocol="ollama",
         model_types=("llm", "vlm_image", "embedding"),
-        base_url="http://localhost:11434",
+        base_url=OLLAMA_DEFAULT_BASE_URL,
         base_url_required=True,
         api_key_required=False,
         doc_link="https://ollama.com",

@@ -6,7 +6,7 @@
 以 hasattr(generate_text_from_frames) 守卫），openai 映射纯文本实现类。
 """
 
-from novamind.shared.ai_models.base_model import BaseLLM, LLMCapabilities, resolve_capabilities
+from novamind.shared.ai_models.base_model import BaseLLM
 from novamind.shared.ai_models.llm import (
     AnthropicLLM,
     OllamaLLM,
@@ -82,8 +82,5 @@ def create_vlm_client(
 
 
 __all__ = [
-    "BaseLLM",
-    "LLMCapabilities",
-    "resolve_capabilities",
     "create_vlm_client",
 ]
