@@ -137,6 +137,11 @@ knowledge_base:
     # 部署期由 deploy 脚本按同一规则预装到 backend/.cache/faster-whisper/{档位}
     # （compose 挂载为 /app/.cache/faster-whisper，容器重建不丢）。
     local_whisper_model:
+    # 部署期额外预下载的本地 ASR 档位清单（deploy 脚本逐档下载，已有档位幂等跳过）。
+    # 默认空 = 只预装默认档（有 GPU → large-v3，仅 CPU → small）。
+    # 可选档位：tiny / base / small / medium / large-v2 / large-v3
+    # 示例（同时预装多档供运行时按需切换）：["tiny", "base", "medium"]
+    local_whisper_extra_models: []
     # 显式模型目录（绝对路径）。存量部署兼容通道，最高优先——配置后 local_whisper_model
     # 与部署预装目录均被覆盖。Docker 部署一般无需配置。
     local_whisper_model_dir:

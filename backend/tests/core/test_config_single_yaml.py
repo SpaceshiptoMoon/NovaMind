@@ -180,3 +180,23 @@ def test_parsing_local_whisper_quality_keys_defaults_and_explicit(config_dir):
         {"knowledge_base": {"parsing": {"local_whisper_min_speech_dbfs": None}}}
     )
     assert cfg3.knowledge_base.parsing.local_whisper_min_speech_dbfs is None
+
+
+def test_parsing_local_whisper_extra_models_defaults_and_explicit(config_dir):
+    """部署期额外档位清单：缺失/None → 空列表（只预装默认档）；显式 → 逐字透传。"""
+    # 缺失：knowledge_base 段整体缺失 → 空列表（deploy 只装默认档）
+    cfg = create_config_from_dict({"knowledge_base": {}})
+    assert cfg.knowledge_base.parsing.local_whisper_extra_models == []
+
+    # None：显式置空与缺失同语义（loader or [] 归一）
+    cfg2 = create_config_from_dict(
+        {"knowledge_base": {"parsing": {"local_whisper_extra_models": None}}}
+    )
+    assert cfg2.knowledge_base.parsing.local_whisper_extra_models == []
+
+    # 显式：档位清单逐字透传（deploy 循环下载）
+    tiers = ["tiny", "base", "medium"]
+    cfg3 = create_config_from_dict(
+        {"knowledge_base": {"parsing": {"local_whisper_extra_models": tiers}}}
+    )
+    assert cfg3.knowledge_base.parsing.local_whisper_extra_models == tiers

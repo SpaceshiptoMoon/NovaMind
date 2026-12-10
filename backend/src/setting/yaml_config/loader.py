@@ -286,6 +286,7 @@ def create_config_from_dict(data: dict[str, Any]) -> AppConfig:
             image_caption_max_chars=parsing.get("image_caption_max_chars", 4000),
             local_whisper_model_dir=parsing.get("local_whisper_model_dir", None),
             local_whisper_model=parsing.get("local_whisper_model", None),
+            local_whisper_extra_models=parsing.get("local_whisper_extra_models", None) or [],
             local_whisper_cpu_threads=parsing.get("local_whisper_cpu_threads", None),
             local_whisper_device=parsing.get("local_whisper_device", None),
             local_whisper_compute_type=parsing.get("local_whisper_compute_type", None),

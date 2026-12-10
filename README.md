@@ -186,10 +186,13 @@ powershell -ExecutionPolicy Bypass -File deploy.ps1
 - 创建 `backend/src/setting/yaml_config/yaml/default.yaml`（唯一后端配置文件）
 - 构建并启动完整服务栈
 - **部署期下载 DeepDoc 模型**（OCR / 版面 / 表格 / 段落合并 XGBoost / 公式识别 pix2text-mfr，共数百 MB）到 `backend/.cache/deepdoc`，经 compose 卷挂载进容器（`/app/.cache/deepdoc`），容器重建不丢；下载源默认国内镜像 `hf-mirror.com`（`HF_ENDPOINT` 可覆盖）。**此步失败不会中断部署**，仅解析能力降级（公式识别跳过、DeepDoc full 模式不可用），可事后按脚本提示重试
-- **部署期下载本地语音模型**（档位按容器内是否可用 GPU 自动选择：有 GPU 下载 large-v3，约 3GB；没有 GPU 只下载 small，约 460MB，并在 CPU 上跑；可用 `--model` 指定其它档位）到 `backend/.cache/faster-whisper`（挂载为 `/app/.cache/faster-whisper`）——音频文档默认走本地转写，模型缺失时音频解析会失败，可按脚本提示重试
+- **部署期下载本地语音模型**（档位按容器内是否可用 GPU 自动选择：有 GPU 下载 large-v3，约 3GB；没有 GPU 只下载 small，约 460MB，并在 CPU 上跑）到 `backend/.cache/faster-whisper`（挂载为 `/app/.cache/faster-whisper`）——音频文档默认走本地转写，模型缺失时音频解析会失败，可按脚本提示重试
+- **本地 ASR 多档位预装（可选）**：在 `backend/src/setting/yaml_config/yaml/default.yaml` 的 `knowledge_base.parsing.local_whisper_extra_models` 中列出需要额外预装的档位（可选值 `tiny / base / small / medium / large-v2 / large-v3`，如 `["tiny", "base", "medium"]`），部署脚本会在默认档之外逐档下载（幂等：重复部署自动跳过已有档位）；前端绑定"本地 Whisper"模型时按档位下拉选择
 - 轮询 `http://localhost/health` 做健康检查
 
 部署完成后，管理员初始密码可在根目录 `.env` 的 `ADMIN_PASSWORD` 中查看，**默认用户名为 `admin`**。
+
+> **本地 ASR 多档位**：`default.yaml` → `knowledge_base.parsing.local_whisper_extra_models` 支持列出额外预装档位（如 `["tiny", "base", "medium"]`），重新执行 `deploy.sh` 即幂等补装；绑定模型时在"添加模型 → ASR 语音 → 本地 Whisper"按档位下拉选择。
 
 环境要求：
 

@@ -248,6 +248,25 @@ prepare_local_whisper_model() {
     warn "    app python scripts/download_faster_whisper_model.py [--model <tiny|base|small|medium|large-v2|large-v3>]"
     warn "Or set knowledge_base.parsing.local_whisper_model_dir to an existing model path."
   fi
+
+  # 配置清单中的额外档位（knowledge_base.parsing.local_whisper_extra_models）：
+  # 幂等逐档下载（脚本对已存在档位校验后跳过）；清单为空则零动作
+  EXTRA_TIERS=$(docker compose run --rm --no-deps --user 0 -e PYTHONPATH=/app/src \
+    app python -c "
+from novamind.setting.yaml_config import get_config
+tiers = getattr(get_config().knowledge_base.parsing, 'local_whisper_extra_models', None) or []
+print(' '.join(t for t in tiers if isinstance(t, str) and t))
+" 2>/dev/null || true)
+  for tier in $EXTRA_TIERS; do
+    step "下载配置清单档位: $tier"
+    if docker compose run --rm --no-deps --user 0 -e PYTHONPATH=/app/src \
+        -e HF_ENDPOINT="$(read_env_hf_endpoint)" \
+        app python scripts/download_faster_whisper_model.py --model "$tier"; then
+      info "extra whisper tier ready: $tier"
+    else
+      warn "extra tier $tier download failed — skipped (does not affect startup)"
+    fi
+  done
 }
 
 cmd_deploy() {

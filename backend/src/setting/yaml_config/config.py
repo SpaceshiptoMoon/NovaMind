@@ -89,6 +89,11 @@ class ParsingConfig:
     # 仅 CPU 降级为 small（~460MB，CPU int8 跑得动）。要固定档位（如无 GPU 也用
     # large-v3）才需要显式配置。
     local_whisper_model: str | None = None
+    # 部署期额外预下载的本地 ASR 档位清单（deploy.sh 逐档调用下载脚本，脚本幂等：
+    # 已有档位校验后跳过）。默认空 = 只预装默认档。可选档位与
+    # LOCAL_WHISPER_SUPPORTED_MODELS 一致（tiny/base/small/medium/large-v2/large-v3）；
+    # 非法档位在部署期下载报错跳过，不影响启动。
+    local_whisper_extra_models: list[str] = field(default_factory=list)
     # 本地 faster-whisper 转写 CPU 线程数。None 时按物理核自动取保守值（留至少 1
     # 物理核给事件循环）。转写期间其它请求仍卡顿就调小（如 2）；ASR 太慢可调大，
     # 但勿超过 (物理核 - 1)，否则会重新饿死事件循环。GPU 设备下无效。
