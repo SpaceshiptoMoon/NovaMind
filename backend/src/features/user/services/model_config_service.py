@@ -4,6 +4,8 @@ import random
 import time
 from typing import Any
 
+from pathlib import Path
+
 from novamind.core.middleware.structured_logging import get_logger
 from novamind.features.user.exceptions import (
     ModelConfigAlreadyExistsError,
@@ -34,6 +36,7 @@ from novamind.shared.ai_models.vlm import create_vlm_client
 from novamind.shared.ai_models.llm.quirks import resolve_quirks
 from novamind.shared.ai_models.rerank import BaseRerank, create_rerank_client
 from novamind.shared.utils.crypto import decrypt_api_key_async, encrypt_api_key_async
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # 批次 5b 历史：原对 ``knowledge_space.models.KnowledgeSpace`` 的反向依赖已按 R2 防环细则
@@ -871,6 +874,84 @@ class ModelConfigService:
                 max_concurrent=(c.extra_config or {}).get("max_concurrent", 5),
             ),
         )
+
+    # ========== 公用本地模型供给（预装配，谁都可读可调） ==========
+
+    async def provision_local_whisper_models(self, user_id: int) -> int:
+        """为指定用户供给本地 ASR 档位模型行（公用模型，幂等预装配）。
+
+        本地 faster-whisper 档位是基础设施：档位清单由 YAML/部署决定并下载，
+        启动期/注册期自动把「磁盘上已有模型文件的档位」注册为该用户的模型行
+        （共享"本地 Whisper"端点，无 URL/Key），任何用户都可读可调，无需手动
+        添加。已存在的档位行跳过；用户删除的行会随下次启动/注册重新供给
+        （预装配语义）。幂等：重复调用零新增。
+
+        Returns:
+            新增的模型行数。
+        """
+        from novamind.engines.document.media.audio import default_faster_whisper_cache_dir
+        from novamind.engines.document.media.audio.audio_utils import (
+            LOCAL_WHISPER_SUPPORTED_MODELS,
+        )
+
+        tiers = [
+            slug
+            for slug in LOCAL_WHISPER_SUPPORTED_MODELS
+            if (Path(default_faster_whisper_cache_dir(slug)) / "model.bin").exists()
+        ]
+        if not tiers:
+            return 0
+
+        # 共享"本地 Whisper"端点（协议 local，无 URL/Key 语义），幂等创建
+        local_provider = "asr_local_whisper"
+        instance = (
+            await self.db.execute(
+                select(UserModelInstance).where(
+                    UserModelInstance.user_id == user_id,
+                    UserModelInstance.provider == local_provider,
+                )
+            )
+        ).scalar_one_or_none()
+        if instance is None:
+            instance = await self.instance_repo.create(
+                user_id,
+                provider=local_provider,
+                protocol="local",
+                name="本地 Whisper",
+                base_url=None,
+                api_key=None,
+                extra_config=None,
+            )
+
+        created = 0
+        asr_type = ModelType.ASR.value
+        for tier in tiers:
+            exists = await self.repo.get_by_user_and_model(user_id, "asr", tier)
+            if exists is not None:
+                continue
+            self.db.add(
+                UserModelConfig(
+                    user_id=user_id,
+                    model_type=asr_type,
+                    protocol="local",
+                    model=tier,
+                    base_url=None,
+                    api_key=None,
+                    extra_config=None,
+                    instance_id=instance.id,
+                    is_default=False,
+                )
+            )
+            created += 1
+        if created:
+            await self.db.flush()
+            logger.info(
+                "公用本地模型已供给",
+                user_id=user_id,
+                tiers=tiers,
+                created=created,
+            )
+        return created
 
     async def get_rerank_client_by_model(
         self,

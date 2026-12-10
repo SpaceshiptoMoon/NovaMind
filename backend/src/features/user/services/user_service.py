@@ -96,6 +96,27 @@ class UserService:
             user = await self.user_repository.create_user(user_create)
             # 记录用户创建成功（关键业务事件）
             self.logger.info("用户创建成功", user_id=user.id, role_code=role_code)
+
+            # 公用本地模型供给（失败不阻断注册：启动期还会幂等补供）
+            try:
+                from novamind.features.user.services.model_config_service import (
+                    ModelConfigService,
+                )
+
+                mcs = ModelConfigService(self.user_repository.db)
+                created = await mcs.provision_local_whisper_models(user.id)
+                if created:
+                    self.logger.info(
+                        "新用户公用本地模型已供给",
+                        user_id=user.id,
+                        created=created,
+                    )
+            except Exception as provision_error:
+                self.logger.warning(
+                    "公用本地模型供给失败（启动期会补供）",
+                    user_id=user.id,
+                    error=str(provision_error),
+                )
             return user
         except UserAlreadyExistsError:
             # 用户已存在，直接重新抛出异常

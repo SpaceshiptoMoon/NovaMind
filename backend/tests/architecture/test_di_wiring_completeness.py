@@ -53,7 +53,9 @@ _SERVICE_SUFFIX = "Service"
 # 基线上涨 = 扫描退化（构造被改成函数内 import 等），先查原因再调基线。
 # 2026-11-15 剥离工作台后：wiki_routes 懒构造、document_routes、knowledge_ops
 # routes、agent_api dependencies 各存量懒 import 形态。
-KNOWN_SKIPPED_BASELINE = 13
+# 2026-12-10 增：user_service.create_user 注册期公用本地模型供给——懒构造
+# ModelConfigService（需请求级会话，不能模块级装配），有意为之。
+KNOWN_SKIPPED_BASELINE = 14
 
 
 def _iter_dependency_files() -> list[Path]:

@@ -1,9 +1,9 @@
-"""单元测试：本地 ASR 档位启动期自动供给（幂等预装配）。
+"""单元测试：公用本地 ASR 档位供给（幂等预装配，谁都可读可调）。
 
 不变量（正反两用例）：
-1. 正例：本机已下载档位 → 自动创建共享"本地 Whisper"端点 + 逐档位模型行；
-   重复运行幂等；用户删除的档位行随启动重新供给（预装配语义）；
-2. 反例：管理员缺失 / 本机无已下载档位 → 跳过不建行。
+1. 正例：为每个用户独立供给——共享语义 = 每个用户都有自己的本地档位行
+   （独立端点 + 逐档位模型行）；重复运行幂等；删除后重新供给（预装配）；
+2. 反例：本机无已下载档位 → 零行；已存在档位行跳过。
 """
 import sys
 from pathlib import Path
@@ -22,7 +22,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
 @pytest_asyncio.fixture
 async def db():
-    """SQLite 内存库，user/实例/配置三表；BigInteger PK 挂 before_insert 分配 ID。"""
+    """SQLite 内存库，role/user/实例/配置四表（user.role 关系懒加载需要 roles）。"""
     from sqlalchemy import event as sa_event
 
     from novamind.core.database.base import Base
@@ -60,7 +60,9 @@ async def db():
 
 @pytest.fixture
 def fake_tier_dirs(monkeypatch, tmp_path):
-    """伪造本机已下载档位：default_faster_whisper_cache_dir 指向临时目录。"""
+    """伪造本机已下载档位：cache_dir 指向临时目录，download() 标记已下载。"""
+    from pathlib import Path
+
     created: list[str] = []
 
     def fake_dir(slug: str) -> Path:
@@ -83,60 +85,77 @@ def fake_tier_dirs(monkeypatch, tmp_path):
     return download
 
 
-async def _seed_admin(db) -> None:
+async def _seed_users(db, *ids: int) -> None:
     from novamind.features.user.models.user import User
 
-    db.add(User(id=10, username="admin", email="a@test.local", password_hash="x", role_id=1))
+    for uid in ids:
+        db.add(User(id=uid, username=f"u{uid}", email=f"u{uid}@test.local", password_hash="x", role_id=1))
     await db.flush()
 
 
-class TestLocalWhisperSync:
-    async def test_provisions_instance_and_tier_rows(self, db, fake_tier_dirs):
-        """正例：已下载档位 → 共享端点 + 逐档位模型行；幂等；删除后重新供给。"""
-        from novamind.features.user.api.startup import _sync_local_whisper_models
-        from novamind.features.user.models.user_model_config import UserModelConfig
-        from novamind.features.user.models.user_model_instance import UserModelInstance
+async def _provision(db, uid: int) -> int:
+    from novamind.features.user.services.model_config_service import ModelConfigService
 
-        await _seed_admin(db)
+    return await ModelConfigService(db).provision_local_whisper_models(uid)
+
+
+class TestPublicLocalModelProvisioning:
+    async def test_each_user_gets_own_tiers(self, db, fake_tier_dirs):
+        """公用语义：每个用户独立供给端点+档位行，互不影响。"""
+        from novamind.features.user.models.user_model_config import UserModelConfig
+
+        await _seed_users(db, 10, 11)
         fake_tier_dirs("large-v3", "small")
 
-        await _sync_local_whisper_models(db)
+        assert await _provision(db, 10) == 2
+        assert await _provision(db, 11) == 2
 
-        instances = (await db.execute(select(UserModelInstance))).scalars().all()
-        assert len(instances) == 1
-        assert instances[0].name == "本地 Whisper"
-        assert instances[0].protocol == "local"
+        rows10 = (
+            await db.execute(
+                select(UserModelConfig).where(UserModelConfig.user_id == 10)
+            )
+        ).scalars().all()
+        rows11 = (
+            await db.execute(
+                select(UserModelConfig).where(UserModelConfig.user_id == 11)
+            )
+        ).scalars().all()
+        assert {r.model for r in rows10} == {"large-v3", "small"}
+        assert {r.model for r in rows11} == {"large-v3", "small"}
+        # 各用户独立端点（公用 = 人手一份，互不干扰）
+        assert rows10[0].instance_id != rows11[0].instance_id
 
-        rows = (await db.execute(select(UserModelConfig))).scalars().all()
-        assert {r.model for r in rows} == {"large-v3", "small"}
-        assert all(r.protocol == "local" and r.instance_id == instances[0].id for r in rows)
+    async def test_idempotent_and_reprovision_after_delete(self, db, fake_tier_dirs):
+        """幂等 + 预装配：重复零新增；删除的档位行随供给恢复。"""
+        from novamind.features.user.models.user_model_config import UserModelConfig
 
-        # 幂等：二次运行零新增
-        await _sync_local_whisper_models(db)
-        assert len((await db.execute(select(UserModelInstance))).scalars().all()) == 1
-        assert len((await db.execute(select(UserModelConfig))).scalars().all()) == 2
+        await _seed_users(db, 10)
+        fake_tier_dirs("large-v3", "small")
+        await _provision(db, 10)
+        before = len(
+            (await db.execute(select(UserModelConfig))).scalars().all()
+        )
 
-        # 预装配语义：删除某档位行后，下次启动重新供给
+        assert await _provision(db, 10) == 0  # 幂等
+        after = len(
+            (await db.execute(select(UserModelConfig))).scalars().all()
+        )
+        assert after == before
+
+        # 删除一档 → 重新供给
         for r in (await db.execute(select(UserModelConfig))).scalars().all():
             if r.model == "small":
                 await db.delete(r)
         await db.flush()
-        await _sync_local_whisper_models(db)
+        assert await _provision(db, 10) == 1
         models = {r.model for r in (await db.execute(select(UserModelConfig))).scalars().all()}
         assert "small" in models
 
-    async def test_skips_when_admin_missing_or_no_tiers(self, db, fake_tier_dirs):
-        """反例：管理员缺失 / 本机无已下载档位 → 不建端点不建行。"""
-        from novamind.features.user.api.startup import _sync_local_whisper_models
+    async def test_no_downloaded_tiers_means_zero_rows(self, db, fake_tier_dirs):
+        """反例：本机无已下载档位 → 零行（目录骨架不算）。"""
         from novamind.features.user.models.user_model_config import UserModelConfig
-        from novamind.features.user.models.user_model_instance import UserModelInstance
 
-        # 管理员缺失
-        await _sync_local_whisper_models(db)
-        assert (await db.execute(select(UserModelInstance))).scalars().all() == []
-
-        # 补管理员，但无已下载档位
-        await _seed_admin(db)
-        await _sync_local_whisper_models(db)
-        assert (await db.execute(select(UserModelInstance))).scalars().all() == []
-        assert (await db.execute(select(UserModelConfig))).scalars().all() == []
+        await _seed_users(db, 10)
+        await _provision(db, 10)
+        rows = (await db.execute(select(UserModelConfig))).scalars().all()
+        assert rows == []
