@@ -4,6 +4,18 @@
          页头动作（如空间设置）。面包屑链路自 KB 级起——空间名由切换器承载 -->
     <div class="header-left">
       <SpaceSwitcher variant="header" />
+      <template v-if="currentSpaceId">
+        <div class="header-divider" />
+        <button
+          v-if="canSeeOps"
+          type="button"
+          class="ops-nav-link"
+          :class="{ 'is-active': route.path === `/home/spaces/${currentSpaceId}/ops` }"
+          @click="router.push(`/home/spaces/${currentSpaceId}/ops`)"
+        >
+          知识运营
+        </button>
+      </template>
       <template v-if="crumbStore.items.length > 0">
         <div class="header-divider" />
         <BreadcrumbNav
@@ -117,13 +129,16 @@
  * 在侧栏系统组；空间切换器自侧栏上移至左区首位（2026-11），全局检索入口
  * 在检索页——顶栏不再内嵌搜索。
  */
-import { ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, watch, type Ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { User, SwitchButton, Cpu, Bell, Moon, Sunny } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import { useSpaceStore } from '@/stores/space'
+import { usePermissionStore } from '@/stores/permission'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
 import { useNotificationStore } from '@/stores/notification'
+import { useMySpaceRole } from '@/composables/useMySpaceRole'
 import { formatRelativeTime } from '@/utils/format'
 import type { Notification } from '@/api/types'
 import UnicornIcon from '@/components/common/UnicornIcon.vue'
@@ -132,6 +147,14 @@ import SpaceSwitcher from '@/components/workbench/SpaceSwitcher.vue'
 import { useTheme } from '@/composables/useTheme'
 
 const router = useRouter()
+const route = useRoute()
+const spaceStore = useSpaceStore()
+const permStore = usePermissionStore()
+
+const currentSpaceId = computed(() => spaceStore.currentSpace?.id ?? null)
+const spaceIdRef = computed(() => currentSpaceId.value) as unknown as Ref<number>
+const { isSpaceAdmin } = useMySpaceRole(spaceIdRef)
+const canSeeOps = computed(() => permStore.isAdmin || isSpaceAdmin.value)
 const userStore = useUserStore()
 const { theme, toggleTheme } = useTheme()
 
@@ -234,6 +257,28 @@ const handleCommand = async (command: string) => {
 }
 
 /* 切换器与面包屑之间的细分隔线 */
+.ops-nav-link {
+  border: none;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 14px;
+  color: rgba(0, 0, 0, 0.65);
+  cursor: pointer;
+  transition: color 0.2s, background 0.2s;
+}
+
+.ops-nav-link:hover {
+  color: #1677ff;
+  background: #e6f4ff;
+}
+
+.ops-nav-link.is-active {
+  color: #1677ff;
+  background: #e6f4ff;
+  font-weight: 500;
+}
+
 .header-divider {
   width: 1px;
   height: 20px;
