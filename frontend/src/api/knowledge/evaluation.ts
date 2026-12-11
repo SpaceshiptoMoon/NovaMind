@@ -36,7 +36,7 @@ export const evaluationApi = {
     return request.get(`${BASE(spaceId, kbId)}/test-sets`, params as Record<string, unknown>)
   },
 
-  /** 上传测试集文件（xlsx/json），后端解析出问答用例 */
+  /** 上传测试集文件（JSON/CSV——后端 test_set_parser 仅支持这两种），后端解析出问答用例 */
   uploadTestSet(
     spaceId: number,
     kbId: number,
