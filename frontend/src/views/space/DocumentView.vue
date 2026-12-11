@@ -760,6 +760,10 @@ async function handleProcess() {
     }
 
     await fetchDocuments(false)
+    // 批处理为异步落态：提交后立即拉取可能仍读到旧终态（任务刚入队），活跃
+    // 判定不成立导致轮询不启动、卡片停留旧态。无条件起一轮状态轮询（5s tick
+    // 拉取+活跃判定，终态自动停），首个 tick 即收敛显示。
+    statusPolling.start()
   } finally {
     processLoading.value = false
   }
@@ -928,6 +932,8 @@ async function handleProcessSingle(doc: DocType) {
     ElMessage.warning(item.message)
   }
   await fetchDocuments()
+  // 同批处理：无条件起一轮状态轮询，提交竞态由 tick 收敛（终态自动停）
+  statusPolling.start()
 }
 
 async function handleCancelSingle(doc: DocType) {

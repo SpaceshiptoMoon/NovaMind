@@ -263,10 +263,16 @@ const handleCommand = async (command: string) => {
         cancelButtonText: '取消',
         type: 'warning',
       })
-      userStore.logout()
-      router.push('/login')
     } catch {
-      // 用户取消
+      return // 用户取消
+    }
+    userStore.logout()
+    // push 与确认分离：导航竞争导致的 reject 不能被「用户取消」分支吞掉
+    // （曾复现 push 被吞后停留已登出页面）；replace 兜底硬跳转保底
+    try {
+      await router.replace('/login')
+    } catch {
+      window.location.replace('/login')
     }
   }
 }

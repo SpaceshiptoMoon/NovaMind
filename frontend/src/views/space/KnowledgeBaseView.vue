@@ -198,7 +198,7 @@
  * 编辑/配置/归档激活/删除操作；新建与空态快捷创建统一走同一弹窗（名称+描述）。
  */
 
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -443,6 +443,18 @@ onMounted(() => {
     showCreateDialog()
   }
 })
+
+// 同页 push（已在 KB 列表页时侧栏入口改 query）不重挂载组件，onMounted 不会
+// 再触发——必须 watch query 变化才能响应；消费后清掉 create 防止刷新重复弹窗
+watch(
+  () => route.query.create,
+  (v) => {
+    if (v === '1') {
+      showCreateDialog()
+      void router.replace({ query: { ...route.query, create: undefined } })
+    }
+  },
+)
 </script>
 
 <style scoped>
