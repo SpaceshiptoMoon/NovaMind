@@ -199,10 +199,19 @@ class SearchService:
         Raises:
             SearchError: 模型配置缺失或本服务未装配配置服务
         """
+        client, _ = await self._get_llm_client_with_model(user_id, model)
+        return client
+
+    async def _get_llm_client_with_model(
+        self,
+        user_id: int,
+        model: str
+    ) -> tuple[BaseLLM, str]:
+        """获取 LLM 客户端及解析后的实际模型名（供回答面板回显）。"""
         if not self.model_config_service:
             raise SearchError("未配置 LLM 模型，请在模型配置中添加")
         try:
-            return await self.model_config_service.resolve_llm_client(user_id, model or None)
+            return await self.model_config_service.resolve_llm_with_model(user_id, model or None)
         except ModelConfigNotFoundError as e:
             raise SearchError(str(e)) from e
 
@@ -228,8 +237,9 @@ class SearchService:
         start_time = time.time()
 
         try:
-            # 获取 LLM 客户端
-            llm_client = await self._get_llm_client(user_id, llm_config.model)
+            # 获取 LLM 客户端与解析后的实际模型名（llm_config.model 为请求参数，
+            # 未显式指定时为空——回答面板需回显实际使用的模型而非请求参数）
+            llm_client, resolved_model = await self._get_llm_client_with_model(user_id, llm_config.model)
 
             # 构建上下文
             context_parts = []
@@ -274,7 +284,7 @@ class SearchService:
                 return {
                     "answer": None,
                     "answer_error": "回答生成为空（可能思考预算耗尽），请调大 max_tokens 或换非思考模型",
-                    "model": llm_config.model,
+                    "model": resolved_model,
                     "elapsed_ms": elapsed_ms,
                     "error": "empty answer",
                 }
@@ -288,7 +298,7 @@ class SearchService:
 
             return {
                 "answer": answer,
-                "model": llm_config.model,
+                "model": resolved_model,
                 "elapsed_ms": elapsed_ms,
             }
 
@@ -303,7 +313,7 @@ class SearchService:
             return {
                 "answer": None,
                 "answer_error": str(e),
-                "model": llm_config.model,
+                "model": resolved_model,
                 "elapsed_ms": elapsed_ms,
                 "error": str(e),
             }
