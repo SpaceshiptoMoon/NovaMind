@@ -385,15 +385,35 @@ async def _sync_wiki_pages_to_es(session, kb_id: int, space_id: int) -> int:
         # 内容采样 2000 字符（embedding 输入有长度上限，采样足够检索定位）。
         space_repo = None
         try:
-            from novamind.features.knowledge_space.repository.knowledge_space_repository import (
-                KnowledgeSpaceRepository,
+            from novamind.features.knowledge_space.repository.space_repository import (
+                SpaceRepository as _SpaceRepo,
             )
-            space_repo = KnowledgeSpaceRepository(session)
+            space_repo = _SpaceRepo(session)
             space = await space_repo.get_by_id(space_id, use_cache=True)
             embedding_model = space.embedding_model if space else None
         except Exception:
             space = None
             embedding_model = None
+        if not embedding_model:
+            # 空间绑定缺失/缓存陈旧时回退用户默认 embedding——与图片分支
+            # （document_pipeline 图片解析的 user default 回退）语义对齐，
+            # 避免 config PATCH 与缓存读路径不一致导致 wiki 页永不进向量检索
+            try:
+                from novamind.features.user.services.model_config_service import (
+                    ModelConfigService as _MCS,
+                )
+                owner_id = space.owner_id if space else None
+                if owner_id:
+                    embedding_model = await _MCS(session).get_user_default_model_name(
+                        owner_id, "embedding"
+                    )
+                    if embedding_model:
+                        logger.info(
+                            "wiki ES 同步：空间未配置 embedding，回退用户默认模型",
+                            kb_id=kb_id, model=embedding_model,
+                        )
+            except Exception as fb_err:
+                logger.warning("wiki ES 同步回退解析失败", kb_id=kb_id, error=str(fb_err))
         if not embedding_model:
             logger.info("wiki ES 同步跳过：空间未配置 embedding 模型", kb_id=kb_id)
             return 0

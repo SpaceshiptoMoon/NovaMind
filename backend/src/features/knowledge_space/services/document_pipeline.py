@@ -992,6 +992,13 @@ async def _process_image_document_static(
         return
     embedding_config = ctx.embedding_config
     model_name = ctx.embedding_model_name
+    if not model_name and model_config_port is not None:
+        # 空间未配置 embedding 时回退用户默认模型——与文本分支
+        # （_get_document_processor_static 的 user_default 回退）及 UI effectiveEmbeddingModel
+        # 语义对齐；此前仅图片分支无回退，空间配置为 None 时图片文档必然失败
+        model_name = await model_config_port.get_user_default_model_name(
+            document.owner_id, "embedding"
+        )
 
     if not model_name:
         raise PermanentProcessingError(

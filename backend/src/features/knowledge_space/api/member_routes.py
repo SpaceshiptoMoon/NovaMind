@@ -286,7 +286,9 @@ async def update_member_role(
     _admin: SpaceMember = Depends(validate_space_admin),
 ):
     """变更成员空间角色，权限随角色重算。"""
-    if not data.role:
+    # SpaceRole.VIEWER = 0（IntEnum falsy）：必须用 is None 判空，`not data.role`
+    # 会把「查看者」误判为空导致其无法被设置（falsy-zero）
+    if data.role is None:
         raise InvalidParameterError("角色不能为空", "role")
 
     member = await member_service.update_member_role(
