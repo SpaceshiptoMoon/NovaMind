@@ -458,7 +458,7 @@
 ⑧ **BUG（中，代码级实锤）**：`search_service.py:292` `_generate_llm_answer` 返回 `"model": llm_config.model`（**请求参数**，前端「默认模型」时为 None）而非 resolve 后实际模型 → answer_model 恒 None → 面板 `v-if="model"` 永不渲染。一行修复：返回解析后实际模型名。另确认：空间级 LLM 绑定按设计不参与检索回答（`resolve_llm_client` 空值回退用户默认，注释明示）——链路 4 原验收标准不成立
 ⑨ **部署约束**：音频/视频解析需 libcublas（asr-gpu extra）与 qwen_video 协议端点
 ⑩ **UX（中）**：文档列表不自动刷新——批处理开始后卡片停留旧态，取消按钮需手动刷新才可见
-⑪ **产品缺口（根因已定位）**：wiki 页面不参与 KB 检索结果——`_sync_wiki_pages_to_es` 设计上会同步 published 页进向量库，但为 best-effort（embedding 缺失时静默跳过），⑭ 时期 embedding=None → 同步被跳过；⑭ 修复后需重触发 wiki ingest 验证（当前被 LLM 额度耗尽阻塞）
+⑪ **已修复并端到端 PASS（2026-12-11 深夜轮）**：根因两层——(a) `wiki_es_sync.py:37` lazy import 指向不存在的 `knowledge_space_repository` 模块（正确为 `space_repository`）→ 逐页同步必抛 ModuleNotFoundError；(b) ⑭ 时期 embedding=None 使 best-effort 同步整体跳过。修复 (a) 后重触发：**ES wiki_page 53 条**、检索「地球」出 **9 张 wiki 卡**（entity/月球 100% 等）、UI 点击卡跳转 wiki 页 + **citation-stats 0→1**（截图 w01-w03）
 ⑫ **候选缺陷**：多测试集场景 UI 创建评测任务静默失败（单集成功、无错误提示）
 ⑬ **信息**：profile 无昵称字段（个人信息更新验证改走手机号）
 ⑭ **BUG（中）**：空间模型配置保存将 Embedding「默认回落」覆写为显式未配置（config.embedding=None）——UI 徽标仍显示默认、图片重处理报「未配置嵌入模型」，UI 与管线解析不一致；修复路径已验证（PATCH 显式绑定后图片重处理成功）
