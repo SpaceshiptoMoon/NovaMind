@@ -13,7 +13,7 @@ NovaMind 对外暴露的接口共三个消费面，全部收敛在 `agent_api` f
 > 网关 SDK 用法、语义说明与完整错误码表看 [`openai-gateway.md`](./openai-gateway.md)；
 > Claude Code skill 分发包见 [`skill-package/novamind-kb/`](../skill-package/novamind-kb/SKILL.md)。
 
-> **访问地址**：Docker 部署统一走宿主 `http://<host>`（80 端口，nginx 反代 `/api/`、`/mcp`、`/v1/chat/completions`、`/v1/models`，SSE 已关缓冲）；本地开发直连后端 `http://127.0.0.1:8100`。下文示例以本地开发地址示意——Docker 部署把 `127.0.0.1:8100` 换成宿主地址（不带端口）即可。
+> **访问地址**：Docker 部署统一走宿主 `http://<host>`（80 端口，nginx 反代 `/api/`、`/mcp`、`/v1/chat/completions`、`/v1/models`，SSE 已关缓冲）；本地开发直连后端 `http://127.0.0.1:8100`。下文示例以本地开发地址示意——Docker 部署把 `127.0.0.1:8100` 换成宿主地址（不带端口）即可。启用 TLS（配置 `NGINX_TLS_CERT`/`NGINX_TLS_KEY`）后宿主 80 除 `/health` 外 301 跳 HTTPS，请改用 `https://<host>`。
 
 ## 认证
 
@@ -91,21 +91,21 @@ curl -s -X POST http://127.0.0.1:8100/mcp \
 **网关面（/v1）**：统一 **OpenAI 错误信封**（外部 SDK 只认该格式）：
 
 ```json
-{"error": {"message": "API key 无效或已吊销", "type": "invalid_request_error", "param": null, "code": "..."}}
+{"error": {"message": "Incorrect API key provided", "type": "invalid_request_error", "param": null, "code": "..."}}
 ```
 
 | 状态码 | 含义（网关面） |
 |---|---|
-| 401 | key 缺失 / 无效 / 已吊销（吊销即时生效，无缓存窗口） |
-| 403 | key 有效但目标资源越权（空间 / 文档可见性） |
-| 404 | 目标空间 / 知识库不存在（不区分「不存在」与「无权」，避免存在性探测） |
-| 429 | 触发限流（全局限流按 IP） |
+| 401 | key 缺失 / 无效 / 已吊销（吊销即时生效，无缓存窗口）。key 无效 message 为 `Incorrect API key provided`，未带凭证 message 提示提供 `Authorization: Bearer <key>` 或 `X-API-Key`；完整 code 表见 [openai-gateway.md](./openai-gateway.md) 错误格式节 |
+| 403 | 仅一种来源：上游模型服务额度类 403 转入 `insufficient_quota`——网关请求体不含空间 / 知识库参数，不存在资源越权路径 |
+| 404 | 仅 `model_not_found`：请求模型不在 key 归属用户的 NovaMind 配置中 |
+| 429 | 两种：上游模型限流走 OpenAI 信封 `rate_limit_exceeded`；未认证请求按 IP 的全局限流走统一信封 `{"error":{"code":"RATE_LIMIT_EXCEEDED","detail","retry_after"}}`（非 OpenAI 形状） |
 | 5xx | 上游模型 / 内部错误（信封 type 为对应错误类） |
 
 **MCP 面（/mcp）**：门禁 401 的信封是精简两字段（无 type/param）：
 
 ```json
-{"error": {"code": "invalid_api_key", "message": "..."}}
+{"error": {"code": "INVALID_API_KEY", "message": "..."}}
 ```
 
 进入协议层后，检索类失败（空间不存在 / 无权访问等）**不走 HTTP 403/404**——以 JSON-RPC 200 响应 + `isError: true` 工具文本返回（MCP 协议惯例，客户端从工具结果文本读取原因）。

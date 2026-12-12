@@ -87,19 +87,21 @@ curl http://localhost:8100/v1/chat/completions \
 
 | code | HTTP | 场景 |
 |---|---|---|
-| `invalid_api_key` | 401 | key 缺失/无效/已吊销/用户禁用 |
-| `model_not_found` | 404 | 模型未在 NovaMind 配置 |
+| `invalid_api_key` | 401 | key 缺失/无效/已吊销/用户禁用。key 无效时 message 为 `Incorrect API key provided`；未带凭证时 message 提示提供 `Authorization: Bearer <key>` 或 `X-API-Key` |
+| `model_not_found` | 404 | 模型未在 NovaMind 配置（网关请求体不含空间/知识库参数，此为唯一 404 来源） |
 | `invalid_request_error`（code 与 type 同值） | 400 | 请求体校验失败（缺 model/messages 为空等），`param` 指向字段 |
 | `tools_not_supported` | 400 | 模型不支持工具调用 |
 | `streaming_tools_not_supported` | 400 | 协议无流式工具实现 |
-| `insufficient_quota` | 400/403 | 上游欠费/免费额度耗尽 |
-| `rate_limit_exceeded` | 429 | 上游限流（SDK 自动退避重试） |
+| `not_implemented` | 400 | 模型协议实现不支持该调用方式（流式工具 / structured 输出缺失） |
+| `insufficient_quota` | 400/403 | 上游欠费/免费额度耗尽（网关面唯一的 403 来源，自上游转入） |
+| `rate_limit_exceeded` | 429 | 上游限流（SDK 自动退避重试）。注意与全局限流区分：未认证请求按 IP 的全局 429 返回统一信封 `{"error":{"code":"RATE_LIMIT_EXCEEDED","detail","retry_after"}}`，非 OpenAI 形状 |
+| `internal_error` | 500 | 流式过程中未归类异常 |
 | `provider_error` | 4xx/502 | 其余上游错误（message 含厂商原文摘要） |
 
 ## 已知限制
 
 - 无跨模型 failover / 熔断 / 供应商健康探活（规划中，后续批次补）。
-- 不支持 `/v1/embeddings`、`/v1/completions`（legacy）等其余端点。
+- 不支持 `/v1/embeddings`、`/v1/completions`（legacy）等其余端点。Docker 部署下访问未代理的 `/v1/*` 路径（nginx 只反代 `/v1/chat/completions` 与 `/v1/models`）会落到前端静态页返回 200 HTML，而非 404 或错误信封。
 - usage 字段在上游未返回时为空对象 `{}`（官方 SDK 容忍）。
 
 ## 参数透传口径（兼容性取舍声明）

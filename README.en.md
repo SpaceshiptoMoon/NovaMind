@@ -146,7 +146,7 @@ If you want more than a document cabinet — a knowledge service that organizes 
 - **Task system**: ARQ-based async task orchestration — batch processing, per-step progress, cancel / retry, zombie-task cleanup, crash recovery for orphaned tasks
 - **Realtime notifications**: WebSocket push with polling fallback; parse completion / failure / cancel events
 - **Knowledge operations platform**: an inbox-style ops page whose top module bar (Dashboard / QC / Disposition / Verification / Ledger) is the platform skeleton — 4-dimension health report (retrieval / freshness / feedback / order, transparent rules), a unified todo center (gaps / due reviews / low-score feedback / eval-attribution, four sources ranked by impact; ignoring requires a reason and is persisted & undoable), an event ledger plus action registry (single source of truth, traceable dispositions), cold-start onboarding (three checks: retrieval readiness / content / behavioral data), and quality-baseline regression alerts
-- **Multi-model access**: LLM / Embedding / Rerank / VLM / ASR — anything OpenAI-compatible plugs in; connection testing and encrypted key storage
+- **Multi-model access**: LLM / Embedding / Rerank / VLM image / VLM video / ASR — six model types across mainstream protocols (OpenAI-compatible / Cohere / Qwen video); connection testing and encrypted key storage
 
 ## Document processing pipeline
 
@@ -283,7 +283,7 @@ The deploy script will automatically:
 - Build and start the full stack
 - Download DeepDoc models at deploy time (OCR / layout / table / paragraph-merge XGBoost / formula recognition pix2text-mfr, several hundred MB total) into `backend/.cache/deepdoc`, mounted into the container via a compose volume (`/app/.cache/deepdoc`) so they survive container recreation; defaults to the `hf-mirror.com` mirror (`HF_ENDPOINT` overridable). **A failure here does not abort the deploy** — parsing degrades gracefully (formula recognition skipped, DeepDoc full mode unavailable) and you can retry later per the script's warning
 - Download the local speech model (the tier follows the GPU: `large-v3` (~3GB) when the container can use a GPU, otherwise only `small` (~460MB), which runs on the CPU; use `--model` to pick another tier) into `backend/.cache/faster-whisper` (mounted as `/app/.cache/faster-whisper`) — audio documents transcribe locally by default; if the model is missing, audio parsing fails; retry per the script's hint
-- **Optional extra local ASR tiers**: list them in `knowledge_base.parsing.local_whisper_extra_models` in `default.yaml` (values `tiny / base / small / medium / large-v2 / large-v3`, e.g. `["tiny", "base", "medium"]`); the deploy script downloads each on top of the default tier (idempotent — redeploys skip existing tiers). Downloaded tiers are auto-registered at backend startup as shared ASR model rows for all users (no manual wizard setup) and appear directly in the KB parsing config dropdown
+- **Optional extra local ASR tiers**: list them in `knowledge_base.parsing.local_whisper_extra_models` in `default.yaml` (values `tiny / base / small / medium / large-v2 / large-v3`, e.g. `["tiny", "base", "medium"]`); `deploy.sh` downloads each on top of the default tier (idempotent — redeploys skip existing tiers; not yet implemented in `deploy.ps1` — on Windows run `deploy.sh` inside WSL or run the download script manually). Downloaded tiers are auto-registered at backend startup as shared ASR model rows for all users (no manual wizard setup) and appear directly in the KB parsing config dropdown — note the dropdown's "Local" group always lists all tiers regardless of download state; selecting an un-downloaded tier fails at parse time
 - Poll `http://localhost/health` for a health check
 
 After deploy, the initial admin password is in `ADMIN_PASSWORD` in the root `.env`; **the default username is `admin`**.
@@ -556,7 +556,7 @@ NovaMind/
 |  |  |- features/                 # domain modules (user / knowledge_space / agent_api / knowledge_ops / evaluation / notification / …)
 |  |  |- setting/                  # YAML config loading
 |  |  `- shared/                   # shared infrastructure (storage/ai_models/mq/document/…)
-|  `- tests/                       # layered by test target (architecture/core/shared/engines/features)
+|  `- tests/                       # layered by test target (architecture/core/shared/engines/features/integration)
 |- frontend/                       # Vue 3 + TypeScript frontend
 |  |- src/
 |  |  |- api/                      # typed API clients grouped by domain
@@ -576,7 +576,7 @@ NovaMind/
 
 | Module | Route prefix | Notes |
 | --- | --- | --- |
-| User & model config | `/api/v1/user` | auth, user management, five model types with connection testing |
+| User & model config | `/api/v1/user` | auth, user management, six model types with connection testing |
 | Knowledge spaces | `/api/v1/spaces` | space management, members, permission isolation |
 | Knowledge bases | `/api/v1/spaces/{space_id}/knowledge-bases` | KB create, config, document management |
 | Global search | `POST /api/v1/search` | cross-space retrieval (fan-out over the accessible spaces' KBs + RRF fusion, optional LLM answers) |
@@ -655,7 +655,8 @@ Plan for at least these model types:
 | **LLM** | QA, agent chat, wiki generation, research summarization | required |
 | **Embedding** | vectorization and recall (dimension auto-fills the space config) | required |
 | **Rerank** | result re-ranking for retrieval quality | recommended |
-| **VLM** | image description, per-frame video understanding | as needed (required for image / video modalities) |
+| **VLM image** | image description (OpenAI-compatible and other protocols) | as needed (required for the image modality) |
+| **VLM video** | per-frame video understanding (`qwen_video` protocol, Qwen-compatible endpoints only) | as needed (required for the video modality) |
 | **ASR** | audio transcription | optional (local faster-whisper by default) |
 
 <details>
@@ -733,7 +734,7 @@ The "default" PDF strategy extracts only the built-in text layer, which is empty
 
 The local speech model (the tier follows the device: `faster-whisper-large-v3` with a GPU, `faster-whisper-small` without) is downloaded at deploy time; if that step failed, or you chose manual deploy and skipped it, run the commands in [Option 2](#option-2-manual-docker-deploy); for local development run `uv run python scripts/download_faster_whisper_model.py`. You can also switch to a configured cloud ASR model in the KB config.
 
-If the log shows 「本地 ASR 默认档 small 未预装，暂用已下载的 large-v3 档转写」, the machine currently cannot use a GPU but only has large-v3 locally: transcription still works (slower); run `bash deploy.sh` again or the download command from the log to switch to small.
+If the log shows 「本地 ASR 默认档 small 未预装（设备 cpu），暂用已下载的 large-v3 档转写」 ("local ASR default tier small not pre-installed (device cpu), falling back to the downloaded large-v3 tier"), the machine currently cannot use a GPU but only has large-v3 locally: transcription still works (slower); run `bash deploy.sh` again or the download command from the log to switch to small.
 </details>
 
 <details>
@@ -757,7 +758,7 @@ Video frame sampling is capped by "Max frames" (<code>max_frames</code>, default
 <details>
 <summary><b>After switching embedding models, can old documents still be found?</b></summary>
 
-When a space already has completed documents, changing the embedding config is blocked by a gate (vectors from different models are incompatible; mixing breaks retrieval). Create a new space to switch models. Dimension changes are protected by the same gate.
+When a space already has documents (except failed ones), changing the embedding config is blocked by a gate (vectors from different models are incompatible; mixing breaks retrieval). Create a new space to switch models. Dimension changes are protected by the same gate.
 </details>
 
 ## Project status

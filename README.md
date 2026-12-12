@@ -108,7 +108,7 @@ bash deploy.sh    # Windows PowerShell: powershell -ExecutionPolicy Bypass -File
 
 | 模态 | 解析方式 | 检索产出 |
 | --- | --- | --- |
-| **文本** | PDF（「默认」纯文字层 / DeepDoc 逐框文字层 + OCR 融合）、DOCX、Excel（XLS / XLSX）、PPT（PPT / PPTX）、TXT、MD、CSV、HTML、JSON、EPUB、邮件（EML / MSG）、OFD | 全文分块 + 表格 HTML 内联 |
+| **文本** | PDF（「默认」纯文字层 / DeepDoc 融合 / 外部 OCR 等策略）、DOCX、Excel（XLS / XLSX）、PPT（PPT / PPTX）、TXT、MD、CSV、HTML、JSON、EPUB、邮件（EML / MSG）、OFD | 全文分块 + 表格 HTML 内联 |
 | **图片** | VLM 视觉理解（生成结构化描述）或 DeepDoc OCR 提取图内文字 | 描述文本，支持图像语义检索 |
 | **音频** | 本地 **faster-whisper**（免费、无 API Key、部署期预装）或云端 ASR | 带时间戳的转写文本 |
 | **视频** | 8 种解析策略预设（抽帧 / 去重 / 描述三阶段的组合）+ 逐帧 VLM 描述 + 音轨 ASR **双轨融合** + LLM 步骤综合 | 帧描述 + 转写 + 章节化叙事文档 |
@@ -145,7 +145,7 @@ bash deploy.sh    # Windows PowerShell: powershell -ExecutionPolicy Bypass -File
 - **任务系统**：基于 ARQ 的异步任务编排——批量处理、进度节点可视化、取消 / 重试、僵尸任务清理、崩溃后孤儿恢复
 - **实时通知**：WebSocket 推送 + 轮询兜底，解析完成 / 失败 / 取消即时触达
 - **知识运营平台**：运营区收件箱一页，页顶五模块条（看板 / 质检 / 处置 / 验证 / 账本）即平台骨架——四维健康报告（检索 / 保鲜 / 反馈 / 秩序，透明规则可解释）、统一待办中心（缺口 / 复审 / 低分反馈 / 评测归因四源混排按影响度排序，忽略需选原因、持久留痕可撤销）、事件账本 + 动作登记（口径唯一、处置可溯）、冷启动引导（检索能力 / 内容沉淀 / 行为数据三检查三态推进）与质量基线回归告警
-- **多模型接入**：LLM / Embedding / Rerank / VLM / ASR 五类模型，OpenAI 兼容协议即插即用，连接测试与密钥加密存储
+- **多模型接入**：LLM / Embedding / Rerank / VLM 图片 / VLM 视频 / ASR 六类模型，主流协议（OpenAI 兼容 / Cohere / Qwen video）即插即用，连接测试与密钥加密存储
 
 ## 快速开始
 
@@ -187,7 +187,7 @@ powershell -ExecutionPolicy Bypass -File deploy.ps1
 - 构建并启动完整服务栈
 - **部署期下载 DeepDoc 模型**（OCR / 版面 / 表格 / 段落合并 XGBoost / 公式识别 pix2text-mfr，共数百 MB）到 `backend/.cache/deepdoc`，经 compose 卷挂载进容器（`/app/.cache/deepdoc`），容器重建不丢；下载源默认国内镜像 `hf-mirror.com`（`HF_ENDPOINT` 可覆盖）。**此步失败不会中断部署**，仅解析能力降级（公式识别跳过、DeepDoc full 模式不可用），可事后按脚本提示重试
 - **部署期下载本地语音模型**（档位按容器内是否可用 GPU 自动选择：有 GPU 下载 large-v3，约 3GB；没有 GPU 只下载 small，约 460MB，并在 CPU 上跑）到 `backend/.cache/faster-whisper`（挂载为 `/app/.cache/faster-whisper`）——音频文档默认走本地转写，模型缺失时音频解析会失败，可按脚本提示重试
-- **本地 ASR 多档位预装（可选）**：在 `backend/src/setting/yaml_config/yaml/default.yaml` 的 `knowledge_base.parsing.local_whisper_extra_models` 中列出需要额外预装的档位（可选值 `tiny / base / small / medium / large-v2 / large-v3`，如 `["tiny", "base", "medium"]`），部署脚本会在默认档之外逐档下载（幂等：重复部署自动跳过已有档位）；已下载档位由后端启动期自动注册为全体用户的公用 ASR 模型行（无需在模型向导手动添加），知识库解析配置的下拉中直接可选
+- **本地 ASR 多档位预装（可选）**：在 `backend/src/setting/yaml_config/yaml/default.yaml` 的 `knowledge_base.parsing.local_whisper_extra_models` 中列出需要额外预装的档位（可选值 `tiny / base / small / medium / large-v2 / large-v3`，如 `["tiny", "base", "medium"]`），`deploy.sh` 会在默认档之外逐档下载（幂等：重复部署自动跳过已有档位；该功能暂未在 `deploy.ps1` 实现，Windows 部署请用 WSL 内跑 `deploy.sh` 或手动执行下载脚本）；已下载档位由后端启动期自动注册为全体用户的公用 ASR 模型行（无需在模型向导手动添加），知识库解析配置的下拉中直接可选——注意解析配置的「本地」组恒显示全部档位，不随下载状态增减，选中未下载档会在解析时报错
 - 轮询 `http://localhost/health` 做健康检查
 
 部署完成后，管理员初始密码可在根目录 `.env` 的 `ADMIN_PASSWORD` 中查看，**默认用户名为 `admin`**。
@@ -603,7 +603,7 @@ NovaMind/
 
 | 模块 | 路由前缀 | 说明 |
 | --- | --- | --- |
-| 用户与模型配置 | `/api/v1/user` | 认证、用户管理、五类模型配置与连接测试 |
+| 用户与模型配置 | `/api/v1/user` | 认证、用户管理、六类模型配置与连接测试 |
 | 知识空间 | `/api/v1/spaces` | 空间管理、成员管理、权限隔离 |
 | 知识库管理 | `/api/v1/spaces/{space_id}/knowledge-bases` | 知识库创建、配置、文档管理 |
 | 全局检索 | `/api/v1/search` | 跨空间检索（可访问空间按库 fan-out + RRF 融合，支持 LLM 回答） |
@@ -687,7 +687,8 @@ NovaMind 对模型供应方没有强绑定，只要实现 OpenAI 兼容接口，
 | **LLM** | 问答、Agent 对话、Wiki 生成、研究总结 | 必需 |
 | **Embedding** | 文档向量化和召回（dimension 自动回填空间配置） | 必需 |
 | **Rerank** | 检索结果重排，提高召回质量 | 推荐 |
-| **VLM** | 图片描述、视频逐帧理解 | 按需（图片 / 视频模态必需） |
+| **VLM 图片** | 图片描述（OpenAI 兼容等协议） | 按需（图片模态必需） |
+| **VLM 视频** | 视频逐帧理解（qwen_video 协议，仅 Qwen 兼容端点） | 按需（视频模态必需） |
 | **ASR** | 音频转写 | 可不配（默认走本地 faster-whisper） |
 
 <details>
@@ -695,7 +696,7 @@ NovaMind 对模型供应方没有强绑定，只要实现 OpenAI 兼容接口，
 
 音频文档的 ASR 模型有两条路径，可在知识库解析配置的音频分节中选择：
 
-- **本地 Whisper（默认，免费）**：基于 faster-whisper 的本地推理（专用单进程隔离，不阻塞其它任务），模型档位按推理设备自动选择并在部署期预装：没有 GPU 用 `small` 档走 CPU（INT8），有 NVIDIA 显卡并[启用 GPU](#可选启用-nvidia-gpu-加速本地模型) 后用 `large-v3` 档；无需任何 API Key。适合对隐私敏感或不希望产生调用费用的场景；追求更高中文准确率可自行换用其他档位（下载后把路径填入 `knowledge_base.parsing.local_whisper_model_dir`）
+- **本地 Whisper（默认，免费）**：基于 faster-whisper 的本地推理（专用单进程隔离，不阻塞其它任务），模型档位按推理设备自动选择并在部署期预装：没有 GPU 用 `small` 档走 CPU（INT8），有 NVIDIA 显卡并[启用 GPU](#可选启用-nvidia-gpu-加速本地模型) 后用 `large-v3` 档；无需任何 API Key。适合对隐私敏感或不希望产生调用费用的场景；追求更高中文准确率可经 `knowledge_base.parsing.local_whisper_extra_models` 预装其他档位后在下拉直接选择（或下载后把路径填入 `knowledge_base.parsing.local_whisper_model_dir`）
 - **云端 ASR（可选）**：使用「模型管理」中配置的 OpenAI Whisper 或 DashScope Paraformer，效果通常更好但按量计费；选择云端模型前请先通过连接测试确认凭证可用
 
 如果你的场景偏中文、多工具调用或长上下文任务，优先选择在这些维度表现稳定的模型。
@@ -757,7 +758,7 @@ Docker 一键部署后，用户名 `admin`，初始密码在根目录 `.env` 的
 
 本地语音模型（档位按设备自动选择：有 GPU 是 faster-whisper-large-v3，没有 GPU 是 faster-whisper-small）在部署期下载，若该步失败或采用手动部署方式跳过了下载，按[方式二](#方式二手动-docker-部署)中的命令补齐；本地开发则运行 `uv run python scripts/download_faster_whisper_model.py`。也可以在知识库配置中改用已配置的云端 ASR 模型。
 
-日志若出现「本地 ASR 默认档 small 未预装，暂用已下载的 large-v3 档转写」，说明这台机器当前用不了 GPU、但本地只有 large-v3：此时仍能转写（较慢），重新运行 `bash deploy.sh` 或按日志提示执行下载命令即可切到 small。
+日志若出现「本地 ASR 默认档 small 未预装（设备 cpu），暂用已下载的 large-v3 档转写」，说明这台机器当前用不了 GPU、但本地只有 large-v3：此时仍能转写（较慢），重新运行 `bash deploy.sh` 或按日志提示执行下载命令即可切到 small。
 </details>
 
 <details>
@@ -781,7 +782,7 @@ Docker 一键部署后，用户名 `admin`，初始密码在根目录 `.env` 的
 <details>
 <summary><b>换 Embedding 模型后旧文档还能搜到吗？</b></summary>
 
-空间存在已完成文档时，修改 embedding 配置会被门禁拦截（不同模型向量不兼容，混用会导致检索失效）。需要换模型时请新建空间。dimension 变更同样受此门禁保护。
+空间存在文档（解析失败文档除外）时，修改 embedding 配置会被门禁拦截（不同模型向量不兼容，混用会导致检索失效）。需要换模型时请新建空间。dimension 变更同样受此门禁保护。
 </details>
 
 ## 项目状态
