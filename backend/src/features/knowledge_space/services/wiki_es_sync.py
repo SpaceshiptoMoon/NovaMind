@@ -34,11 +34,11 @@ class WikiEsSyncService:
 
     async def _resolve_embedding_dim(self, space_id: int) -> int | None:
         """从 space.embedding_config 取维度；缺失返回 None（调用方跳过）"""
-        from novamind.features.knowledge_space.repository.knowledge_space_repository import (
-            KnowledgeSpaceRepository,
+        from novamind.features.knowledge_space.repository.space_repository import (
+            SpaceRepository,
         )
 
-        space = await KnowledgeSpaceRepository(self.session).get_by_id(space_id, use_cache=True)
+        space = await SpaceRepository(self.session).get_by_id(space_id, use_cache=True)
         if not space:
             return None
         dim = (space.embedding_config or {}).get("dimension")
