@@ -1,5 +1,8 @@
 $ErrorActionPreference = "Stop"
 
+# 运行方式（Windows 默认执行策略 Restricted 会拒绝运行脚本）：
+#   powershell -ExecutionPolicy Bypass -File deploy.ps1 [command]
+
 $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $RootDir
 
@@ -30,7 +33,9 @@ function Test-DockerEnvironment {
     if ($LASTEXITCODE -ne 0) {
         throw "Docker daemon is not running. Start Docker Desktop first, then retry."
     }
-    docker compose version *> $null
+    # 同 docker info 的捕获模式：EAP=Stop 下 `*> $null` 会把 stderr 记录升级为
+    # terminating error，Compose 缺失时用户看到裸 NativeCommandError 而非下方提示
+    $composeVersion = docker compose version 2>&1
     if ($LASTEXITCODE -ne 0) {
         throw "Docker Compose V2 is required (docker compose version failed)."
     }
@@ -49,8 +54,14 @@ function Set-LocalGpuEnv {
     if ($nvidiaSmi) {
         $totalMb = $null
         try {
-            $raw = (nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>$null | Select-Object -First 1)
-            if ($raw) { $totalMb = [int]($raw.ToString().Trim()) }
+            # 对齐 docker info 的捕获模式：先取全部输出（含 stderr）再判退出码。
+            # 旧写法 `2>$null` 在 EAP=Stop 下会把 stderr 记录升级为 terminating error
+            # 被 catch 吞掉 -> $totalMb=$null -> 有达标 GPU 也静默按 CPU 构建。
+            $smiOutput = @(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>&1)
+            if ($LASTEXITCODE -eq 0 -and $smiOutput.Count -gt 0) {
+                $raw = $smiOutput[0]
+                if ($raw) { $totalMb = [int]($raw.ToString().Trim()) }
+            }
         } catch { $totalMb = $null }
         if ($totalMb -and $totalMb -ge $minMb) {
             $env:VISION_GPU = "true"
@@ -58,7 +69,8 @@ function Set-LocalGpuEnv {
             Write-Info "GPU detected: ${totalMb}MiB total >= ${minMb}MiB -> VISION_GPU=true ASR_GPU=true (GPU build: torch + onnxruntime-gpu + cuBLAS)"
             return
         }
-        Write-Info "GPU detected but VRAM ${totalMb}MiB < ${minMb}MiB threshold -> VISION_GPU=false ASR_GPU=false (CPU build)"
+        $totalMbText = if ($totalMb) { "$totalMb" } else { "unknown" }
+        Write-Info "GPU detected but VRAM ${totalMbText}MiB < ${minMb}MiB threshold -> VISION_GPU=false ASR_GPU=false (CPU build)"
         $env:VISION_GPU = "false"
         $env:ASR_GPU = "false"
         return
@@ -202,7 +214,7 @@ function Invoke-PrepareDeepdocModels {
     $hfEndpoint = Read-EnvHfEndpoint
     docker compose run --rm --no-deps --user 0 `
         -e PYTHONPATH=/app/src `
-        -e HF_ENDPOINT=$hfEndpoint `
+        -e "HF_ENDPOINT=$hfEndpoint" `
         app python -m novamind.engines.document.integrations.deepdoc `
         prepare --include-text-concat --include-formula
     if ($LASTEXITCODE -ne 0) {
@@ -229,7 +241,7 @@ function Invoke-PrepareLocalWhisperModel {
     $hfEndpoint = Read-EnvHfEndpoint
     docker compose run --rm --no-deps --user 0 `
         -e PYTHONPATH=/app/src `
-        -e HF_ENDPOINT=$hfEndpoint `
+        -e "HF_ENDPOINT=$hfEndpoint" `
         app python scripts/download_faster_whisper_model.py
     if ($LASTEXITCODE -ne 0) {
         Write-Warn "faster-whisper model download failed — audio parsing without an explicit"
@@ -238,6 +250,30 @@ function Invoke-PrepareLocalWhisperModel {
         Write-Warn "Or set knowledge_base.parsing.local_whisper_model_dir to an existing model path."
     } else {
         Write-Info "faster-whisper model ready under ./backend/.cache/faster-whisper/"
+    }
+
+    # 配置清单中的额外档位（knowledge_base.parsing.local_whisper_extra_models，
+    # 属性路径与 yaml_config/config.py 的 ParsingConfig 字段耦合）：幂等逐档下载
+    # （脚本对已存在档位校验后跳过）；清单为空则零动作。读取失败（YAML 配置错误/
+    # 容器不可用）必须告警而非静默——吞成「清单为空」会让额外档位无声丢失。
+    # 单行 python -c：内嵌换行在 PS 5.1 原生命令传参下不可靠。
+    $extraTiersRaw = docker compose run --rm --no-deps --user 0 -e PYTHONPATH=/app/src `
+        app python -c "from novamind.setting.yaml_config import get_config; tiers = getattr(get_config().knowledge_base.parsing, 'local_whisper_extra_models', None) or []; print(' '.join(t for t in tiers if isinstance(t, str) and t))"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warn "读取 local_whisper_extra_models 失败（YAML 配置错误或容器不可用）——跳过额外档位下载"
+    } else {
+        foreach ($tier in ($extraTiersRaw -split '\s+' | Where-Object { $_ })) {
+            Write-Step "下载配置清单档位: $tier"
+            docker compose run --rm --no-deps --user 0 `
+                -e PYTHONPATH=/app/src `
+                -e "HF_ENDPOINT=$hfEndpoint" `
+                app python scripts/download_faster_whisper_model.py --model $tier
+            if ($LASTEXITCODE -ne 0) {
+                Write-Warn "extra tier $tier download failed — skipped (does not affect startup)"
+            } else {
+                Write-Info "extra whisper tier ready: $tier"
+            }
+        }
     }
 }
 
@@ -258,6 +294,12 @@ function Invoke-Update {
     Show-Banner
     Test-DockerEnvironment
     Set-LocalGpuEnv
+    # update 不做首次初始化：.env 缺失时重新生成随机密钥会与既有数据卷的密码失配，
+    # 因此缺失即终止；default.yaml 缺失则从模板幂等补齐（无密钥、无副作用）
+    if (-not (Test-Path ".env")) {
+        throw ".env not found — run .\deploy.ps1 first. update intentionally does not regenerate secrets (would desync with existing data volumes)."
+    }
+    Ensure-ConfigFiles
     Invoke-ComposeStep -Description "Rebuilding app service" -ArgumentList @("compose", "up", "-d", "--build", "app")
     Invoke-PrepareDeepdocModels
     Invoke-PrepareLocalWhisperModel
@@ -268,16 +310,20 @@ function Invoke-Update {
 function Invoke-Status {
     Test-DockerEnvironment
     docker compose ps
+    # 失败即以非零退出（对齐 deploy.sh 的 set -e 语义），调用方/CI 才能感知
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 function Invoke-Logs {
     Test-DockerEnvironment
     docker compose logs -f app
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 function Invoke-Stop {
     Test-DockerEnvironment
     docker compose down
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 function Invoke-Clean {
@@ -289,6 +335,7 @@ function Invoke-Clean {
         return
     }
     docker compose down -v
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 function Show-Help {

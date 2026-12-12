@@ -148,8 +148,15 @@ wait_for_health() {
 
   step "Waiting for services to become healthy"
 
+  # curl 是唯一探测手段：缺失时无法给出健康结论即如实告警（失败方向安全，
+  # 不误报成功）；单次探测 --max-time 5，端口未监听时不再无限挂起拖慢轮询
+  if ! command -v curl >/dev/null 2>&1; then
+    warn "curl not found — cannot poll http://localhost/health; skipping health check"
+    return 1
+  fi
+
   while [[ "$elapsed" -lt "$timeout" ]]; do
-    if curl -sf http://localhost/health >/dev/null 2>&1; then
+    if curl -sf --max-time 5 http://localhost/health >/dev/null 2>&1; then
       info "Application health check passed"
       return 0
     fi
@@ -249,14 +256,22 @@ prepare_local_whisper_model() {
     warn "Or set knowledge_base.parsing.local_whisper_model_dir to an existing model path."
   fi
 
-  # 配置清单中的额外档位（knowledge_base.parsing.local_whisper_extra_models）：
-  # 幂等逐档下载（脚本对已存在档位校验后跳过）；清单为空则零动作
-  EXTRA_TIERS=$(docker compose run --rm --no-deps --user 0 -e PYTHONPATH=/app/src \
+  # 配置清单中的额外档位（knowledge_base.parsing.local_whisper_extra_models，
+  # 属性路径与 yaml_config/config.py 的 ParsingConfig 字段耦合）：幂等逐档下载
+  # （脚本对已存在档位校验后跳过）；清单为空则零动作。读取失败（YAML 配置错误/
+  # 容器不可用）必须告警而非静默——旧写法 `2>/dev/null || true` 会把配置错误
+  # 吞成「清单为空」，额外档位无声丢失。
+  if EXTRA_TIERS="$(docker compose run --rm --no-deps --user 0 -e PYTHONPATH=/app/src \
     app python -c "
 from novamind.setting.yaml_config import get_config
 tiers = getattr(get_config().knowledge_base.parsing, 'local_whisper_extra_models', None) or []
 print(' '.join(t for t in tiers if isinstance(t, str) and t))
-" 2>/dev/null || true)
+" 2>/dev/null)"; then
+    :  # 读取成功（清单可能为空）
+  else
+    warn "读取 local_whisper_extra_models 失败（YAML 配置错误或容器不可用）——跳过额外档位下载"
+    EXTRA_TIERS=""
+  fi
   for tier in $EXTRA_TIERS; do
     step "下载配置清单档位: $tier"
     if docker compose run --rm --no-deps --user 0 -e PYTHONPATH=/app/src \
@@ -290,6 +305,14 @@ cmd_update() {
   banner
   check_docker
   detect_local_gpu
+  # update 不做首次初始化：.env 缺失时重新生成随机密钥会与既有数据卷的密码失配，
+  # 因此缺失即报错退出；default.yaml 缺失则从模板幂等补齐（无密钥、无副作用）
+  if [[ ! -f .env ]]; then
+    error ".env not found — run 'bash deploy.sh' first."
+    error "update intentionally does not regenerate secrets (would desync with existing data volumes)."
+    exit 1
+  fi
+  ensure_configs
   step "Rebuilding app service"
   docker compose up -d --build app
   prepare_deepdoc_models
