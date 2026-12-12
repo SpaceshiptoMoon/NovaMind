@@ -4,6 +4,17 @@
 
 知识空间模块提供知识空间的创建与管理、知识库管理、文档上传与解析、成员权限管理以及多策略检索功能。
 
+### 覆盖范围声明
+
+本文覆盖空间 / 知识库 / 文档核心面、成员邀请与知识库内检索。以下同前缀端点**未在本文覆盖**，以 OpenAPI 文档（后端 `/docs`）为准：
+
+- 跨空间全局检索：`POST /api/v1/search`（跨空间 fan-out + RRF 融合）
+- Wiki 全组：`/api/v1/spaces/{id}/knowledge-bases/{kb_id}/wiki/*`（页面 CRUD、sources、index、search、stats、ingest、revisions、rebuild、graph、lint 等 22 端点）
+- 空间运营洞察：`/api/v1/spaces/{id}/stats/knowledge-gap|actions|wiki-overview`
+- 成员扩展：`POST /members/add`（直接添加）、`PUT /members/{user_id}/permissions`
+- 文档管理扩展组：分块上传（init/chunks/complete/abort）、tags、document-tasks、媒体 stream、叙事 narrative、audio/clip、parsed-text、pages、frames、chunk-position、preview、review、lifecycle、wiki-references 等（`document_routes.py`）
+- 解析策略描述符：`GET /knowledge-bases/parsing-descriptors`
+
 ### 认证方式
 
 所有接口均需要 JWT 认证，在请求头中携带：
@@ -70,6 +81,9 @@ Authorization: Bearer <access_token>
 | description | string | 否 | 空间描述（最多 2000 字符，默认空字符串） |
 | tags | string[] | 否 | 标签列表（最多 20 个） |
 | embedding | object | 否 | Embedding 配置（空间级别，所有知识库共享） |
+| llm | object | 否 | 空间默认 LLM 配置（`{model}`，用于问题生成、查询改写、摘要等语言任务） |
+| asr | object | 否 | 空间默认 ASR 配置（`{model}`，用于音频转写） |
+| vlm | object | 否 | 空间默认 VLM 配置（`{model}`，用于图片/视频帧描述） |
 | storage | object | 否 | 存储配置（JSON 序列化后不超过 10KB） |
 | ui | object | 否 | UI 配置（JSON 序列化后不超过 10KB） |
 | defaults | object | 否 | 默认配置（JSON 序列化后不超过 10KB） |
@@ -514,10 +528,12 @@ Authorization: Bearer <access_token>
 | items[].stats.document_count | integer | 文档总数（排除软删除和失败） |
 | items[].stats.chunk_count | integer | 分块总数（已解析文档的分块数之和） |
 | items[].stats.total_size_mb | float | 存储大小（MB） |
-| items[].stats.uploaded_documents | integer | 待处理文档数 |
+| items[].stats.unprocessed_documents | integer | 未处理文档数（未触发过解析） |
+| items[].stats.pending_documents | integer | 排队中文档数 |
+| items[].stats.processing_documents | integer | 处理中文档数 |
 | items[].stats.completed_documents | integer | 已完成文档数 |
 | items[].stats.failed_documents | integer | 失败文档数 |
-| items[].stats.processing_documents | integer | 处理中文档数 |
+| items[].stats.cancelled_documents | integer | 已取消文档数 |
 | items[].created_at | string | 创建时间 |
 | items[].updated_at | string | 更新时间 |
 | total | integer | 总数 |
@@ -581,52 +597,35 @@ Authorization: Bearer <access_token>
 | parsing | object | 否 | 解析配置 |
 | question_generation | object | 否 | 问题生成配置 |
 
-**splitting 对象（切分策略）**
+**splitting 对象（切分配置）**
 
-支持 4 种策略，通过 `strategy` 字段区分（判别联合类型）：
-
-**递归字符切分（recursive，默认）**
+`SplittingConfig` 是**单一扁平模型**：全部字段平级，`strategy` 为普通 Literal 字段（默认 `recursive`）；未提供的字段取默认值，每种策略只消费与自己相关的字段。支持 8 种策略：`recursive` / `fixed_size` / `markdown` / `semantic` / `delimiter` / `sentence_window` / `parent_child` / `hierarchical`。
 
 | 参数名 | 类型 | 必填 | 说明 |
 |--------|------|------|------|
-| strategy | string | 是 | 固定值 `"recursive"` |
+| strategy | string | 否 | 切分策略，8 选 1（默认 `recursive`） |
 | chunk_size | integer | 否 | 目标分块大小（50-4000，默认 1000） |
 | chunk_overlap | integer | 否 | 相邻分块重叠字符数（0-500，默认 100） |
-
-**固定大小切分（fixed_size）**
-
-| 参数名 | 类型 | 必填 | 说明 |
-|--------|------|------|------|
-| strategy | string | 是 | 固定值 `"fixed_size"` |
-| chunk_size | integer | 否 | 目标分块大小（50-4000，默认 1000） |
-| chunk_overlap | integer | 否 | 相邻分块重叠字符数（0-500，默认 100） |
-
-**Markdown 结构切分（markdown）**
-
-| 参数名 | 类型 | 必填 | 说明 |
-|--------|------|------|------|
-| strategy | string | 是 | 固定值 `"markdown"` |
+| min_chunk_size | integer | 否 | 最小分块大小（0-2000，默认 100） |
 | max_chunk_size | integer | 否 | 最大分块大小（100-8000，默认 2000） |
-| min_chunk_size | integer | 否 | 最小分块大小（10-1000，默认 100） |
-
-**语义切分（semantic）**
-
-| 参数名 | 类型 | 必填 | 说明 |
-|--------|------|------|------|
-| strategy | string | 是 | 固定值 `"semantic"` |
-| max_chunk_size | integer | 否 | 最大分块大小（100-8000，默认 2000） |
-| similarity_threshold | float | 否 | 语义相似度阈值（0.0-1.0，默认 0.7） |
-| batch_size | integer | 否 | 批处理大小（1-100，默认 20） |
+| similarity_threshold | float | 否 | 语义相似度阈值（0.0-1.0，默认 0.7；仅 `semantic` 消费） |
+| batch_size | integer | 否 | 批处理大小（1-100，默认 20；仅 `semantic` 消费） |
+| window_size | integer | 否 | 句窗口每侧句数（0-10，默认值见 schema；仅 `sentence_window` 消费，0 = 不扩窗） |
+| parent_chunk_size | integer | 否 | 父块大小（100-8000；仅 `parent_child` 消费，不小于 chunk_size） |
+| separators | string[] \| null | 否 | 分隔符列表（每项 1-64 字符、最多 20 项；仅 `delimiter` 消费：字面量匹配、按序级联、切分后丢弃；null 按空行切分） |
 
 **parsing 对象（解析配置）**
 
+`ParsingConfig` 按模态分组：`text` / `image` / `video` / `audio` 各自携带策略与模型绑定；另有两个 DeepDoc 全局开关。旧版扁平字段（`extract_images` / `extract_tables` / `ocr_enabled` / `preserve_structure` / `encoding`）已随按模态重构移除，旧配置由后端迁移分支自动转换。
+
 | 参数名 | 类型 | 必填 | 说明 |
 |--------|------|------|------|
-| extract_images | boolean | 否 | 是否提取图片（默认 false） |
-| extract_tables | boolean | 否 | 是否提取表格（默认 true） |
-| ocr_enabled | boolean | 否 | 是否启用 OCR（默认 false） |
-| preserve_structure | boolean | 否 | 是否保留文档结构（默认 true） |
-| encoding | string | 否 | 文件编码（默认 "utf-8"） |
+| text | object \| null | 否 | 文本类解析配置（按文件类型设 `strategy`：`default` 纯文字层 / `deepdoc` 文字层+OCR 融合；PDF 另支持 `external_ocr` 等策略） |
+| image | object \| null | 否 | 图片解析配置（VLM 描述或 DeepDoc OCR） |
+| video | object \| null | 否 | 视频解析配置（抽帧策略 / VLM 模型 / 叙事合成等） |
+| audio | object \| null | 否 | 音频解析配置（本地 Whisper 或云端 ASR 模型绑定） |
+| deepdoc_parser_id | string \| null | 否 | 旧版解析器选择（迁移兼容，新配置勿用） |
+| deepdoc_formula_recognition | boolean \| null | 否 | 公式识别开关（pix2text-mfr；null = 默认开启，模型缺失时软降级） |
 
 **question_generation 对象（问题生成配置）**
 
@@ -641,8 +640,7 @@ Authorization: Bearer <access_token>
 
 | 参数名 | 类型 | 必填 | 说明 |
 |--------|------|------|------|
-| model | string | 否 | LLM 模型名称（为空使用用户默认） |
-| protocol | string | 否 | 通信协议（为空使用用户默认） |
+| model | string | 否 | LLM 模型名称（为空使用用户默认；协议按模型名运行时解析，无独立 protocol 字段） |
 | temperature | float | 否 | 生成温度（0-2，默认 0.3，问题生成建议低值以确保格式稳定） |
 | top_p | float | 否 | 核采样参数（0-1，默认 0.9） |
 | max_tokens | integer | 否 | 最大生成 token 数（100-8192，默认 2048） |
@@ -792,9 +790,16 @@ Authorization: Bearer <access_token>
 
 路由前缀：`/api/v1/spaces/{space_id}/knowledge-bases`
 
-**允许上传的文件类型**：`.pdf`, `.docx`, `.doc`, `.txt`, `.md`, `.csv`, `.xlsx`, `.xls`, `.pptx`, `.ppt`, `.html`, `.json`, `.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`
+**允许上传的文件类型**：
 
-**文件大小限制**：最大 100MB
+- 文本：`.pdf` `.doc` `.docx` `.epub` `.txt` `.md` `.csv` `.html` `.json` `.xlsx` `.pptx` `.zip`（成员递归解析）`.eml` `.msg`（附件递归）`.ofd`
+- 图片：`.jpg` `.jpeg` `.png` `.gif` `.webp` 等
+- 视频：`.mp4` `.mov` `.avi` `.mkv` `.webm` 等
+- 音频：`.mp3` `.wav` `.flac` `.aac` `.ogg` `.m4a` 等
+
+旧版二进制 `.xls` / `.ppt` 不在登记表内、不可上传（xlsx / pptx 可用）。
+
+**文件大小限制**：按模态区分——文本 / 图片默认 100MB，音频默认 200MB，视频默认 2000MB；知识库配置的 `limits.max_file_size_mb` 可覆盖。
 
 ### 3.1 上传文档
 
@@ -986,7 +991,7 @@ Authorization: Bearer <access_token>
 | questions | string[] | 假设性问题列表 |
 | created_at | string | 创建时间 |
 | chunk_type | string \| null | 分块类型：`"text"`（文本）/ `"image"`（图片） |
-| image_url | string \| null | 图片预签名 URL（仅 `chunk_type="image"` 时有值） |
+| image_url | string \| null | 图片预签名 URL（仅 `chunk_type="image"` 时有值；已废弃，新代码请使用 `media_url`） |
 
 **错误码**
 

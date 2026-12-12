@@ -586,6 +586,56 @@ curl -X POST "http://localhost:8100/api/v1/spaces/1/knowledge-bases/1/evaluation
 | EVALUATION_ACCESS_DENIED | 403 | 无权操作（需要编辑者权限） |
 | `VALIDATION_ERROR` | 422 | 请求体校验失败（name 超长 / cases 为空或超 500 项等） |
 
+### 1.8 追加用例进已有测试集
+
+手头有新增 QA 消息时，向已有测试集追加用例：后端下载现有测试集 → 追加 → 重上传，刷新 `total_cases`（不改变已有用例）。
+
+**请求**
+- 方法：`POST`
+- URL：`/api/v1/spaces/{space_id}/knowledge-bases/{kb_id}/evaluation/test-sets/{test_set_id}/cases`
+- Content-Type：`application/json`
+- 权限：编辑者（EDITOR）及以上
+- 成功状态码：**201 Created**
+
+**路径参数**
+
+| 参数名 | 类型 | 必填 | 约束 | 说明 |
+|--------|------|------|------|------|
+| space_id | integer | 是 | > 0 | 知识空间 ID |
+| kb_id | integer | 是 | > 0 | 知识库 ID |
+| test_set_id | integer | 是 | > 0 | 目标测试集 ID |
+
+**请求参数（Body）**
+
+| 参数名 | 类型 | 必填 | 约束 | 说明 |
+|--------|------|------|------|------|
+| cases | array | 是 | 1-500 项 | 追加的用例列表 |
+| cases[].question | string | 是 | ≥ 1 字符 | 问题 |
+| cases[].expected_answer | string | 是 | ≥ 1 字符 | 期望答案 |
+
+**请求示例**
+
+```json
+{
+  "cases": [
+    {
+      "question": "如何导出评测报告？",
+      "expected_answer": "在评测报告页选择 JSON 或 CSV 格式导出。"
+    }
+  ]
+}
+```
+
+**响应参数**：响应结构与 [1.7 从用例列表创建测试集](#17-从用例列表创建测试集) 相同（`TestSetCreateResponse`），`total_cases` 为追加后的总用例数，`message` 为 `"用例已追加"`。
+
+**错误码**
+
+| 错误码 | HTTP 状态码 | 说明 |
+|--------|-----------|------|
+| EVALUATION_ACCESS_DENIED | 403 | 无权操作（需要编辑者权限） |
+| EVALUATION_TEST_SET_NOT_FOUND | 404 | 测试集不存在或归属不匹配 |
+| `VALIDATION_ERROR` | 422 | 请求体校验失败（cases 为空或超 500 项等） |
+
 ---
 
 ## 二、测评任务管理

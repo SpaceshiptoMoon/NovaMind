@@ -13,6 +13,8 @@
 - 应用门禁：`/api/v1/user/users/{user_id}/app-access`
 - 开放注册：`POST /api/v1/user/users/register`
 - 我的权限：`GET /api/v1/user/users/me/permissions`
+- 模型三层注册面：`GET /model-providers`（厂商目录）、`GET|POST /model-instances`、`PUT|DELETE /model-instances/{instance_id}`、`POST /model-instances/{instance_id}/models`（厂商 → 实例 → 实例下挂模型）
+- 模型配置操作：`POST /model-configs/{config_id}/test`（连接测试）、`PUT /model-configs/{config_id}/default`（设为该类型显式默认）
 
 ### 认证方式
 
@@ -177,6 +179,7 @@ Authorization: Bearer <access_token>
 | token_type | string | 令牌类型，固定为 `bearer` |
 | refresh_token | string \| null | 刷新令牌，用于获取新的访问令牌 |
 | expires_in | integer \| null | 访问令牌过期时间（秒） |
+| must_change_password | boolean \| null | 是否需要强制修改密码（管理员重置密码后首次登录等场景） |
 
 **响应示例**
 
@@ -266,7 +269,7 @@ Authorization: Bearer <access_token>
 
 **请求参数**
 
-无请求体参数。从请求头 `Authorization` 中自动提取 Token 并加入黑名单。
+请求体可选（`LogoutRequest`）：可携带 `refresh_token` 一并撤销刷新令牌；不传 body 或不传该字段时，仅从请求头 `Authorization` 提取 access token 加入黑名单。
 
 **响应参数**
 
@@ -659,7 +662,9 @@ GET /api/v1/user/model-configs/available
 | llm | string[] | 可用的 LLM 模型名称列表 |
 | embedding | string[] | 可用的 Embedding 模型名称列表 |
 | rerank | string[] | 可用的 Rerank 模型名称列表 |
-| vlm | string[] | 可用的 VLM（视觉语言模型）名称列表 |
+| vlm_image | string[] | 可用的 VLM 图片理解模型名称列表 |
+| vlm_video | string[] | 可用的 VLM 视频理解模型名称列表 |
+| asr | string[] | 可用的 ASR 语音识别模型名称列表（含系统供给的本地 Whisper 档位） |
 
 **响应示例**
 
@@ -668,7 +673,9 @@ GET /api/v1/user/model-configs/available
   "llm": ["gpt-4o", "glm-4", "qwen-plus"],
   "embedding": ["text-embedding-3-small", "embedding-3"],
   "rerank": ["bge-reranker-v2-m3"],
-  "vlm": ["qwen-vl-max"]
+  "vlm_image": ["qwen-vl-max"],
+  "vlm_video": ["qwen3-vl-plus"],
+  "asr": ["faster-whisper-small", "whisper-1"]
 }
 ```
 
@@ -708,6 +715,9 @@ GET /api/v1/user/model-configs/available/detail
 | llm[].protocol | string | 通信协议 |
 | embedding | object[] | Embedding 模型信息列表（结构同上） |
 | rerank | object[] | Rerank 模型信息列表（结构同上） |
+| vlm_image | object[] | VLM 图片理解模型信息列表（结构同上） |
+| vlm_video | object[] | VLM 视频理解模型信息列表（结构同上） |
+| asr | object[] | ASR 语音识别模型信息列表（结构同上） |
 
 **响应示例**
 
@@ -770,12 +780,15 @@ GET /api/v1/user/model-configs?model_type=llm
 | items | object[] | 配置列表 |
 | items[].id | integer | 配置 ID |
 | items[].user_id | integer | 用户 ID |
-| items[].model_type | string | 模型类型：llm / embedding / rerank |
-| items[].protocol | string | 通信协议：openai / anthropic / ollama / transformers |
+| items[].model_type | string | 模型类型：llm / embedding / rerank / vlm_image / vlm_video / asr |
+| items[].protocol | string | 通信协议：openai / qwen_video / anthropic / ollama（rerank 类型为 cohere） |
 | items[].model | string | 模型名称 |
-| items[].base_url | string \| null | API Base URL |
+| items[].base_url | string \| null | API Base URL（实例绑定行取实例值） |
 | items[].api_key | string \| null | API Key（已脱敏） |
 | items[].extra_config | object \| null | 扩展配置（如 dimension、endpoint 等） |
+| items[].instance_id | integer \| null | 所属模型实例 ID；NULL 为经典内联凭据行 |
+| items[].provider | string \| null | 厂商目录键（实例绑定行取实例值，内联行为 null） |
+| items[].is_default | boolean | 是否为该模型类型下的显式默认模型 |
 | items[].created_at | string | 创建时间（ISO 8601 格式） |
 | items[].updated_at | string | 更新时间（ISO 8601 格式） |
 
@@ -836,8 +849,8 @@ GET /api/v1/user/model-configs?model_type=llm
 
 | 参数名 | 类型 | 必填 | 位置 | 说明 |
 |--------|------|------|------|------|
-| model_type | string | 是 | body | 模型类型：`llm`、`embedding`、`rerank` |
-| protocol | string | 是 | body | 通信协议：`openai`、`anthropic`、`ollama`、`transformers`，1-50 个字符 |
+| model_type | string | 是 | body | 模型类型：`llm`、`embedding`、`rerank`、`vlm_image`、`vlm_video`、`asr` |
+| protocol | string | 是 | body | 通信协议：`openai`、`qwen_video`、`anthropic`、`ollama`（rerank 类型为 `cohere`），1-50 个字符 |
 | model | string | 是 | body | 模型名称 |
 | base_url | string | 否 | body | API Base URL |
 | api_key | string | 否 | body | API Key |
@@ -867,9 +880,12 @@ GET /api/v1/user/model-configs?model_type=llm
 | model_type | string | 模型类型 |
 | protocol | string | 通信协议 |
 | model | string | 模型名称 |
-| base_url | string \| null | API Base URL |
+| base_url | string \| null | API Base URL（实例绑定行取实例值） |
 | api_key | string \| null | API Key（已脱敏） |
 | extra_config | object \| null | 扩展配置 |
+| instance_id | integer \| null | 所属模型实例 ID；NULL 为经典内联凭据行 |
+| provider | string \| null | 厂商目录键（实例绑定行取实例值，内联行为 null） |
+| is_default | boolean | 是否为该模型类型下的显式默认模型 |
 | created_at | string | 创建时间 |
 | updated_at | string | 更新时间 |
 
@@ -931,9 +947,12 @@ GET /api/v1/user/model-configs/12
 | model_type | string | 模型类型 |
 | protocol | string | 通信协议 |
 | model | string | 模型名称 |
-| base_url | string \| null | API Base URL |
+| base_url | string \| null | API Base URL（实例绑定行取实例值） |
 | api_key | string \| null | API Key（已脱敏） |
 | extra_config | object \| null | 扩展配置 |
+| instance_id | integer \| null | 所属模型实例 ID；NULL 为经典内联凭据行 |
+| provider | string \| null | 厂商目录键（实例绑定行取实例值，内联行为 null） |
+| is_default | boolean | 是否为该模型类型下的显式默认模型 |
 | created_at | string | 创建时间 |
 | updated_at | string | 更新时间 |
 
@@ -1002,9 +1021,12 @@ GET /api/v1/user/model-configs/12
 | model_type | string | 模型类型 |
 | protocol | string | 通信协议 |
 | model | string | 模型名称 |
-| base_url | string \| null | API Base URL |
+| base_url | string \| null | API Base URL（实例绑定行取实例值） |
 | api_key | string \| null | API Key（已脱敏） |
 | extra_config | object \| null | 扩展配置 |
+| instance_id | integer \| null | 所属模型实例 ID；NULL 为经典内联凭据行 |
+| provider | string \| null | 厂商目录键（实例绑定行取实例值，内联行为 null） |
+| is_default | boolean | 是否为该模型类型下的显式默认模型 |
 | created_at | string | 创建时间 |
 | updated_at | string | 更新时间 |
 
@@ -1271,7 +1293,7 @@ POST /api/v1/user/users/1/reset-password
 | `PERMISSION_DENIED` | 403 | 非管理员操作，或管理员重置自己的密码 |
 | `AUTHENTICATION_FAILED` | 401 | 未登录或 Token 无效 |
 
-**速率限制**：5 次/分钟
+**速率限制**：无专用限流（走全局默认 100 次/分钟）
 
 ---
 
@@ -1368,7 +1390,7 @@ POST /api/v1/user/users/1/reset-password
 |--------|-----------|------|
 | `VALIDATION_ERROR` | 422 | 邮箱格式验证失败 |
 
-**速率限制**：3 次/分钟
+**速率限制**：3 次/小时（PASSWORD_RESET 档）
 
 ---
 
