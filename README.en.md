@@ -119,7 +119,7 @@ If you want more than a document cabinet — a knowledge service that organizes 
 
 ### 📄 Multimodal document parsing
 
-- **Text documents**: PDF (DeepDoc full mode with per-span text layer + OCR fusion, or lightweight plain mode), DOCX, Excel (XLS / XLSX), PPT (PPT / PPTX), TXT, MD, CSV, HTML, JSON, EPUB, email (EML / MSG), OFD
+- **Text documents**: PDF (DeepDoc — per-span text layer fused with OCR; the "default" strategy extracts only the built-in text layer, for born-digital files), DOCX, Excel (XLS / XLSX), PPT (PPT / PPTX), TXT, MD, CSV, HTML, JSON, EPUB, email (EML / MSG), OFD
 - **Image understanding**: VLM-generated descriptions, or DeepDoc OCR for in-image text
 - **Video parsing**: 8 strategy presets (fixed-interval / scene-change / deduplicated sampling × per-frame / grouped / frame-sequence pseudo-video / native video clips / adaptive representative frames — coarse sampling + farthest-point selection, fewest frames covering the whole video), audio-track ASR fusion, LLM step synthesis, dual-anchor timeline alignment
 - **Video narrative document**: after parsing, fragment frame descriptions can be synthesized into a chaptered coherent narrative (whole-video synopsis + chapter timeline), coexisting with the fragment chunks; QA auto-attaches the matched chapter summary — "what is this video about" gets a coherent answer instead of stitched fragments
@@ -283,12 +283,13 @@ The deploy script will automatically:
 - Build and start the full stack
 - Download DeepDoc models at deploy time (OCR / layout / table / paragraph-merge XGBoost / formula recognition pix2text-mfr, several hundred MB total) into `backend/.cache/deepdoc`, mounted into the container via a compose volume (`/app/.cache/deepdoc`) so they survive container recreation; defaults to the `hf-mirror.com` mirror (`HF_ENDPOINT` overridable). **A failure here does not abort the deploy** — parsing degrades gracefully (formula recognition skipped, DeepDoc full mode unavailable) and you can retry later per the script's warning
 - Download the local speech model (the tier follows the GPU: `large-v3` (~3GB) when the container can use a GPU, otherwise only `small` (~460MB), which runs on the CPU; use `--model` to pick another tier) into `backend/.cache/faster-whisper` (mounted as `/app/.cache/faster-whisper`) — audio documents transcribe locally by default; if the model is missing, audio parsing fails; retry per the script's hint
+- **Optional extra local ASR tiers**: list them in `knowledge_base.parsing.local_whisper_extra_models` in `default.yaml` (values `tiny / base / small / medium / large-v2 / large-v3`, e.g. `["tiny", "base", "medium"]`); the deploy script downloads each on top of the default tier (idempotent — redeploys skip existing tiers). Downloaded tiers are auto-registered at backend startup as shared ASR model rows for all users (no manual wizard setup) and appear directly in the KB parsing config dropdown
 - Poll `http://localhost/health` for a health check
 
 After deploy, the initial admin password is in `ADMIN_PASSWORD` in the root `.env`; **the default username is `admin`**.
 
 > [!NOTE]
-> Path to a first usable state after login: **configure the two required model types — LLM and Embedding — on the "Model Management" page** (OpenAI-compatible protocol; base_url + API key, with connection testing — see [Model integration](#model-integration)) → create a space (pick the space's Embedding model in the creation form) → create a knowledge base → upload documents and **trigger parsing manually from the document list page** (upload stores only; parsing is not automatic) → search and ask AI questions on the search page. Document parsing fails without an Embedding model; AI answering is unavailable without an LLM.
+> Path to a first usable state after login: **configure the two required model types — LLM and Embedding — on the "Model Management" page** (pick a provider → create an instance with base_url + API key → add models under the instance; connection testing runs automatically on registration — see [Model integration](#model-integration)) → create a space (pick the space's Embedding model in the creation form) → create a knowledge base → upload documents and **trigger parsing manually from the document list page** (upload stores only; parsing is not automatic) → search and ask AI questions on the search page. Document parsing fails without an Embedding model; AI answering is unavailable without an LLM.
 
 Requirements:
 
@@ -368,7 +369,9 @@ Since 2026-11 local models follow one system-wide device standard: **detect at i
 
 **DeepDoc parsing GPU is now automated by the deploy scripts**: `bash deploy.sh` / `bash deploy.sh update` probe `nvidia-smi` on the host before building (Docker build containers cannot see the GPU — the check must run on the host) and inject `VISION_GPU=true` when the threshold is met, rebuilding the image with torch + onnxruntime-gpu (about +2~3GB). The four ONNX components (OCR/layout/TSR/formula) then run on the GPU automatically; if CUDA initialization fails, onnxruntime falls back to the CPU instead of raising. Startup logs reconcile the install: `设备探针：CUDA 可用 → GPU` and `设备对账：安装 flavor ↔ 运行时判定一致`; parse logs showing `load_model … uses GPU (device 0 …)` confirm it (`docker exec novamind-app sh -c 'grep -h "uses GPU\|设备探针" /var/log/supervisor/*.log'`). For manual builds export `VISION_GPU=true` (or `false` to force a CPU build) yourself and keep the GPU device reservation in the override (see below).
 
-Local speech transcription (faster-whisper) runs on the CPU inside the container by default, and the model tier follows the device: when no GPU is visible it uses the `small` tier (fast enough in CPU int8). On a machine with an NVIDIA GPU, enabling the GPU switches it to `large-v3` automatically (the engine picks the compute type supported by the GPU — int8_float16, i.e. INT8 weights with float16 computation, was measured on an RTX 4060); `default.yaml` needs no change — with `local_whisper_model` / `local_whisper_device` / `local_whisper_compute_type` left empty (auto) the engine detects CUDA and picks the matching default tier. That detection only picks the GPU when the container **can reach the GPU and the image contains the GPU runtime libraries**, neither of which a default deployment has, so both must be enabled:
+Local speech transcription (faster-whisper) runs on the CPU inside the container by default, and the model tier follows the device: when no GPU is visible it uses the `small` tier (fast enough in CPU int8). On a machine with an NVIDIA GPU, enabling the GPU switches it to `large-v3` automatically (the engine picks the compute type supported by the GPU — int8_float16, i.e. INT8 weights with float16 computation, was measured on an RTX 4060); `default.yaml` needs no change — with `local_whisper_model` / `local_whisper_device` / `local_whisper_compute_type` left empty (auto) the engine detects CUDA and picks the matching default tier.
+
+Since 2026-12 speech and vision share a single install-time detection: `bash deploy.sh` / `bash deploy.sh update` inject both `VISION_GPU=true` and `ASR_GPU=true` when the probe passes — the image adds cuBLAS (about +1 GB) on top of torch + onnxruntime-gpu (about +2~3GB), so the transcription engine's CUDA implementation can run inside the container. For manual builds export `VISION_GPU=true` and `ASR_GPU=true` yourself (or `false` to force a CPU build). The only remaining prerequisite for both chains is letting the container **reach the GPU** (a default deployment cannot) — a one-time manual step:
 
 1. **Let Docker hand the GPU to containers.** Docker Desktop has this built in. On a Linux host — including Docker Engine installed directly inside a WSL2 distro on Windows (install the driver on the Windows side only; do **not** install a Linux NVIDIA driver inside WSL) — install the NVIDIA Container Toolkit in **the Linux environment that runs Docker**:
 
@@ -384,14 +387,14 @@ Local speech transcription (faster-whisper) runs on the CPU inside the container
 
    Verify: `docker run --rm --gpus all ubuntu nvidia-smi` lists the GPU.
 
-2. **Put the GPU runtime libraries into the app image.** The CUDA implementation of the transcription engine (CTranslate2) needs cuBLAS at run time, which the default image does not contain (it adds about 1 GB and is useless on machines without an NVIDIA GPU); it is installed through the build argument `ASR_GPU=true`. Create `docker-compose.override.yml` in the repo root (already ignored by `.gitignore`; `docker compose` merges it with `docker-compose.yml` automatically, `deploy.sh` included):
+2. **Create `docker-compose.override.yml` in the repo root to hand the GPU device reservation to the app container** (already ignored by `.gitignore`; `docker compose` merges it with `docker-compose.yml` automatically, `deploy.sh` included). Do **not** put `ASR_GPU` / `VISION_GPU` here — the deploy script injects them from its probe:
 
    ```yaml
    services:
      app:
        build:
          args:
-           ASR_GPU: "true"   # install cuBLAS into the image
+           OFFICE_CONVERT: "true"   # optional: the PPT×VLM transcription path needs LibreOffice (+~600MB)
        deploy:
          resources:
            reservations:
@@ -401,7 +404,7 @@ Local speech transcription (faster-whisper) runs on the CPU inside the container
                  capabilities: [gpu]
    ```
 
-   Then deploy as usual (`bash deploy.sh` or `docker compose up -d --build`); the app image is rebuilt, and the deploy script downloads the tier for the detected device (`large-v3`, ~3GB, with a GPU).
+   Then deploy as usual (`bash deploy.sh`); both build args are injected automatically per the probe result, and the deploy script pre-downloads the matching tier (large-v3, ~3GB, with a GPU).
 
 > [!NOTE]
 > - The NVIDIA driver must support CUDA 12 (driver version 527.41+ on Windows, 525.60.13+ on Linux; 566.26 tested).
@@ -497,6 +500,7 @@ Docker deploy:
 | Frontend | `http://localhost` | admin account `admin`, initial password in `ADMIN_PASSWORD` in `.env` |
 | Backend API docs | not exposed in Docker deploy (`8100` is container-internal only, not mapped to the host); in local dev mode use `http://localhost:8100/docs` | same as above; the public port 80 deliberately does NOT expose `/docs` (nginx does not proxy it) |
 | Health check | `http://localhost/health` | none (process-liveness only; dependency health is at `/health/detailed`) |
+| MCP / OpenAI gateway | `http://localhost/mcp`, `http://localhost/v1` | API key (created on the in-app "API Keys" page, `nvm_`-prefixed); nginx proxies `/mcp`, `/v1/chat/completions`, `/v1/models` (SSE buffering off) so external agent hosts plug in directly |
 | MinIO S3 API | `http://localhost:9005` | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` from `.env`. The MinIO version in use (2025-07-23) ships without a web console and nothing listens on port 9001; manage buckets with `mc` or any S3 client |
 | Elasticsearch | `http://localhost:9200` | none (ES security features are disabled in Docker deploy) |
 
@@ -642,7 +646,7 @@ Without Docker, the config flow is:
 
 ## Model integration
 
-NovaMind is not hard-bound to any model provider — anything that speaks an OpenAI-compatible API can plug into most of the capability chain. Add a config on the "Model Management" page and it becomes selectable across all features, with connection testing.
+NovaMind is not hard-bound to any model provider — anything that speaks an OpenAI-compatible API can plug into most of the capability chain. The "Model Management" page organizes registration by provider: a provider catalog on the left (OpenAI / DeepSeek / Zhipu / Ollama / custom-compatible, etc.) → create an instance (fill the API key / base_url once) → register multiple models under the instance (connection testing runs automatically; Embedding dimensions are auto-detected), plus explicit default models per type.
 
 Plan for at least these model types:
 
@@ -659,7 +663,7 @@ Plan for at least these model types:
 
 Audio documents have two ASR paths, selectable in the KB parsing config's audio section:
 
-- **Local Whisper (default, free)**: local inference via faster-whisper (dedicated single-process isolation, never blocks other tasks); the model tier follows the device and is pre-downloaded at deploy time — `small` on the CPU (INT8) without a GPU, `large-v3` once an NVIDIA GPU is [enabled](#optional-accelerate-local-speech-transcription-with-an-nvidia-gpu); no API key needed. Good for privacy-sensitive or zero-cost scenarios; for better accuracy swap in another tier (download it and point `knowledge_base.parsing.local_whisper_model_dir` at the path)
+- **Local Whisper (default, free)**: local inference via faster-whisper (dedicated single-process isolation, never blocks other tasks); tiers are infrastructure — pre-downloaded at deploy time (the default follows the device: `small` on the CPU INT8 without a GPU, `large-v3` once an NVIDIA GPU is [enabled](#optional-accelerate-local-models-with-an-nvidia-gpu); extra tiers via `knowledge_base.parsing.local_whisper_extra_models`) and auto-registered at backend startup as shared model rows for every user — no manual wizard setup, selectable in the KB parsing config's audio ASR dropdown. No API key needed; good for privacy-sensitive or zero-cost scenarios, and for higher accuracy pre-install another tier and pick it in the same dropdown (or point `knowledge_base.parsing.local_whisper_model_dir` at a downloaded path)
 - **Cloud ASR (optional)**: OpenAI Whisper or DashScope Paraformer configured on the "Model Management" page — usually better quality, billed per use; run a connection test before selecting a cloud model
 
 </details>
@@ -719,9 +723,9 @@ After a one-command Docker deploy, the username is `admin` and the initial passw
 </details>
 
 <details>
-<summary><b>PDF parses to 0 characters / a hint suggests switching to full mode?</b></summary>
+<summary><b>PDF parses to 0 characters / the log suggests switching to the DeepDoc strategy?</b></summary>
 
-The `plain` / `default` mode only extracts the PDF text layer, which is empty for scans and image-based PDFs. Switch the PDF parser to **full mode** in the KB parsing config (per-span text layer + OCR fusion). Full mode depends on the DeepDoc vision models — make sure the deploy-time download succeeded (check `/health/detailed`).
+The "default" PDF strategy extracts only the built-in text layer, which is empty for scans and image-based PDFs. Switch the PDF parsing strategy to **DeepDoc (text layer + OCR fusion)** in the KB parsing config. DeepDoc depends on the vision models — make sure the deploy-time download succeeded (check `/health/detailed`).
 </details>
 
 <details>
@@ -735,7 +739,7 @@ If the log shows 「本地 ASR 默认档 small 未预装，暂用已下载的 la
 <details>
 <summary><b>Where should models be configured? How does that relate to KB config?</b></summary>
 
-Two layers: the "Model Management" page configures the models themselves (provider / API key / base_url / dimension) as user-level resources; space / KB configs only **reference** model names (e.g. the space's embedding model, VLM / ASR models in the KB parsing config). Models not present in Model Management never appear in feature dropdowns.
+Two layers: the "Model Management" page configures the models themselves (provider → instance holding the API key / base_url → models registered under the instance, Embedding dimension auto-detected) as user-level resources; space / KB configs only **reference** model names (e.g. the space's embedding model, VLM / ASR models in the KB parsing config) — credentials are resolved by model name at runtime, and renaming does not follow stored references. Models not present in Model Management never appear in feature dropdowns — the one exception being the local Whisper tiers: system-provisioned (auto-registered as shared model rows at startup), they appear in the ASR dropdown without any manual setup.
 </details>
 
 <details>

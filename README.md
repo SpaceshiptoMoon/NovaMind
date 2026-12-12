@@ -108,7 +108,7 @@ bash deploy.sh    # Windows PowerShell: powershell -ExecutionPolicy Bypass -File
 
 | 模态 | 解析方式 | 检索产出 |
 | --- | --- | --- |
-| **文本** | PDF（DeepDoc 逐框文字层 + OCR 融合的 full 模式）、DOCX、Excel（XLS / XLSX）、PPT（PPT / PPTX）、TXT、MD、CSV、HTML、JSON、EPUB、邮件（EML / MSG）、OFD | 全文分块 + 表格 HTML 内联 |
+| **文本** | PDF（「默认」纯文字层 / DeepDoc 逐框文字层 + OCR 融合）、DOCX、Excel（XLS / XLSX）、PPT（PPT / PPTX）、TXT、MD、CSV、HTML、JSON、EPUB、邮件（EML / MSG）、OFD | 全文分块 + 表格 HTML 内联 |
 | **图片** | VLM 视觉理解（生成结构化描述）或 DeepDoc OCR 提取图内文字 | 描述文本，支持图像语义检索 |
 | **音频** | 本地 **faster-whisper**（免费、无 API Key、部署期预装）或云端 ASR | 带时间戳的转写文本 |
 | **视频** | 8 种解析策略预设（抽帧 / 去重 / 描述三阶段的组合）+ 逐帧 VLM 描述 + 音轨 ASR **双轨融合** + LLM 步骤综合 | 帧描述 + 转写 + 章节化叙事文档 |
@@ -136,7 +136,7 @@ bash deploy.sh    # Windows PowerShell: powershell -ExecutionPolicy Bypass -File
 
 ### 🤖 知识增强与开放接口
 
-- **知识服务出口**：标准 MCP server（kb_search 检索工具）+ OpenAI 兼容网关（/v1/chat/completions）+ API key 门禁——Claude Code、Cursor 等任何 agent 宿主可直接接入知识库；三个消费面配置同源、同一种 key、继承创建者权限链。契约与参数见[对外 API 使用参考](./docs/agent/api-reference.md)
+- **知识服务出口**：标准 MCP server（kb_search 检索工具）+ OpenAI 兼容网关（/v1/chat/completions）+ API key 门禁——Claude Code、Cursor 等任何 agent 宿主可直接接入知识库；三个消费面配置同源、同一种 key、继承创建者权限链，Docker 部署经宿主 80 端口直接可达（nginx 反代 `/mcp`、`/v1/chat/completions`、`/v1/models`），无需进入容器内网络。契约与参数见[对外 API 使用参考](./docs/agent/api-reference.md)
 - **Claude Code skill 分发包**：`novamind-kb` skill——配置一次（api_key + space_id + kb_id）后直接自然语言问知识库，MCP / 脚本双通道（与 MCP server 同源 key），见 [`docs/skill-package/novamind-kb/`](./docs/skill-package/novamind-kb/)
 - **引用级溯源**：检索结果可定位原文分块，PDF 引用直达原文页并高亮命中区域（页码 + bbox 坐标级溯源）；视频分块附所在章节的连贯叙事摘要
 
@@ -187,12 +187,12 @@ powershell -ExecutionPolicy Bypass -File deploy.ps1
 - 构建并启动完整服务栈
 - **部署期下载 DeepDoc 模型**（OCR / 版面 / 表格 / 段落合并 XGBoost / 公式识别 pix2text-mfr，共数百 MB）到 `backend/.cache/deepdoc`，经 compose 卷挂载进容器（`/app/.cache/deepdoc`），容器重建不丢；下载源默认国内镜像 `hf-mirror.com`（`HF_ENDPOINT` 可覆盖）。**此步失败不会中断部署**，仅解析能力降级（公式识别跳过、DeepDoc full 模式不可用），可事后按脚本提示重试
 - **部署期下载本地语音模型**（档位按容器内是否可用 GPU 自动选择：有 GPU 下载 large-v3，约 3GB；没有 GPU 只下载 small，约 460MB，并在 CPU 上跑）到 `backend/.cache/faster-whisper`（挂载为 `/app/.cache/faster-whisper`）——音频文档默认走本地转写，模型缺失时音频解析会失败，可按脚本提示重试
-- **本地 ASR 多档位预装（可选）**：在 `backend/src/setting/yaml_config/yaml/default.yaml` 的 `knowledge_base.parsing.local_whisper_extra_models` 中列出需要额外预装的档位（可选值 `tiny / base / small / medium / large-v2 / large-v3`，如 `["tiny", "base", "medium"]`），部署脚本会在默认档之外逐档下载（幂等：重复部署自动跳过已有档位）；前端绑定"本地 Whisper"模型时按档位下拉选择
+- **本地 ASR 多档位预装（可选）**：在 `backend/src/setting/yaml_config/yaml/default.yaml` 的 `knowledge_base.parsing.local_whisper_extra_models` 中列出需要额外预装的档位（可选值 `tiny / base / small / medium / large-v2 / large-v3`，如 `["tiny", "base", "medium"]`），部署脚本会在默认档之外逐档下载（幂等：重复部署自动跳过已有档位）；已下载档位由后端启动期自动注册为全体用户的公用 ASR 模型行（无需在模型向导手动添加），知识库解析配置的下拉中直接可选
 - 轮询 `http://localhost/health` 做健康检查
 
 部署完成后，管理员初始密码可在根目录 `.env` 的 `ADMIN_PASSWORD` 中查看，**默认用户名为 `admin`**。
 
-> **本地 ASR 多档位**：`default.yaml` → `knowledge_base.parsing.local_whisper_extra_models` 支持列出额外预装档位（如 `["tiny", "base", "medium"]`），重新执行 `deploy.sh` 即幂等补装；绑定模型时在"添加模型 → ASR 语音 → 本地 Whisper"按档位下拉选择。
+> **本地 ASR 多档位**：`default.yaml` → `knowledge_base.parsing.local_whisper_extra_models` 支持列出额外预装档位（如 `["tiny", "base", "medium"]`），重新执行 `deploy.sh` 即幂等补装。本地 Whisper 档位是系统供给——后端启动期自动注册为公用模型（模型向导已不再提供本地协议入口），知识库解析配置的音频 ASR 下拉按档位直接选择。
 
 环境要求：
 
@@ -416,6 +416,7 @@ Docker 部署模式：
 | 前端首页 | `http://localhost` | 管理员账号 `admin`，初始密码见 `.env` 的 `ADMIN_PASSWORD` |
 | 后端 API 文档 | Docker 形态不暴露 `/docs`（8100 仅容器内监听、未映射宿主机）；本地开发模式直连 `http://localhost:8100/docs` | 同上；公网 80 端口刻意不暴露 `/docs`（nginx 不反代） |
 | 健康检查 | `http://localhost/health` | 无（进程存活检查，不校验依赖；依赖健康看 `/health/detailed`） |
+| MCP / OpenAI 网关 | `http://localhost/mcp`、`http://localhost/v1` | API key（站内「API 密钥」页创建，`nvm_` 开头）；nginx 反代 `/mcp`、`/v1/chat/completions`、`/v1/models`（SSE 关缓冲），外部 agent 宿主直接接入 |
 | MinIO S3 API | `http://localhost:9005` | `.env` 的 `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`。当前使用的 MinIO（2025-07-23 版本）不带网页控制台，9001 端口无服务；管理桶请用 `mc` 或任意 S3 客户端 |
 | Elasticsearch | `http://localhost:9200` | 无（Docker 部署关闭了 ES 安全特性） |
 
@@ -746,9 +747,9 @@ Docker 一键部署后，用户名 `admin`，初始密码在根目录 `.env` 的
 </details>
 
 <details>
-<summary><b>PDF 解析出 0 字符 / 提示建议切换 full 模式？</b></summary>
+<summary><b>PDF 解析出 0 字符 / 提示改用 DeepDoc 策略？</b></summary>
 
-`plain` / `default` 模式只抽取 PDF 文字层，扫描件和图片型 PDF 文字层为空。在知识库解析配置中把 PDF 解析器切到 **full 模式**（逐框文字层 + OCR 融合）。full 模式依赖 DeepDoc 视觉模型，确认部署期模型下载成功（`/health/detailed` 可查）。
+「默认（Python 文字层）」策略只抽取 PDF 自带文字层，扫描件和图片型 PDF 文字层为空。在知识库解析配置中把 PDF 解析策略切到 **DeepDoc（文字层 + OCR 融合）**。DeepDoc 依赖视觉模型，确认部署期模型下载成功（`/health/detailed` 可查）。
 </details>
 
 <details>
@@ -762,7 +763,7 @@ Docker 一键部署后，用户名 `admin`，初始密码在根目录 `.env` 的
 <details>
 <summary><b>模型该配在哪？和知识库配置什么关系？</b></summary>
 
-两层：「模型管理」页配置模型本身（厂商 → 实例持 API Key / base_url → 实例下注册模型，Embedding 自动探测 dimension），是用户级资源；知识库 / 空间配置只**引用**模型名（如空间的 embedding 模型、知识库解析配置里的 VLM / ASR 模型）——运行时按模型名解析凭据，改名不会跟随已存的引用。模型管理里没有的模型不会出现在功能下拉中。
+两层：「模型管理」页配置模型本身（厂商 → 实例持 API Key / base_url → 实例下注册模型，Embedding 自动探测 dimension），是用户级资源；知识库 / 空间配置只**引用**模型名（如空间的 embedding 模型、知识库解析配置里的 VLM / ASR 模型）——运行时按模型名解析凭据，改名不会跟随已存的引用。模型管理里没有的模型不会出现在功能下拉中——唯一例外是本地 Whisper 档位：系统供给（启动期自动注册为公用模型行），不经向导配置即出现在 ASR 下拉中。
 </details>
 
 <details>

@@ -23,7 +23,7 @@ X-API-Key: nvm_xxxx
 
 ## 快速开始
 
-base_url = `http://<host>:8100/v1`。
+base_url = `http://<host>/v1`（Docker 部署：宿主 80 端口，nginx 反代 `/v1/chat/completions` 与 `/v1/models`；本地开发：`http://localhost:8100/v1` 直连后端）。
 
 ### OpenAI Python SDK
 

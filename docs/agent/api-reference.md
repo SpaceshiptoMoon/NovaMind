@@ -13,6 +13,8 @@ NovaMind 对外暴露的接口共三个消费面，全部收敛在 `agent_api` f
 > 网关 SDK 用法、语义说明与完整错误码表看 [`openai-gateway.md`](./openai-gateway.md)；
 > Claude Code skill 分发包见 [`skill-package/novamind-kb/`](../skill-package/novamind-kb/SKILL.md)。
 
+> **访问地址**：Docker 部署统一走宿主 `http://<host>`（80 端口，nginx 反代 `/api/`、`/mcp`、`/v1/chat/completions`、`/v1/models`，SSE 已关缓冲）；本地开发直连后端 `http://127.0.0.1:8100`。下文示例以本地开发地址示意——Docker 部署把 `127.0.0.1:8100` 换成宿主地址（不带端口）即可。
+
 ## 认证
 
 **消费面（MCP / 网关）用 API key**：明文 `nvm_` 开头，仅创建时返回一次。凭证头按消费面区分：

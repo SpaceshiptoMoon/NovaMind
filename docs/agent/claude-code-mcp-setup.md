@@ -8,7 +8,7 @@
 > | **MCP server** | Claude Code 原生 MCP 注册 | 想用标准 MCP 工具面 / 在其他 MCP 客户端复用 |
 >
 > 两者都走 NovaMind 后端同一个端点 `/mcp`，检索同一个知识库，鉴权用同一种 key。
-> 前置条件：NovaMind 后端已运行（默认 `http://127.0.0.1:8100`）。
+> 前置条件：NovaMind 后端已运行。访问地址：Docker 部署用宿主 `http://<host>`（80 端口，nginx 已反代 `/mcp`）；本地开发直连 `http://127.0.0.1:8100`。下文示例以本地开发地址示意，Docker 部署把地址换成宿主（不带端口）即可。
 
 ## 第零步：创建 API key（两种方式共用）
 
