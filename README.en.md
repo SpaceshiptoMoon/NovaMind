@@ -306,7 +306,7 @@ Common commands:
 bash deploy.sh status
 bash deploy.sh logs      # follows the app container only; add services to follow more (e.g. docker compose logs -f mysql)
 bash deploy.sh update
-bash deploy.sh stop
+bash deploy.sh stop      # actually `docker compose down`: removes containers and networks, data volumes are kept
 bash deploy.sh clean   # ⚠️ removes ALL data volumes (knowledge bases, documents, user data are lost); interactive confirmation included
 ```
 

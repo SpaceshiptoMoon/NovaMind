@@ -209,7 +209,7 @@ powershell -ExecutionPolicy Bypass -File deploy.ps1
 bash deploy.sh status
 bash deploy.sh logs
 bash deploy.sh update
-bash deploy.sh stop
+bash deploy.sh stop    # 实为 docker compose down：删除容器与网络，数据卷保留
 bash deploy.sh clean   # ⚠️ 会删除全部数据卷（知识库、文档、用户数据全部丢失），脚本内有交互确认
 ```
 
