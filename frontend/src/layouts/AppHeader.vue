@@ -231,11 +231,12 @@ function goKb() {
 }
 
 function goSearch() {
+  // 检索 tab 绑定本库检索接口（用户指定）：有空间上下文一律进本库检索页，
+  // 无 KB 上下文时页面右栏可选库（自动预选）；无空间上下文兜底全局检索
   const sid = routeSpaceId.value ?? spaceStore.currentSpace?.id ?? null
-  const kbid = routeKbId.value
-  if (sid != null && kbid != null) {
-    // KB 上下文内：带 kbId 进入该库的检索工作台（颗粒度=知识库）
-    void router.push(`/home/spaces/${sid}/search?kbId=${kbid}`)
+  if (sid != null) {
+    const kbid = routeKbId.value
+    void router.push(kbid != null ? `/home/spaces/${sid}/search?kbId=${kbid}` : `/home/spaces/${sid}/search`)
     return
   }
   void router.push('/home/search')

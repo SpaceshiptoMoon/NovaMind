@@ -4,8 +4,8 @@
       <div class="gs-main">
       <!-- 搜索头：大输入框（模式/数量/阈值等配置在右栏） -->
       <section class="gs-head">
-        <h1 class="gs-title">知识检索</h1>
-        <p class="gs-subtitle">跨空间搜索你有权限的全部知识：语义 / 混合 / AI 问答</p>
+        <h1 class="gs-title">跨空间检索</h1>
+        <p class="gs-subtitle">一次搜索你有权限的全部知识空间：语义 / 混合 / AI 问答</p>
         <div class="gs-search-bar">
           <el-input
             ref="inputRef"
