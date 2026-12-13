@@ -35,25 +35,8 @@
           知识运营
         </button>
       </nav>
-      <template v-if="crumbStore.items.length > 0">
-        <div class="header-divider" />
-        <BreadcrumbNav
-          :items="crumbStore.items"
-          :back-label="crumbStore.back?.label"
-          @back="handleCrumbBack"
-          @navigate="(to: string) => router.push(to)"
-        />
-      </template>
-      <button
-        v-if="crumbStore.action"
-        type="button"
-        class="crumb-action"
-        :title="crumbStore.action.label"
-        :aria-label="crumbStore.action.label"
-        @click="router.push(crumbStore.action.to)"
-      >
-        <el-icon :size="14"><component :is="crumbStore.action.icon" /></el-icon>
-      </button>
+      <!-- 面包屑已下放内容区（SpaceListView 壳顶部渲染），顶栏只保留域导航 -->
+
     </div>
 
     <!-- 中轴：全局快找触发钮（⌘K / 点击打开命令面板，跨空间语义检索） -->
@@ -177,8 +160,8 @@
 
 <script setup lang="ts">
 /**
- * 全局顶栏（F 方向）：品牌 + 三域 tab（知识库=选库入口；检索/知识运营作用于选中库）+ 页面面包屑
- * （breadcrumbStore）+ 搜索/通知/主题/用户。管理类入口收编进用户菜单——
+ * 全局顶栏（F 方向）：品牌 + 三域 tab（知识库=选库入口；检索/知识运营作用于选中库）
+ * + 搜索/通知/主题/用户。管理类入口收编进用户菜单——
  * 顶栏不再出现非知识库颗粒度的跳转。
  */
 import { computed, ref, watch } from 'vue'
@@ -197,13 +180,11 @@ import {
 import { useUserStore } from '@/stores/user'
 import { useSpaceStore } from '@/stores/space'
 import { usePermissionStore } from '@/stores/permission'
-import { useBreadcrumbStore } from '@/stores/breadcrumb'
 import { useNotificationStore } from '@/stores/notification'
 import { useMySpaceRole } from '@/composables/useMySpaceRole'
 import { formatRelativeTime } from '@/utils/format'
 import type { Notification } from '@/api/types'
 import UnicornIcon from '@/components/common/UnicornIcon.vue'
-import BreadcrumbNav from '@/components/common/BreadcrumbNav.vue'
 import { useTheme } from '@/composables/useTheme'
 
 const router = useRouter()
@@ -301,11 +282,6 @@ const { isSpaceAdmin } = useMySpaceRole(spaceIdRef)
 void isSpaceAdmin
 
 // ================= 面包屑位 =================
-const crumbStore = useBreadcrumbStore()
-
-function handleCrumbBack() {
-  if (crumbStore.back) void router.push(crumbStore.back.to)
-}
 
 // ================= 通知相关（WS 实时 + 30s 轮询兜底） =================
 const notifStore = useNotificationStore()
@@ -436,38 +412,6 @@ const handleCommand = async (command: string) => {
   font-weight: 600;
 }
 
-.header-divider {
-  width: 1px;
-  height: 20px;
-  flex-shrink: 0;
-  background: var(--color-border);
-  margin: 0 var(--space-1);
-}
-
-/* 面包屑尾随动作（如空间设置）：28px 圆形操作位 */
-.crumb-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border: none;
-  border-radius: var(--radius-full);
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition:
-    background var(--transition-fast),
-    color var(--transition-fast),
-    box-shadow var(--transition-base);
-}
-
-.crumb-action:hover {
-  background: var(--color-bg-hover);
-  color: var(--color-text);
-  box-shadow: var(--shadow-xs);
-}
 
 /* ==================== Header Center（全局搜索，中轴） ==================== */
 .header-center {

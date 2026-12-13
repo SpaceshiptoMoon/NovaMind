@@ -3,12 +3,20 @@
 
     <!-- 主内容区 -->
     <main class="main-content">
-      <!-- 面包屑（含空间首页的「空间设置」动作）已全部上移全局顶栏
-           （breadcrumbStore → AppHeader），本壳只留子路由出口 -->
 
       <!-- 子路由内容：key 含 kbId——同空间两个 KB 直跳（侧栏登记册）时强制重挂载，
            否则组件实例被复用、onMounted 拉取不重跑，右侧内容停在旧库 -->
       <div v-if="selectedSpaceId" class="content-body">
+        <!-- 页面面包屑（原顶栏 crumb-nav 下放）：返回键 + 实体名链段 + 当前段。
+             KB 列表页 items 与 back 皆空、条不渲染 -->
+        <div v-if="breadcrumbStore.items.length || breadcrumbStore.back" class="page-crumb">
+          <BreadcrumbNav
+            :items="breadcrumbStore.items"
+            :back-label="breadcrumbStore.back?.label"
+            @back="breadcrumbStore.back && router.push(breadcrumbStore.back.to)"
+            @navigate="(to: string) => router.push(to)"
+          />
+        </div>
         <router-view
           :key="`${route.params.id || ''}-${route.params.kbId || (route.query.kbId as string) || ''}-${kbRefreshKey}`"
         />
@@ -55,6 +63,7 @@ import { useBreadcrumbStore } from '@/stores/breadcrumb'
 import { knowledgeBaseApi } from '@/api/knowledge'
 import EmptyState from '@/components/common/EmptyState.vue'
 import SpaceCreateDialog from '@/components/workbench/SpaceCreateDialog.vue'
+import BreadcrumbNav from '@/components/common/BreadcrumbNav.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -308,6 +317,11 @@ onMounted(async () => {
   .content-body {
     padding: var(--space-4) var(--space-3);
   }
+}
+
+/* 页面面包屑条：内容区顶部、页头卡之上，导航件不占卡片 */
+.page-crumb {
+  margin-bottom: var(--space-3);
 }
 
 .space-picker {
