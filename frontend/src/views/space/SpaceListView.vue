@@ -8,8 +8,9 @@
            否则组件实例被复用、onMounted 拉取不重跑，右侧内容停在旧库 -->
       <div v-if="selectedSpaceId" class="content-body">
         <!-- 页面面包屑（原顶栏 crumb-nav 下放）：返回键 + 实体名链段 + 当前段。
-             KB 列表页 items 与 back 皆空、条不渲染 -->
-        <div v-if="breadcrumbStore.items.length || breadcrumbStore.back" class="page-crumb">
+             KB 列表页 items 与 back 皆空；KB 四子页的锚点已并入二级条左端，
+             不再单独渲染（避免位置信息出现两遍） -->
+        <div v-if="showPageCrumb" class="page-crumb">
           <BreadcrumbNav
             :items="breadcrumbStore.items"
             :back-label="breadcrumbStore.back?.label"
@@ -101,6 +102,15 @@ watchEffect(() => {
 
 // 是否处于空间首页（KB 列表）——决定显示完整空间栏还是极简返回栏
 const isSpaceHome = computed(() => !selectedSpaceId.value || route.name === 'KnowledgeBases')
+
+// KB 四子页（文档/详情/任务/配置）的位置锚点已并入 DomainSubnav 左端，
+// 页面面包屑条只服务其余子页面（运营/设置/评估/Wiki）
+const KB_SUBNAV_NAMES = new Set(['Documents', 'DocumentDetail', 'DocumentTasks', 'KbConfig'])
+const showPageCrumb = computed(
+  () =>
+    (breadcrumbStore.items.length > 0 || !!breadcrumbStore.back) &&
+    !KB_SUBNAV_NAMES.has(String(route.name || '')),
+)
 
 // 子页面极简返回栏的返回目标（按路由名精确判定，不依赖 activeTab 字符串匹配）。
 // 规则统一：空间级页面返回 KB 列表；KB 级页面返回 KB 列表；文档详情返回文档列表

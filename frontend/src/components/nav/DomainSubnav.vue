@@ -30,10 +30,12 @@ import { computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useSpaceStore } from '@/stores/space'
 import { useUserStore } from '@/stores/user'
+import { useBreadcrumbStore } from '@/stores/breadcrumb'
 
 const route = useRoute()
 const spaceStore = useSpaceStore()
 const userStore = useUserStore()
+const crumbStore = useBreadcrumbStore()
 
 const routeSpaceId = computed(() => {
   const raw = route.params.id
@@ -70,10 +72,16 @@ const items = computed(() => {
   const sid = routeSpaceId.value
   const kbid = routeKbId.value
   if (d === 'kb' && sid && kbid) {
-    // KB 子页二级条 = 纯页面 tab。坐标段（空间 › KB）已删：KB 名在顶栏面包屑与
-    // 页面内容头各有一遍，坐标点击目标（KB 列表）与顶栏返回箭头重复
+    // KB 子页二级条 = 位置锚点 + 页面 tab（GitHub 仓库页范式）：
+    // 左端为面包屑链段去掉末段当前页（末段与 active tab 重复）——文档页只剩
+    // KB 名锚点（点击回 KB 列表）；文档详情多一个「文档管理」段（带回进入时页码）
     const kbBase = `/home/spaces/${sid}/knowledge-bases`
+    const ctxItems = crumbStore.items
+      .slice(0, -1)
+      .map((c) => ({ label: c.label, to: c.to || kbBase, ctx: true }))
     return [
+      ...ctxItems,
+      ...(ctxItems.length ? [{ divider: true }] : []),
       { label: '文档列表', to: `${kbBase}/${kbid}/documents`, active: route.name === 'Documents' || route.name === 'DocumentDetail' },
       { label: '任务列表', to: `${kbBase}/${kbid}/tasks`, active: route.name === 'DocumentTasks' },
       { label: '知识库配置', to: `${kbBase}/${kbid}/config`, active: route.name === 'KbConfig' }
