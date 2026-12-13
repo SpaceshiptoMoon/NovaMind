@@ -812,20 +812,7 @@ onMounted(fetchTasks)
   border-color: transparent;
 }
 
-.dashboard-stat::after {
-  content: '';
-  position: absolute;
-  right: -24px;
-  bottom: -30px;
-  width: 88px;
-  height: 88px;
-  border-radius: 50%;
-  background: var(--color-primary-muted);
-}
 
-.dashboard-stat--primary::after {
-  background: rgba(255, 255, 255, 0.12);
-}
 
 .dashboard-stat__label,
 .dashboard-stat__note {
@@ -1101,8 +1088,9 @@ onMounted(fetchTasks)
   display: flex;
   flex-wrap: wrap;
   align-content: flex-start;
+  align-self: flex-start; /* 与左侧元信息行同高起步，不悬空居中（评审实测） */
   gap: 6px;
-  padding: 2px var(--space-4);
+  padding: 4px var(--space-4) 0;
 }
 
 .task-doc-chip {

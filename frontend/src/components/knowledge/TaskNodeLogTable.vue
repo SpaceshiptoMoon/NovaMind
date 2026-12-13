@@ -172,6 +172,20 @@ function formatCompactHM(date: Date): string {
   return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
 }
 
+/** 时间列文本：耗时优先直读（走查反馈「01:36 → 01:36」费解），范围作次要信息 */
+function formatNodeTime(
+  durationMs?: number | null,
+  started?: string | null,
+  finished?: string | null,
+): string {
+  const parts: string[] = []
+  const dur = formatDurationMs(durationMs)
+  if (dur && dur !== '-') parts.push(`耗时 ${dur}`)
+  const range = formatTimeRange(started, finished)
+  if (range && range !== '-') parts.push(range)
+  return parts.length ? parts.join(' · ') : '-'
+}
+
 function formatTimeRange(started?: string | null, finished?: string | null): string {
   const toDate = (s?: string | null): Date | null => {
     if (!s) return null
@@ -217,7 +231,7 @@ const rows = computed<NodeRow[]>(() => {
       statusText: status.text,
       durationText: formatDurationMs(node.duration_ms),
       metricsText: formatMetrics(node.metrics),
-      timeText: formatTimeRange(node.started_at, node.finished_at),
+      timeText: formatNodeTime(node.duration_ms, node.started_at, node.finished_at),
       error: node.error ?? null,
     })
   }
@@ -234,7 +248,7 @@ const rows = computed<NodeRow[]>(() => {
       statusText: status.text,
       durationText: formatDurationMs(node.duration_ms),
       metricsText: formatMetrics(node.metrics),
-      timeText: formatTimeRange(node.started_at, node.finished_at),
+      timeText: formatNodeTime(node.duration_ms, node.started_at, node.finished_at),
       error: node.error ?? null,
     })
   }

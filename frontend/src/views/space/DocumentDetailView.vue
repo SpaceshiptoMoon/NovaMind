@@ -510,9 +510,6 @@
         <div class="sidebar-card">
           <div class="sidebar-card__head sidebar-header">
             <h4>导出</h4>
-            <el-button text size="small" @click="showOriginalPanel = false">
-              <el-icon><Close /></el-icon>
-            </el-button>
           </div>
           <DocumentOriginalPreview :space-id="spaceId" :kb-id="kbId" :document="document" />
         </div>
@@ -623,7 +620,7 @@ async function toggleChunksSection(): Promise<void> {
 }
 
 // 原文预览面板
-const showOriginalPanel = ref(true)
+const showOriginalPanel = ref(true) // 常驻：无关闭入口（原 × 关闭后无召回）
 const showCompareDialog = ref(false)
 
 // 节点级时间线 / 错误全文展开
@@ -1286,6 +1283,20 @@ function maybeAutoExpandTimeline() {
 
 .sidebar-card .meta-item:last-child {
   border-bottom: none;
+}
+
+/* 长值项（Embedding 等）上下两行式：label 与长值同行右对齐会贴死截断（评审实测） */
+.sidebar-card .meta-item:has(.meta-value-long) {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.sidebar-card .meta-item .meta-value-long {
+  max-width: 100%;
+  word-break: break-all;
+  white-space: normal;
+  line-height: 1.5;
 }
 
 .sidebar-header {

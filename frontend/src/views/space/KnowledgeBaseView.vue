@@ -36,6 +36,7 @@
                   :key="`r-${sp.id}`"
                   type="button"
                   class="sp-item"
+                  :class="{ 'is-current': sp.id === spaceId }"
                   @click="pickSpace(sp.id)"
                 >
                   <span class="sp-opt">
@@ -43,6 +44,7 @@
                     <span class="sp-opt-nm">{{ sp.name }}</span>
                     <span class="sp-opt-vis">{{ visibilityText(sp.visibility) }}</span>
                   </span>
+                  <el-icon v-if="sp.id === spaceId" class="sp-check" :size="14"><Check /></el-icon>
                 </button>
               </template>
               <p class="sp-group-title">{{ spKeyword.trim() ? '搜索结果' : '全部空间' }}</p>
@@ -349,7 +351,11 @@ function pickSpace(id: number | null | undefined) {
 watch(pickerVisible, (open) => {
   if (open) {
     spKeyword.value = ''
-    void nextTick(() => spSearchRef.value?.focus())
+    void nextTick(() => {
+      spSearchRef.value?.focus()
+      // 当前项滚入视口（当前项可能排在列表下方，✓ 标记不可见等于没有）
+      document.querySelector('.sp-panel .sp-item.is-current')?.scrollIntoView({ block: 'center' })
+    })
   }
 })
 
@@ -696,6 +702,7 @@ watch(
   max-height: 380px;
   overflow-y: auto;
   margin: -8px -12px;
+  padding-bottom: 8px; /* 滚动底缘防半行裁切 */
 }
 
 .sp-search {
