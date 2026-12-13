@@ -4,24 +4,66 @@
     <div class="page-header">
       <div class="ph-main">
         <div class="switch-row">
-          <el-select
-            :model-value="spaceId"
-            filterable
-            class="space-switch"
-            aria-label="选择知识空间"
-            @change="onSpaceChange"
+          <!-- 空间切换器：命令面板式下拉——面板内搜索框 + 最近使用 + 全部空间 -->
+          <el-popover
+            v-model:visible="pickerVisible"
+            placement="bottom-start"
+            :width="360"
+            trigger="click"
+            popper-class="space-picker-popper"
           >
-            <template #prefix>
-              <span class="sw-av" :style="{ background: avatarColor(currentSpaceName) }">{{ currentSpaceName.charAt(0) || '·' }}</span>
+            <template #reference>
+              <button type="button" class="space-switch-trigger" aria-label="选择知识空间">
+                <span class="sw-av" :style="{ background: avatarColor(currentSpaceName) }">{{ currentSpaceName.charAt(0) || '·' }}</span>
+                <span class="sw-name">{{ currentSpaceName || '选择知识空间' }}</span>
+                <el-icon class="sw-caret"><ArrowDown /></el-icon>
+              </button>
             </template>
-            <el-option v-for="sp in spaceStore.spaces" :key="sp.id" :label="sp.name" :value="sp.id">
-              <span class="sp-opt">
-                <span class="sp-opt-av" :style="{ background: avatarColor(sp.name) }">{{ sp.name.charAt(0) }}</span>
-                <span class="sp-opt-nm">{{ sp.name }}</span>
-                <span class="sp-opt-vis">{{ visibilityText(sp.visibility) }}</span>
-              </span>
-            </el-option>
-          </el-select>
+            <div class="sp-panel" @keydown.esc.stop="pickerVisible = false">
+              <div class="sp-search">
+                <el-icon :size="14"><Search /></el-icon>
+                <input
+                  ref="spSearchRef"
+                  v-model="spKeyword"
+                  placeholder="搜索知识空间"
+                  @keydown.enter="pickSpace(filteredSpaces[0]?.id ?? recentSpaces[0]?.id ?? null)"
+                />
+              </div>
+              <template v-if="!spKeyword.trim() && recentSpaces.length">
+                <p class="sp-group-title">最近使用</p>
+                <button
+                  v-for="sp in recentSpaces"
+                  :key="`r-${sp.id}`"
+                  type="button"
+                  class="sp-item"
+                  @click="pickSpace(sp.id)"
+                >
+                  <span class="sp-opt">
+                    <span class="sp-opt-av" :style="{ background: avatarColor(sp.name) }">{{ sp.name.charAt(0) }}</span>
+                    <span class="sp-opt-nm">{{ sp.name }}</span>
+                    <span class="sp-opt-vis">{{ visibilityText(sp.visibility) }}</span>
+                  </span>
+                </button>
+              </template>
+              <p class="sp-group-title">{{ spKeyword.trim() ? '搜索结果' : '全部空间' }}</p>
+              <button
+                v-for="sp in filteredSpaces"
+                :key="sp.id"
+                type="button"
+                class="sp-item"
+                :class="{ 'is-current': sp.id === spaceId }"
+                @click="pickSpace(sp.id)"
+              >
+                <span class="sp-opt">
+                  <span class="sp-opt-av" :style="{ background: avatarColor(sp.name) }">{{ sp.name.charAt(0) }}</span>
+                  <span class="sp-opt-nm">{{ sp.name }}</span>
+                  <span class="sp-opt-vis">{{ visibilityText(sp.visibility) }}</span>
+                </span>
+                <el-icon v-if="sp.id === spaceId" class="sp-check" :size="14"><Check /></el-icon>
+              </button>
+              <p v-if="filteredSpaces.length === 0" class="sp-empty">没有匹配的空间</p>
+            </div>
+          </el-popover>
           <!-- 空间设置入口贴着空间切换器：设置属于当前选中空间，不再上顶栏 -->
           <el-tooltip content="空间设置" placement="top">
             <button type="button" class="sw-cfg" aria-label="空间设置" @click="router.push(`/home/spaces/${spaceId}/settings`)">
@@ -236,10 +278,12 @@
  * 快捷创建统一走同一弹窗（名称+描述）。
  */
 
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  ArrowDown,
+  Check,
   Document,
   Edit,
   Setting,
@@ -251,7 +295,8 @@ import {
 } from '@element-plus/icons-vue'
 import { knowledgeBaseApi } from '@/api/knowledge'
 import { useSpaceStore } from '@/stores/space'
-import type { KnowledgeBase } from '@/api/types'
+import { useUserStore } from '@/stores/user'
+import type { KnowledgeBase, Space } from '@/api/types'
 import type { FormInstance, FormRules } from 'element-plus'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { avatarColor } from '@/components/workbench/avatar'
@@ -259,6 +304,7 @@ import { avatarColor } from '@/components/workbench/avatar'
 const route = useRoute()
 const router = useRouter()
 const spaceStore = useSpaceStore()
+const userStore = useUserStore()
 
 const spaceId = computed(() => Number(route.params.id))
 
@@ -272,6 +318,40 @@ function onSpaceChange(id: number) {
   if (!Number.isFinite(id) || id === spaceId.value) return
   router.replace(`/home/spaces/${id}/knowledge-bases`)
 }
+
+// ===== 空间切换器下拉（命令面板式：面板内搜索 + 最近使用 + 全部空间） =====
+const pickerVisible = ref(false)
+const spKeyword = ref('')
+const spSearchRef = ref<HTMLInputElement | null>(null)
+
+/** 最近使用：localStorage 登记册映射到可访问空间（排除已不可达的），至多 5 个 */
+const recentSpaces = computed<Space[]>(() => {
+  const uid = userStore.getUserIdFromToken()
+  const ids = uid != null ? spaceStore.recentSpaceIds(5) : []
+  return ids
+    .map((id) => spaceStore.spaces.find((s) => s.id === id))
+    .filter((s): s is Space => !!s)
+})
+
+const filteredSpaces = computed<Space[]>(() => {
+  const kw = spKeyword.value.trim().toLowerCase()
+  if (!kw) return spaceStore.spaces
+  return spaceStore.spaces.filter((sp) => sp.name.toLowerCase().includes(kw))
+})
+
+function pickSpace(id: number | null | undefined) {
+  if (id == null) return
+  pickerVisible.value = false
+  onSpaceChange(id)
+}
+
+// 每次打开重置关键词并聚焦搜索框；esc 由面板容器拦截关闭
+watch(pickerVisible, (open) => {
+  if (open) {
+    spKeyword.value = ''
+    void nextTick(() => spSearchRef.value?.focus())
+  }
+})
 
 /** 空间下拉选项的可见性文案（0-私有 1-团队 2-公开） */
 function visibilityText(v?: number): string {
@@ -571,77 +651,111 @@ watch(
   min-width: 0;
 }
 
-.space-switch {
-  /* flex 行内收缩到内容宽（否则被拉伸、⚙ 设置钮吊远）；placeholder 已改 static
-     占流，max-content 计算正常（wrapper 有 min-width 220 兜底） */
-  flex: none;
-  width: max-content;
-  max-width: 100%;
-  margin-left: -6px; /* 视觉对齐下方文本（抵消 wrapper 内边距） */
-}
-
-.space-switch :deep(.el-select__wrapper) {
-  /* trigger 收窄到内容宽（caret 紧贴文字）；EP wrapper 默认 width:100%。
-     min-width 兜底打字态：EP 打字时 v-if 移除已选文本（占位失效），
-     输入框又绝对定位不占流——无下限则 wrapper 缩到 avatar+caret（实测 70px） */
-  width: max-content;
-  max-width: 100%;
+/* 自绘切换器 trigger：头像 + 20px 加粗空间名 + caret，无框悬浮显底 */
+.space-switch-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-width: 220px;
+  max-width: 100%;
   min-height: 40px;
   padding: 4px 10px 4px 6px;
+  border: none;
   background: transparent;
-  box-shadow: none;
   border-radius: var(--radius-lg);
+  cursor: pointer;
+  text-align: left;
+  margin-left: -6px; /* 视觉对齐下方文本（抵消内边距） */
   transition: background var(--transition-fast);
 }
 
-.space-switch :deep(.el-select__wrapper:hover) {
+.space-switch-trigger:hover {
   background: var(--color-bg-hover);
 }
 
-.space-switch :deep(.el-select__selection) {
-  gap: 8px;
+.sw-name {
+  flex: 1;
   min-width: 0;
-  position: relative; /* 输入框绝对定位的包含块 */
-}
-
-/* EP 单选态用 .el-select__placeholder 承载已选文本：默认 absolute+flex:1，
-   会让 wrapper 撑满/文字脱离流（caret 吊远）——收回归位为普通 flex 项 */
-.space-switch :deep(.el-select__placeholder) {
-  position: static;
-  transform: none;
-  flex: none;
-  display: flex;
-  align-items: center;
   font-size: 20px;
   font-weight: var(--weight-bold);
   color: var(--color-text);
+  font-family: var(--font-display);
   overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 防开合变形：filterable 展开时 EP 把已选文本 display:none、换 11px 输入框顶上，
-   max-content 的 wrapper 随之剧烈缩水。改为——隐藏的已选文本仍占位
-   （visibility 隐藏），输入框绝对定位覆于其上，wrapper 宽度开合前后零变化 */
-.space-switch :deep(.el-select__placeholder.is-hidden) {
-  display: flex !important; /* 覆盖 EP 的 display:none（类切换非内联，无需 !important 亦稳） */
-  visibility: hidden;
-}
-
-.space-switch :deep(.el-select__input-wrapper) {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-.space-switch :deep(.el-select__input) {
-  font-size: 16px;
-}
-
-.space-switch :deep(.el-select__caret) {
+.sw-caret {
+  flex: none;
   font-size: 14px;
   color: var(--color-text-faint);
+}
+
+/* 命令面板式下拉本体（el-popover 内，宽度 360 由 popper prop 定） */
+.sp-panel {
+  max-height: 380px;
+  overflow-y: auto;
+  margin: -8px -12px;
+}
+
+.sp-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 7px 10px;
+  margin: 6px 8px;
+  color: var(--color-text-faint);
+}
+
+.sp-search input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: none;
+  font-size: 13px;
+  color: var(--color-text);
+}
+
+.sp-group-title {
+  margin: 6px 12px 2px;
+  font-size: 11px;
+  color: var(--color-text-faint);
+}
+
+.sp-item {
+  display: flex;
+  align-items: center;
+  width: calc(100% - 16px);
+  margin: 0 8px;
+  padding: 6px 8px;
+  border: none;
+  background: none;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--transition-fast);
+}
+
+.sp-item:hover {
+  background: var(--color-bg-hover);
+}
+
+.sp-item.is-current {
+  background: var(--color-primary-muted);
+}
+
+.sp-check {
+  flex: none;
+  color: var(--color-primary);
+}
+
+.sp-empty {
+  padding: 14px 12px 10px;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  text-align: center;
 }
 
 .sw-av {
