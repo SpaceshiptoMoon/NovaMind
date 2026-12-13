@@ -64,11 +64,30 @@ class GlobalSearchService(SearchService):
         skipped_kbs: list[dict[str, Any]] = []
         max_kbs = get_config().knowledge_base.retrieval.global_search_max_kbs
         if len(kbs) > max_kbs:
-            for kb in kbs[max_kbs:]:
-                skipped_kbs.append(
-                    {"kb_id": kb.id, "kb_name": kb.name, "space_id": kb.space_id, "reason": "fan_out_limit"}
-                )
-            kbs = kbs[:max_kbs]
+            # 预算按空间轮转选取（repo 已按创建时间倒序，同空间内保持该序）：
+            # 单空间多库不得挤占其他空间的预算——round-robin 保证预算内空间
+            # 覆盖最大化；顺序砍一刀会让最老的空间整体缺席（实测「项目文档」
+            # 被排除而其库内文档恰为查询目标）。未入选库如实记 skipped。
+            all_kbs = kbs
+            by_space: dict[int, list[KnowledgeBase]] = {}
+            for kb in all_kbs:
+                by_space.setdefault(kb.space_id, []).append(kb)
+            picked: list[KnowledgeBase] = []
+            while len(picked) < max_kbs:
+                progressed = False
+                for queue in by_space.values():
+                    if queue and len(picked) < max_kbs:
+                        picked.append(queue.pop(0))
+                        progressed = True
+                if not progressed:
+                    break
+            picked_ids = {kb.id for kb in picked}
+            kbs = picked
+            for kb in all_kbs:
+                if kb.id not in picked_ids:
+                    skipped_kbs.append(
+                        {"kb_id": kb.id, "kb_name": kb.name, "space_id": kb.space_id, "reason": "fan_out_limit"}
+                    )
 
         hidden_by_space = await get_hidden_doc_ids_map(
             self.session, user_id, list(space_by_id)
@@ -310,6 +329,8 @@ class GlobalSearchService(SearchService):
                 stamped[key] = item
         return sorted(
             stamped.values(),
+            # 跨库分数不可比（不同 embedding/检索配置），平手（各库第一名）间
+            # 不做分数 tie-break——窗口内顺序无语义，宁守标准 RRF 不引入伪精度
             key=lambda item: -rrf_scores[(item["kb_id"], str(item["chunk_id"]))],
         )
 

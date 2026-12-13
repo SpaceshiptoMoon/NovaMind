@@ -343,7 +343,31 @@ def test_fan_out_limit_truncates():
         result = _run(svc.global_search(user_id=10, request=GlobalSearchRequest(query="q", top_k=10)))
     assert result["searched_kbs"] == 2
     assert [s["reason"] for s in result["skipped_kbs"]] == ["fan_out_limit"]
-    assert result["skipped_kbs"][0]["kb_id"] == 3  # 创建时间倒序截尾
+    assert result["skipped_kbs"][0]["kb_id"] == 3  # 单空间轮转等价于创建时间倒序截尾
+
+
+def test_fan_out_limit_round_robin_by_space():
+    """超限预算按空间轮转：单空间多库不得挤占其他空间的参与名额。
+
+    反例回归（2026-12 实测）：顺序截断让最老空间的库整体缺席——用户可访问
+    的「项目文档」库恰为查询目标却被 fan_out_limit 排除，面板恒空。
+    """
+    spaces = [_space(1, "A"), _space(2, "B")]
+    kbs = [_kb(1, 1, "A1"), _kb(2, 1, "A2"), _kb(3, 1, "A3"), _kb(4, 2, "B1")]
+    svc = _make_service(spaces, kbs)
+    svc.retrieve_for_kb = AsyncMock(
+        return_value=SimpleNamespace(results=[_hit("c", 1, 0.9)], cached=False)
+    )
+
+    import contextlib
+    with contextlib.ExitStack() as stack:
+        mp = stack.enter_context(pytest.MonkeyPatch.context())
+        _patch_env(mp, max_kbs=2)
+        result = _run(svc.global_search(user_id=10, request=GlobalSearchRequest(query="q", top_k=10)))
+    assert result["searched_kbs"] == 2
+    skipped_ids = [s["kb_id"] for s in result["skipped_kbs"]]
+    assert 4 not in skipped_ids  # 空间 B 的名额不被空间 A 挤占
+    assert set(skipped_ids) == {2, 3}  # 空间 A 轮转后多出的库被跳过
 
 
 def test_hidden_docs_filtered_across_spaces():

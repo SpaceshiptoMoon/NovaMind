@@ -102,7 +102,8 @@ async function runSearch(q: string) {
   errorMsg.value = ''
   try {
     const data = await searchApi.globalSearch({ query: q, top_k: 8 })
-    results.value = data.items || []
+    // 后端字段是 results（GlobalSearchResponse）
+    results.value = data.results || []
   } catch {
     results.value = []
     errorMsg.value = '检索失败，请稍后重试'

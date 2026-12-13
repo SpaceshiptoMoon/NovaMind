@@ -39,14 +39,7 @@
 
     </div>
 
-    <!-- 中轴：全局快找触发钮（⌘K / 点击打开命令面板，跨空间语义检索） -->
-    <div class="header-center">
-      <button type="button" class="search-fake" aria-label="全局快找" @click="openPalette">
-        <span class="sf-ico">🔍</span>
-        <span class="sf-text">搜索知识库、文档…</span>
-        <span class="kbd">⌘K</span>
-      </button>
-    </div>
+    <!-- 全局快找面板：无顶栏入口钮，⌘K / Ctrl+K 唤起（检索域二级条有提示） -->
     <CommandPalette :open="paletteOpen" @close="paletteOpen = false" />
 
     <div class="header-right">
@@ -185,6 +178,7 @@ import { useMySpaceRole } from '@/composables/useMySpaceRole'
 import { formatRelativeTime } from '@/utils/format'
 import type { Notification } from '@/api/types'
 import UnicornIcon from '@/components/common/UnicornIcon.vue'
+import CommandPalette from '@/components/nav/CommandPalette.vue'
 import { useTheme } from '@/composables/useTheme'
 
 const router = useRouter()
@@ -262,10 +256,6 @@ function goOps() {
 
 // ================= ⌘K 全局快找面板 =================
 const paletteOpen = ref(false)
-
-function openPalette() {
-  paletteOpen.value = true
-}
 
 // 全局键盘流：⌘K / Ctrl+K 开合（组件内自持 ↑↓/↵/esc）
 window.addEventListener('keydown', (e: KeyboardEvent) => {
@@ -412,42 +402,6 @@ const handleCommand = async (command: string) => {
   font-weight: 600;
 }
 
-
-/* ==================== Header Center（全局搜索，中轴） ==================== */
-.header-center {
-  flex: none;
-  display: flex;
-  justify-content: center;
-}
-
-.search-fake {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: min(380px, 100%);
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-card);
-  border-radius: 18px;
-  padding: 6px 15px;
-  font-size: 13px;
-  color: var(--color-text-faint);
-  cursor: text;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-base);
-}
-
-.search-fake:hover {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px var(--color-primary-muted);
-}
-
-.search-fake .sf-text {
-  flex: 1;
-  text-align: left;
-}
-
-.search-fake .kbd {
-  flex: none;
-}
 
 /* ==================== Header Right（通知/主题/用户，与左区对称） ==================== */
 .header-right {
@@ -616,23 +570,11 @@ const handleCommand = async (command: string) => {
 }
 
 /* ==================== Responsive ==================== */
-@media (max-width: 1100px) {
-  .search-fake {
-    width: 260px;
-  }
-}
-
 @media (max-width: 768px) {
   .app-header {
     padding: 0 var(--space-3);
   }
   .user-name {
-    display: none;
-  }
-  .search-fake {
-    width: 170px;
-  }
-  .search-fake .sf-text {
     display: none;
   }
 }
