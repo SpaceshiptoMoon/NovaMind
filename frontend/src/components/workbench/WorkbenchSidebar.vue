@@ -36,10 +36,9 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Expand, Fold } from '@element-plus/icons-vue'
+import { Expand } from '@element-plus/icons-vue'
 import { useSpaceStore } from '@/stores/space'
 import { useUserStore } from '@/stores/user'
-import UnicornIcon from '@/components/common/UnicornIcon.vue'
 import KbRegister from './KbRegister.vue'
 
 const COLLAPSED_KEY = 'novamind:sidebar-collapsed'
