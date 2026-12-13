@@ -72,24 +72,15 @@
   <!-- 正文预览：默认渲染视图（阅读优先），源码视图供分块检查（走查 P1-5） -->
         <div v-if="document && previewChunks.length" class="content-preview">
           <div class="pv-head">
-            <div class="pv-mode">
-              <button
-                type="button"
-                class="pv-mode-btn"
-                :class="{ 'is-on': previewMode === 'render' }"
-                @click="previewMode = 'render'"
-              >
-                渲染
-              </button>
-              <button
-                type="button"
-                class="pv-mode-btn"
-                :class="{ 'is-on': previewMode === 'raw' }"
-                @click="previewMode = 'raw'"
-              >
-                源码
-              </button>
-            </div>
+            <!-- 渲染按需触发（默认源码态，用户点击才跑 Markdown 渲染） -->
+            <button
+              type="button"
+              class="pv-mode-btn"
+              :class="{ 'is-on': previewMode === 'render' }"
+              @click="previewMode = previewMode === 'render' ? 'raw' : 'render'"
+            >
+              {{ previewMode === 'render' ? '源码' : '渲染' }}
+            </button>
             <button type="button" class="pv-toggle" @click="previewExpanded = !previewExpanded">
               {{ previewExpanded ? '收起' : '展开全文' }}
             </button>
@@ -625,8 +616,8 @@ const showCompareDialog = ref(false)
 const timelineExpanded = ref(false)
 const errorExpanded = ref(false)
 
-/** 正文预览视图：render=Markdown 渲染（默认，阅读优先）/ raw=分块源码（检查用） */
-const previewMode = ref<'render' | 'raw'>('render')
+/** 正文预览视图：raw=分块源码（默认，不跑渲染）/ render=Markdown 渲染（用户点击触发） */
+const previewMode = ref<'render' | 'raw'>('raw')
 /** 渲染视图全文：分块原始内容按序拼接（不清洗——渲染需要原始 Markdown 语法） */
 const previewFullText = computed(() =>
   previewChunks.value.map((c) => c.content || '').join('\n\n'),
