@@ -233,6 +233,7 @@ const spaceStore = useSpaceStore()
 
 const spaceId = computed(() => Number(route.params.id))
 
+const loading = ref(false)
 const submitLoading = ref(false)
 const dialogVisible = ref(false)
 const editKbId = ref<number | null>(null)
@@ -750,7 +751,9 @@ watch(
   right: var(--space-2);
   display: flex;
   align-items: center;
-  opacity: 0;
+  /* 常驻可见（编辑=改名/描述是高频管理动作，隐藏式 hover 在触屏上不可达）；
+     悬停卡片时升到全不透明作强调 */
+  opacity: 0.55;
   transition: opacity var(--transition-base);
 }
 
