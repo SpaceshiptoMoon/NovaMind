@@ -127,16 +127,13 @@ const kbLoading = ref(false)
 const space = computed(() => spaceStore.currentSpace)
 const currentKb = computed(() => spaceStore.currentSpaceKbs.find((k) => k.id === currentKbId.value) || null)
 
-/** 当前 KB id：路由 :kbId 优先，无路由参数（列表页/其它域）时取登记册第一个 */
+/** 当前 KB id：只跟随路由 :kbId——列表页等无 KB 上下文的页面不虚挂 KB 名 */
 const currentKbId = computed(() => {
   const raw = route.params.kbId
   const first = Array.isArray(raw) ? raw[0] : raw
   const id = first == null ? NaN : Number(first)
-  if (Number.isFinite(id) && id > 0) return id
-  return spaceStore.currentSpaceKbs[0]?.id ?? null
+  return Number.isFinite(id) && id > 0 ? id : null
 })
-const currentSpaceId = computed(() => space.value?.id ?? null)
-
 const chipTitle = computed(() =>
   currentKb.value ? `${space.value?.name || ''} › ${currentKb.value.name}` : (space.value?.name || '选择空间'),
 )

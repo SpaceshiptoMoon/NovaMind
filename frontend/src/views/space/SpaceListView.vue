@@ -14,16 +14,67 @@
         />
       </div>
 
-      <!-- 未选择空间时的欢迎页（始终显示，不依赖 loading 避免白屏） -->
-      <div v-if="!selectedSpaceId" class="welcome-state">
-        <EmptyState
-          variant="default"
-          headline="开始使用知识空间"
-          description="从左侧栏选择或新建一个知识空间，开始管理知识库"
-        />
+      <!-- 未选择空间时的选库落地页：空间卡片即第一选择入口（不再指向已移除的侧栏） -->
+      <div v-if="!selectedSpaceId" class="space-picker">
+        <div class="picker-head">
+          <div>
+            <h2 class="picker-title">选择知识空间</h2>
+            <p class="picker-sub">选定后，知识库 / 检索 / 知识运营都在这个空间内工作</p>
+          </div>
+          <button type="button" class="t t-pri" @click="openCreate">＋ 新建空间</button>
+        </div>
+
+        <!-- 继续上次工作（最近空间可达时显示） -->
+        <button
+          v-if="lastSpace"
+          type="button"
+          class="resume-row"
+          @click="enterSpace(lastSpace.id)"
+        >
+          <span class="resume-label">继续上次工作</span>
+          <span class="resume-name">{{ lastSpace.name }}</span>
+          <span class="resume-arrow">→</span>
+        </button>
+
+        <div class="space-grid">
+          <button
+            v-for="sp in spaces"
+            :key="sp.id"
+            type="button"
+            class="space-card"
+            :class="{ recent: recentIds.has(sp.id) }"
+            @click="enterSpace(sp.id)"
+          >
+            <span class="card-avatar" :style="{ background: avatarColor(sp.name) }">{{
+              sp.name.charAt(0)
+            }}</span>
+            <span class="card-name">{{ sp.name }}</span>
+            <span class="card-meta">
+              <span v-if="recentIds.has(sp.id)" class="recent-badge">最近使用</span>
+              <span class="vis-text">{{ visibilityText(sp.visibility) }}</span>
+            </span>
+          </button>
+
+          <button type="button" class="space-card new-card" @click="openCreate">
+            ＋ 新建空间
+          </button>
+        </div>
+
+        <div v-if="spaces.length === 0" class="none-state">
+          <EmptyState
+            variant="default"
+            headline="还没有知识空间"
+            description="新建一个知识空间，再在其中创建知识库，开始管理文档"
+          >
+            <button type="button" class="t t-pri" style="margin-top: 12px" @click="openCreate">
+              ＋ 新建第一个空间
+            </button>
+          </EmptyState>
+        </div>
       </div>
     </main>
 
+    <SpaceCreateDialog v-model:visible="createVisible" />
   </div>
 </template>
 
@@ -45,6 +96,8 @@ import { useSpaceStore } from '@/stores/space'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
 import { knowledgeBaseApi } from '@/api/knowledge'
 import EmptyState from '@/components/common/EmptyState.vue'
+import SpaceCreateDialog from '@/components/workbench/SpaceCreateDialog.vue'
+import { avatarColor } from '@/components/workbench/avatar'
 
 const route = useRoute()
 const router = useRouter()
@@ -53,6 +106,27 @@ const breadcrumbStore = useBreadcrumbStore()
 
 const selectedSpaceId = ref<number | null>(null)
 const kbRefreshKey = ref(0)
+
+// ===== 选库落地页（无空间上下文时的第一选择入口） =====
+const createVisible = ref(false)
+function openCreate() {
+  createVisible.value = true
+}
+function enterSpace(spaceId: number) {
+  void router.push(`/home/spaces/${spaceId}/knowledge-bases`)
+}
+const spaces = computed(() =>
+  [...spaceStore.spaces].sort((a, b) => a.name.localeCompare(b.name, 'zh')),
+)
+const recentIds = computed(() => new Set(spaceStore.recentSpaceIds(6)))
+const lastSpace = computed(() => {
+  const id = spaceStore.recentSpaceIds(1)[0] ?? null
+  return id ? spaceStore.spaces.find((sp) => sp.id === id) || null : null
+})
+function visibilityText(v?: number): string {
+  if (v === undefined) return '未知'
+  return ({ 0: '私有', 1: '团队', 2: '公开' } as Record<number, string>)[v] || '未知'
+}
 
 // === 空间选择（侧栏列表） ===
 
@@ -274,11 +348,147 @@ onMounted(() => {
   }
 }
 
-.welcome-state {
-  flex: 1;
+.space-picker {
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  padding-top: 4vh;
+}
+
+.picker-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: 20px;
+}
+
+.picker-title {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.picker-sub {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.resume-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  border: 1px solid var(--color-primary);
+  background: var(--color-primary-subtle, #e8f1f8);
+  border-radius: 10px;
+  padding: 11px 16px;
+  margin-bottom: 20px;
+  cursor: pointer;
+  font-size: 13.5px;
+  transition: box-shadow var(--transition-base);
+}
+
+.resume-row:hover {
+  box-shadow: 0 3px 12px rgba(32, 97, 143, 0.16);
+}
+
+.resume-label {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.resume-name {
+  font-weight: 700;
+  color: var(--primary-ink, var(--color-primary));
+}
+
+.resume-arrow {
+  margin-left: auto;
+  color: var(--color-primary);
+}
+
+.space-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px;
+}
+
+.space-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-card);
+  border-radius: 12px;
+  padding: 16px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-base), transform var(--transition-fast);
+}
+
+.space-card:hover {
+  border-color: var(--color-primary);
+  box-shadow: 0 4px 14px rgba(32, 97, 143, 0.13);
+  transform: translateY(-1px);
+}
+
+.card-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.card-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.card-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--color-text-faint);
+}
+
+.recent-badge {
+  background: var(--color-primary-subtle, #e8f1f8);
+  color: var(--color-primary);
+  border-radius: 9px;
+  padding: 0 8px;
+  line-height: 18px;
+  font-size: 11px;
+}
+
+.new-card {
+  border-style: dashed;
+  color: var(--color-text-secondary);
+  justify-content: center;
+  min-height: 96px;
+  font-size: 13.5px;
+  align-items: center;
+}
+
+.new-card:hover {
+  color: var(--color-primary);
+}
+
+.none-state {
+  margin-top: 8vh;
 }
 
 /* ===== Dialog shared ===== */
