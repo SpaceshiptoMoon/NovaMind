@@ -8,7 +8,7 @@ export interface KbNavItem {
   badge?: number | string
 }
 
-/** 按空间/知识库构造知识库详情页顶部导航（文档/任务/Wiki/检索/评估五页签） */
+/** 按空间/知识库构造知识库详情页导航（文档/任务/Wiki 三页签；检索/评估归各自域） */
 export function buildKbNavItems(options: {
   spaceId: number | string
   kbId: number | string
@@ -35,17 +35,6 @@ export function buildKbNavItems(options: {
       route: 'KbWiki',
       active: currentRouteName === 'KbWiki',
     },
-    {
-      label: '知识检索',
-      to: `/home/spaces/${spaceId}/search?kbId=${kbId}`,
-      route: 'Search',
-      active: currentRouteName === 'Search',
-    },
-    {
-      label: '效果评估',
-      to: `/home/spaces/${spaceId}/knowledge-bases/${kbId}/evaluation`,
-      route: 'KbEvaluation',
-      active: currentRouteName === 'KbEvaluation',
-    },
+    // 检索归「检索」域、效果评估归「知识运营」域——不在知识库模块内重复出现
   ]
 }
