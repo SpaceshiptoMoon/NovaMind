@@ -541,9 +541,12 @@ watch(
 }
 
 .space-switch :deep(.el-select__wrapper) {
-  /* trigger 收窄到内容宽（caret 紧贴文字）；EP wrapper 默认 width:100% */
+  /* trigger 收窄到内容宽（caret 紧贴文字）；EP wrapper 默认 width:100%。
+     min-width 兜底打字态：EP 打字时 v-if 移除已选文本（占位失效），
+     输入框又绝对定位不占流——无下限则 wrapper 缩到 avatar+caret（实测 70px） */
   width: max-content;
   max-width: 100%;
+  min-width: 220px;
   min-height: 40px;
   padding: 4px 10px 4px 6px;
   background: transparent;
@@ -559,6 +562,7 @@ watch(
 .space-switch :deep(.el-select__selection) {
   gap: 8px;
   min-width: 0;
+  position: relative; /* 输入框绝对定位的包含块 */
 }
 
 /* EP 单选态用 .el-select__placeholder 承载已选文本：默认 absolute+flex:1，
@@ -574,6 +578,21 @@ watch(
   color: var(--color-text);
   overflow: hidden;
   white-space: nowrap;
+}
+
+/* 防开合变形：filterable 展开时 EP 把已选文本 display:none、换 11px 输入框顶上，
+   max-content 的 wrapper 随之剧烈缩水。改为——隐藏的已选文本仍占位
+   （visibility 隐藏），输入框绝对定位覆于其上，wrapper 宽度开合前后零变化 */
+.space-switch :deep(.el-select__placeholder.is-hidden) {
+  display: flex !important; /* 覆盖 EP 的 display:none（类切换非内联，无需 !important 亦稳） */
+  visibility: hidden;
+}
+
+.space-switch :deep(.el-select__input-wrapper) {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 .space-switch :deep(.el-select__input) {
