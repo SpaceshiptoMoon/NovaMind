@@ -106,19 +106,21 @@ const isSpaceHome = computed(() => !selectedSpaceId.value || route.name === 'Kno
 // KB 四子页（文档/详情/任务/配置）的位置锚点已并入 DomainSubnav 左端；
 // 运营五页同理——二级条 ctx「空间名（空间范围）」+ 模块 tab 已承载位置与切换，
 // 独立面包屑条只剩孤立返回键（走查 P2 实测观感）。条只服务设置/评估/Wiki 等页面
-const KB_SUBNAV_NAMES = new Set(['Documents', 'DocumentDetail', 'DocumentTasks', 'KbConfig'])
+const KB_SUBNAV_NAMES = new Set(['Documents', 'DocumentDetail', 'DocumentTasks', 'KbConfig', 'KbWiki'])
 const OPS_SUBNAV_NAMES = new Set([
-  'SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth', 'KbEvaluation',
+  'SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth',
 ])
 // 检索页（无论有无 kbId）不渲染面包屑条：检索页定位为独立工具页，
 // 选库走页内范围选择器、返回走顶栏「知识库」tab——面包屑只剩孤立键与
 // 单段文字，无信息量（用户确认整块删除）
 const isSearchPage = computed(() => route.name === 'Search')
+const EVAL_SUBNAV_NAMES = new Set(['KbEvaluation'])
 const showPageCrumb = computed(
   () =>
     (breadcrumbStore.items.length > 0 || !!breadcrumbStore.back) &&
     !KB_SUBNAV_NAMES.has(String(route.name || '')) &&
     !OPS_SUBNAV_NAMES.has(String(route.name || '')) &&
+    !EVAL_SUBNAV_NAMES.has(String(route.name || '')) &&
     !isSearchPage.value,
 )
 

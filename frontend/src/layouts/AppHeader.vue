@@ -28,6 +28,15 @@
         <button
           type="button"
           class="domain-tab"
+          :class="{ 'is-active': domain === 'eval' }"
+          title="当前知识库的效果评估"
+          @click="goEval"
+        >
+          测评
+        </button>
+        <button
+          type="button"
+          class="domain-tab"
           :class="{ 'is-active': domain === 'ops' }"
           :title="opsDisabledReason || '当前知识库的运营看板'"
           @click="goOps"
@@ -214,9 +223,10 @@ const KB_NAMES = new Set([
 const OPS_NAMES = new Set(['SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth', 'KbEvaluation'])
 
 /** 当前域：三域 tab 的高亮依据 */
-const domain = computed<'kb' | 'search' | 'ops' | null>(() => {
+const domain = computed<'kb' | 'search' | 'eval' | 'ops' | null>(() => {
   const n = String(route.name || '')
   if (n === 'GlobalSearch' || n === 'Search') return 'search'
+  if (n === 'KbEvaluation') return 'eval'
   if (OPS_NAMES.has(n)) return 'ops'
   if (KB_NAMES.has(n)) return 'kb'
   return null
@@ -245,6 +255,17 @@ function goSearch() {
 const opsDisabledReason = computed(() =>
   spaceStore.currentSpace || routeSpaceId.value ? '当前知识库的运营看板' : '先创建或选择一个空间',
 )
+
+function goEval() {
+  // 测评 tab = 当前 KB 的效果评估；无 KB 上下文时回落知识库列表选库
+  const sid = routeSpaceId.value ?? spaceStore.currentSpace?.id ?? null
+  const kbid = routeKbId.value
+  if (sid != null && kbid != null) {
+    void router.push(`/home/spaces/${sid}/knowledge-bases/${kbid}/evaluation`)
+    return
+  }
+  goKb()
+}
 
 function goOps() {
   const sid =

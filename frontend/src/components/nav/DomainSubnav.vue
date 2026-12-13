@@ -51,8 +51,8 @@ const routeKbId = computed(() => {
   return Number.isFinite(id) && id > 0 ? id : null
 })
 
-const KB_NAMES = new Set(['Documents', 'DocumentTasks', 'KbConfig', 'DocumentDetail'])
-const OPS_NAMES = new Set(['SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth', 'KbEvaluation'])
+const KB_NAMES = new Set(['Documents', 'DocumentTasks', 'KbConfig', 'DocumentDetail', 'KbWiki'])
+const OPS_NAMES = new Set(['SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth'])
 const ADMIN_NAMES = new Set(['ModelConfig', 'ApiKeyManage', 'UserManage', 'RoleManage'])
 
 const domain = computed<'kb' | 'ops' | 'search' | 'admin' | null>(() => {
@@ -60,6 +60,7 @@ const domain = computed<'kb' | 'ops' | 'search' | 'admin' | null>(() => {
   if (n === 'GlobalSearch' || n === 'Search') return 'search'
   if (OPS_NAMES.has(n)) return 'ops'
   if (ADMIN_NAMES.has(n)) return 'admin'
+  if (n === 'KbEvaluation') return 'eval'
   if (KB_NAMES.has(n) || n === 'KnowledgeBases') return 'kb'
   return null
 })
@@ -84,6 +85,7 @@ const items = computed(() => {
       ...(ctxItems.length ? [{ divider: true }] : []),
       { label: '文档列表', to: `${kbBase}/${kbid}/documents`, active: route.name === 'Documents' || route.name === 'DocumentDetail' },
       { label: '任务列表', to: `${kbBase}/${kbid}/tasks`, active: route.name === 'DocumentTasks' },
+      { label: 'Wiki', to: `${kbBase}/${kbid}/wiki`, active: route.name === 'KbWiki' },
       { label: '知识库配置', to: `${kbBase}/${kbid}/config`, active: route.name === 'KbConfig' }
     ]
   }
@@ -97,9 +99,6 @@ const items = computed(() => {
     const spaceName =
       spaceStore.spaces.find((s) => s.id === sid)?.name || spaceStore.currentSpace?.name || ''
     const base = `/home/spaces/${sid}/ops`
-    const evalItems = kbid
-      ? [{ label: `效果评估 · ${kbName.value || '当前知识库'}`, to: `/home/spaces/${sid}/knowledge-bases/${kbid}/evaluation`, active: route.name === 'KbEvaluation' }]
-      : []
     return [
       {
         label: `${spaceName}（空间范围）`,
@@ -109,14 +108,22 @@ const items = computed(() => {
       { label: '统一待办', to: base, active: route.name === 'SpaceOpsInbox' },
       { label: '缺口治理', to: `${base}/gaps`, active: route.name === 'SpaceOpsGaps' },
       { label: '建议队列', to: `${base}/queue`, active: route.name === 'SpaceOpsQueue' },
-      { label: '健康报告', to: `${base}/health`, active: route.name === 'SpaceOpsHealth' },
-      ...evalItems
+      { label: '健康报告', to: `${base}/health`, active: route.name === 'SpaceOpsHealth' }
     ]
   }
   if (d === 'search') {
     // 检索域无子页面切换职责：选库走页内「检索范围」选择器，⌘K 快捷键提示在页头
     // 副标题——二级条整条不渲染（用户确认删除）
     return []
+  }
+  if (d === 'eval' && sid && kbid) {
+    // 测评域：KB 名锚点 + 效果评估 tab（顶栏「测评」域的页内导航）
+    const kbBase = `/home/spaces/${sid}/knowledge-bases`
+    return [
+      { label: kbName.value || '知识库', to: kbBase, ctx: true },
+      { divider: true },
+      { label: '效果评估', to: `${kbBase}/${kbid}/evaluation`, active: route.name === 'KbEvaluation' }
+    ]
   }
   if (d === 'admin') {
     return [
