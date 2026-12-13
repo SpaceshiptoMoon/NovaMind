@@ -69,37 +69,6 @@
     <div class="content-layout">
       <!-- 左栏：分块列表 -->
       <div class="content-main">
-  <!-- 正文预览：默认渲染视图（阅读优先），源码视图供分块检查（走查 P1-5） -->
-        <div v-if="document && previewChunks.length" class="content-preview">
-          <div class="pv-head">
-            <!-- 渲染按需触发（默认源码态，用户点击才跑 Markdown 渲染） -->
-            <button
-              type="button"
-              class="pv-mode-btn"
-              :class="{ 'is-on': previewMode === 'render' }"
-              @click="previewMode = previewMode === 'render' ? 'raw' : 'render'"
-            >
-              {{ previewMode === 'render' ? '源码' : '渲染' }}
-            </button>
-            <button type="button" class="pv-toggle" @click="previewExpanded = !previewExpanded">
-              {{ previewExpanded ? '收起' : '展开全文' }}
-            </button>
-          </div>
-          <div class="pv-body" :class="{ 'is-collapsed': !previewExpanded }">
-            <!-- 渲染视图：分块原文按序拼接后走站内 Markdown 渲染链（sanitize 内置） -->
-            <MarkdownRenderer
-              v-if="previewMode === 'render'"
-              class="pv-render"
-              :content="previewFullText"
-            />
-            <template v-else>
-              <div v-for="(c, i) in previewChunks" :key="c.chunk_id" class="pv-chunk">
-                <span class="pv-idx">{{ i + 1 }}</span>
-                <span class="pv-text">{{ cleanChunkText(c.content) }}</span>
-              </div>
-            </template>
-          </div>
-        </div>
 
       
 
@@ -552,7 +521,6 @@
  */
 
 import { ref, computed, onMounted } from 'vue'
-import { cleanChunkText } from '@/utils/highlight'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MarkdownRenderer from '@/components/common/MarkdownRenderer.vue'
@@ -584,8 +552,6 @@ const document = ref<DocumentDetail | null>(null)
 const latestTask = ref<DocumentTaskItem | null>(null)
 const chunks = ref<Chunk[]>([])
 /** 正文预览独立分块集（全量一页拉取，与下方分页管理互不干扰） */
-const previewChunks = ref<Chunk[]>([])
-const previewExpanded = ref(true)
 const totalChunks = ref(0)
 const chunkCurrentPage = ref(1)
 const chunkPageSize = ref(10)
@@ -616,12 +582,6 @@ const showCompareDialog = ref(false)
 const timelineExpanded = ref(false)
 const errorExpanded = ref(false)
 
-/** 正文预览视图：raw=分块源码（默认，不跑渲染）/ render=Markdown 渲染（用户点击触发） */
-const previewMode = ref<'render' | 'raw'>('raw')
-/** 渲染视图全文：分块原始内容按序拼接（不清洗——渲染需要原始 Markdown 语法） */
-const previewFullText = computed(() =>
-  previewChunks.value.map((c) => c.content || '').join('\n\n'),
-)
 
 // 处理状态失败/处理中时默认展开时间线，便于直接看到卡在哪个节点
 const hasNodeLogs = computed(() => {
@@ -737,22 +697,8 @@ onMounted(async () => {
   fetchDocument()
   fetchLatestTask()
   // 正文预览懒加载（阅读=首屏一等公民；失败不影响管理视图）
-  void fetchPreviewChunks()
 })
 
-/** 全量拉取分块供正文预览拼接（独立于分页管理列表） */
-async function fetchPreviewChunks() {
-  if (kbId.value === 0) return
-  try {
-    const data = await documentApi.getDocumentChunks(spaceId.value, kbId.value, docId.value, {
-      skip: 0,
-      limit: 500,
-    })
-    previewChunks.value = (data.items || []).slice().sort((a, b) => a.chunk_index - b.chunk_index)
-  } catch {
-    // 预览失败不影响管理视图
-  }
-}
 
 // ===== 视频叙事文档（章节化连贯文档，按需生成） =====
 
@@ -949,10 +895,6 @@ function maybeAutoExpandTimeline() {
   background: var(--color-bg-hover);
   border-radius: var(--radius-lg);
   padding: var(--space-3) var(--space-4);
-}
-
-.info-section > .content-preview {
-  order: 2;
 }
 
 .info-section > .pipeline-timeline-section {
@@ -1649,78 +1591,6 @@ function maybeAutoExpandTimeline() {
   .meta-grid {
     grid-template-columns: 1fr;
   }
-}
-.content-preview {
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-lg, 10px);
-  background: var(--color-bg-card);
-  margin: 14px 0 18px;
-  overflow: hidden;
-}
-
-.pv-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 11px 16px;
-  border-bottom: 1px solid var(--color-border-light);
-}
-
-.pv-title {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--color-text);
-}
-
-.pv-meta {
-  font-size: 11.5px;
-  color: var(--color-text-faint);
-}
-
-.pv-mode {
-  display: inline-flex;
-  border: 1px solid var(--color-border);
-  border-radius: 7px;
-  overflow: hidden;
-}
-
-.pv-mode-btn {
-  border: none;
-  background: var(--color-bg-card);
-  padding: 3px 10px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  transition: background var(--transition-fast), color var(--transition-fast);
-}
-
-.pv-mode-btn + .pv-mode-btn {
-  border-left: 1px solid var(--color-border);
-}
-
-.pv-mode-btn.is-on {
-  background: var(--color-primary-muted);
-  color: var(--color-primary);
-  font-weight: var(--weight-semibold);
-}
-
-.pv-render {
-  font-size: var(--text-sm);
-  line-height: var(--leading-relaxed);
-  /* 可读行长上限：主列宽时正文不拉满（阅读器主角定位） */
-  max-width: 860px;
-}
-
-.pv-toggle {
-  margin-left: auto;
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-card);
-  border-radius: 7px;
-  padding: 3px 11px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  cursor: pointer;
 }
 
 .pv-toggle:hover {
