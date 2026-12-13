@@ -48,226 +48,87 @@
         </p>
       </div>
 
-      <!-- 正文预览：默认渲染视图（阅读优先），源码视图供分块检查（走查 P1-5） -->
-      <div v-if="document && previewChunks.length" class="content-preview">
-        <div class="pv-head">
-          <h3 class="pv-title">正文预览</h3>
-          <span class="pv-meta">预览 {{ previewChunks.length }}/{{ totalChunks }} 分块</span>
-          <div class="pv-mode">
-            <button
-              type="button"
-              class="pv-mode-btn"
-              :class="{ 'is-on': previewMode === 'render' }"
-              @click="previewMode = 'render'"
-            >
-              渲染
-            </button>
-            <button
-              type="button"
-              class="pv-mode-btn"
-              :class="{ 'is-on': previewMode === 'raw' }"
-              @click="previewMode = 'raw'"
-            >
-              源码
-            </button>
-          </div>
-          <button type="button" class="pv-toggle" @click="previewExpanded = !previewExpanded">
-            {{ previewExpanded ? '收起' : '展开全文' }}
-          </button>
-        </div>
-        <div class="pv-body" :class="{ 'is-collapsed': !previewExpanded }">
-          <!-- 渲染视图：分块原文按序拼接后走站内 Markdown 渲染链（sanitize 内置） -->
-          <MarkdownRenderer
-            v-if="previewMode === 'render'"
-            class="pv-render"
-            :content="previewFullText"
-          />
-          <template v-else>
-            <div v-for="(c, i) in previewChunks" :key="c.chunk_id" class="pv-chunk">
-              <span class="pv-idx">{{ i + 1 }}</span>
-              <span class="pv-text">{{ cleanChunkText(c.content) }}</span>
-            </div>
-          </template>
-        </div>
-      </div>
+      
 
-      <!-- Meta grid：规模/媒体/解析产出统一行内 label 随值，比上标签下值的格子更紧凑扫读 -->
-      <div v-if="document" class="meta-grid">
-        <div class="meta-item">
-          <span class="meta-label">文件大小</span>
-          <span class="meta-value">{{ formatFileSize(document.file_size || 0) }}</span>
-        </div>
-        <div v-if="(document.chunk_count ?? 0) > 0" class="meta-item">
-          <span class="meta-label">分块数</span>
-          <span class="meta-value">{{ document.chunk_count }}</span>
-        </div>
-        <div v-if="(document.token_count ?? 0) > 0" class="meta-item">
-          <span class="meta-label">Token 数</span>
-          <span class="meta-value">{{ document.token_count }}</span>
-        </div>
-        <div class="meta-item">
-          <span class="meta-label">上传时间</span>
-          <span class="meta-value">{{ formatDate(document.created_at) }}</span>
-        </div>
-        <div v-if="document.duration_seconds != null" class="meta-item">
-          <span class="meta-label">时长</span>
-          <span class="meta-value">{{ formatDuration(document.duration_seconds) }}</span>
-        </div>
-        <div v-if="document.chunk_type" class="meta-item">
-          <span class="meta-label">内容类型</span>
-          <span class="meta-value">{{
-            chunkTypeLabels[document.chunk_type] || document.chunk_type
-          }}</span>
-        </div>
-        <div v-if="document.frame_count != null" class="meta-item">
-          <span class="meta-label">视频帧数</span>
-          <span class="meta-value">{{ document.frame_count }}</span>
-        </div>
-        <div v-if="document.segment_count != null" class="meta-item">
-          <span class="meta-label">音频分段数</span>
-          <span class="meta-value">{{ document.segment_count }}</span>
-        </div>
-        <div v-if="document.page_count != null" class="meta-item">
-          <span class="meta-label">页数</span>
-          <span class="meta-value">{{ document.page_count }}</span>
-        </div>
-        <div v-if="document.char_count != null" class="meta-item">
-          <span class="meta-label">字符数</span>
-          <span class="meta-value">{{ document.char_count.toLocaleString() }}</span>
-        </div>
-        <div v-if="document.outline_count != null" class="meta-item">
-          <span class="meta-label">书签数</span>
-          <span class="meta-value">{{ document.outline_count }}</span>
-        </div>
-        <div v-if="document.section_count != null" class="meta-item">
-          <span class="meta-label">段落数</span>
-          <span class="meta-value">{{ document.section_count }}</span>
-        </div>
-        <div v-if="document.table_count != null" class="meta-item">
-          <span class="meta-label">表格数</span>
-          <span class="meta-value">{{ document.table_count }}</span>
-        </div>
-        <div v-if="document.image_count != null" class="meta-item">
-          <span class="meta-label">图片数</span>
-          <span class="meta-value">{{ document.image_count }}</span>
-        </div>
-        <div v-if="document.embedding_model" class="meta-item">
-          <span class="meta-label">Embedding</span>
-          <span
-            class="meta-value meta-value-long"
-            :title="
-              document.embedding_model +
-              (document.embedding_dim != null ? ` · ${document.embedding_dim} 维` : '')
-            "
-          >
-            {{ document.embedding_model
-            }}<template v-if="document.embedding_dim != null">
-              · {{ document.embedding_dim }} 维</template
-            >
-          </span>
-        </div>
-        <div v-if="document.parse_duration_ms != null" class="meta-item">
-          <span class="meta-label">解析耗时</span>
-          <span class="meta-value">{{ formatDuration(document.parse_duration_ms / 1000) }}</span>
-        </div>
-        <div v-if="parseQualityWarnings.length > 0" class="meta-item">
-          <span class="meta-label">解析质量</span>
-          <span class="meta-value quality-warnings" :title="parseQualityWarnings.join('\n')"
-            >⚠ {{ parseQualityWarnings.length }} 条降级警告</span
-          >
-        </div>
-        <div v-else-if="document.quality" class="meta-item">
-          <span class="meta-label">解析质量</span>
-          <span class="meta-value">无警告</span>
-        </div>
-        <!-- 已纳入 Wiki 反向条：读完原文一步跳到 AI 综合页（读者自然下一步） -->
-        <div v-if="wikiRefs.length > 0" class="meta-item">
-          <span class="meta-label">Wiki</span>
-          <span class="meta-value wiki-refs-value">
-            <template v-for="(r, i) in wikiRefs.slice(0, 3)" :key="r.slug">
-              <RouterLink
-                class="wiki-ref-link"
-                :to="`/home/spaces/${spaceId}/knowledge-bases/${kbId}/wiki?page=${encodeURIComponent(r.slug)}`"
-                :title="r.title"
-                >《{{ r.title.length > 18 ? r.title.slice(0, 18) + '…' : r.title }}》</RouterLink
-              ><span v-if="i < Math.min(wikiRefs.length, 3) - 1">、</span>
-            </template>
-            <span v-if="wikiRefs.length > 3" class="wiki-refs-more">
-              等 {{ wikiRefs.length }} 页 →
-            </span>
-          </span>
-        </div>
-        <!-- 用户自定义标签：业务分类过滤维度（检索页可按标签筛选）；行内编辑。
-            空态给「打标签」行动按钮（而非消极的「无」），有标签时编辑入口收成铅笔图标 -->
-        <div class="meta-item">
-          <span class="meta-label">标签</span>
-          <span v-if="!tagsEditing" class="meta-value tags-value">
-            <template v-if="(document.tags || []).length > 0">
-              <el-tag
-                v-for="t in document.tags"
-                :key="t"
-                size="small"
-                effect="plain"
-                round
-                class="tag-chip"
-                >{{ t }}</el-tag
-              >
-              <el-button
-                text
-                size="small"
-                class="tags-edit-btn"
-                aria-label="编辑标签"
-                title="编辑标签"
-                @click="startEditTags"
-              >
-                <el-icon><Edit /></el-icon>
-              </el-button>
-            </template>
-            <el-button v-else text size="small" class="tags-add-btn" @click="startEditTags">
-              <el-icon><Plus /></el-icon>
-              打标签
-            </el-button>
-          </span>
-          <span v-else class="meta-value tags-value">
-            <el-select
-              v-model="tagsInput"
-              multiple
-              filterable
-              allow-create
-              default-first-option
-              placeholder="输入标签回车，可多个"
-              size="small"
-              class="tags-editor"
-              :max-collapse-tags="10"
-            />
-            <el-button size="small" type="primary" :loading="tagsSaving" @click="saveTags">
-              保存
-            </el-button>
-            <el-button size="small" @click="tagsEditing = false">取消</el-button>
-          </span>
-        </div>
-      </div>
-
-      <!-- 处理流程：节点级时间线（数据来自 task.step_progress） -->
-      <div v-if="hasNodeLogs" class="pipeline-timeline-section">
-        <div class="timeline-header" @click="timelineExpanded = !timelineExpanded">
-          <h4>处理流程</h4>
-          <el-icon class="timeline-toggle" :class="{ 'is-expanded': timelineExpanded }">
-            <ArrowRight />
-          </el-icon>
-        </div>
-        <el-collapse-transition>
-          <div v-show="timelineExpanded">
-            <TaskNodeLogTable :step-progress="latestTask?.step_progress ?? null" />
-          </div>
-        </el-collapse-transition>
-      </div>
+      <!-- 摘要行：封面级关键属性（完整档案表在右栏），行内点号扫读 -->
+      <p class="meta-summary">
+        <span>{{ formatFileSize(document?.file_size || 0) }}</span>
+        <span class="ms-dot">·</span>
+        <span>{{ document?.chunk_count ?? 0 }} 分块</span>
+        <span class="ms-dot">·</span>
+        <span>{{ document?.token_count?.toLocaleString() ?? 0 }} tokens</span>
+        <span class="ms-dot">·</span>
+        <span>上传于 {{ formatDate(document?.created_at) }}</span>
+        <span v-if="document?.embedding_model" class="ms-dot">·</span>
+        <span v-if="document?.embedding_model" class="ms-embed">{{ document.embedding_model }}</span>
+      </p>
     </div>
 
-    <!-- 双栏内容区 -->
+
+<!-- 双栏内容区 -->
     <div class="content-layout">
       <!-- 左栏：分块列表 -->
       <div class="content-main">
+  <!-- 正文预览：默认渲染视图（阅读优先），源码视图供分块检查（走查 P1-5） -->
+        <div v-if="document && previewChunks.length" class="content-preview">
+          <div class="pv-head">
+            <h3 class="pv-title">正文预览</h3>
+            <span class="pv-meta">预览 {{ previewChunks.length }}/{{ totalChunks }} 分块</span>
+            <div class="pv-mode">
+              <button
+                type="button"
+                class="pv-mode-btn"
+                :class="{ 'is-on': previewMode === 'render' }"
+                @click="previewMode = 'render'"
+              >
+                渲染
+              </button>
+              <button
+                type="button"
+                class="pv-mode-btn"
+                :class="{ 'is-on': previewMode === 'raw' }"
+                @click="previewMode = 'raw'"
+              >
+                源码
+              </button>
+            </div>
+            <button type="button" class="pv-toggle" @click="previewExpanded = !previewExpanded">
+              {{ previewExpanded ? '收起' : '展开全文' }}
+            </button>
+          </div>
+          <div class="pv-body" :class="{ 'is-collapsed': !previewExpanded }">
+            <!-- 渲染视图：分块原文按序拼接后走站内 Markdown 渲染链（sanitize 内置） -->
+            <MarkdownRenderer
+              v-if="previewMode === 'render'"
+              class="pv-render"
+              :content="previewFullText"
+            />
+            <template v-else>
+              <div v-for="(c, i) in previewChunks" :key="c.chunk_id" class="pv-chunk">
+                <span class="pv-idx">{{ i + 1 }}</span>
+                <span class="pv-text">{{ cleanChunkText(c.content) }}</span>
+              </div>
+            </template>
+          </div>
+        </div>
+
+      
+
+  <!-- 处理流程：节点级时间线（数据来自 task.step_progress） -->
+        <div v-if="hasNodeLogs" class="pipeline-timeline-section">
+          <div class="timeline-header" @click="timelineExpanded = !timelineExpanded">
+            <h4>处理流程</h4>
+            <el-icon class="timeline-toggle" :class="{ 'is-expanded': timelineExpanded }">
+              <ArrowRight />
+            </el-icon>
+          </div>
+          <el-collapse-transition>
+            <div v-show="timelineExpanded">
+              <TaskNodeLogTable :step-progress="latestTask?.step_progress ?? null" />
+            </div>
+          </el-collapse-transition>
+        </div>
+
         <!-- 叙事文档（视频专属）：章节化连贯文档，与碎片块并存；按需生成 -->
         <div v-if="isVideoDoc" class="narrative-section chunks-section">
           <div class="section-header">
@@ -481,13 +342,180 @@
 
       <!-- 右栏：原文预览（sticky 跟随滚动；关闭后经左栏头部「预览」钮召回） -->
       <div v-if="showOriginalPanel" class="content-sidebar">
-        <div class="sidebar-header">
-          <h4>导出</h4>
-          <el-button text size="small" @click="showOriginalPanel = false">
-            <el-icon><Close /></el-icon>
-          </el-button>
+        <!-- 档案属性卡：完整元信息（含标签行内编辑），与导出面板同列 sticky -->
+        <div class="sidebar-card">
+          <div class="sidebar-card__head">
+            <h4>文档属性</h4>
+          </div>
+    <!-- Meta grid：规模/媒体/解析产出统一行内 label 随值，比上标签下值的格子更紧凑扫读 -->
+          <div v-if="document" class="meta-grid">
+            <div class="meta-item">
+              <span class="meta-label">文件大小</span>
+              <span class="meta-value">{{ formatFileSize(document.file_size || 0) }}</span>
+            </div>
+            <div v-if="(document.chunk_count ?? 0) > 0" class="meta-item">
+              <span class="meta-label">分块数</span>
+              <span class="meta-value">{{ document.chunk_count }}</span>
+            </div>
+            <div v-if="(document.token_count ?? 0) > 0" class="meta-item">
+              <span class="meta-label">Token 数</span>
+              <span class="meta-value">{{ document.token_count }}</span>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">上传时间</span>
+              <span class="meta-value">{{ formatDate(document.created_at) }}</span>
+            </div>
+            <div v-if="document.duration_seconds != null" class="meta-item">
+              <span class="meta-label">时长</span>
+              <span class="meta-value">{{ formatDuration(document.duration_seconds) }}</span>
+            </div>
+            <div v-if="document.chunk_type" class="meta-item">
+              <span class="meta-label">内容类型</span>
+              <span class="meta-value">{{
+                chunkTypeLabels[document.chunk_type] || document.chunk_type
+              }}</span>
+            </div>
+            <div v-if="document.frame_count != null" class="meta-item">
+              <span class="meta-label">视频帧数</span>
+              <span class="meta-value">{{ document.frame_count }}</span>
+            </div>
+            <div v-if="document.segment_count != null" class="meta-item">
+              <span class="meta-label">音频分段数</span>
+              <span class="meta-value">{{ document.segment_count }}</span>
+            </div>
+            <div v-if="document.page_count != null" class="meta-item">
+              <span class="meta-label">页数</span>
+              <span class="meta-value">{{ document.page_count }}</span>
+            </div>
+            <div v-if="document.char_count != null" class="meta-item">
+              <span class="meta-label">字符数</span>
+              <span class="meta-value">{{ document.char_count.toLocaleString() }}</span>
+            </div>
+            <div v-if="document.outline_count != null" class="meta-item">
+              <span class="meta-label">书签数</span>
+              <span class="meta-value">{{ document.outline_count }}</span>
+            </div>
+            <div v-if="document.section_count != null" class="meta-item">
+              <span class="meta-label">段落数</span>
+              <span class="meta-value">{{ document.section_count }}</span>
+            </div>
+            <div v-if="document.table_count != null" class="meta-item">
+              <span class="meta-label">表格数</span>
+              <span class="meta-value">{{ document.table_count }}</span>
+            </div>
+            <div v-if="document.image_count != null" class="meta-item">
+              <span class="meta-label">图片数</span>
+              <span class="meta-value">{{ document.image_count }}</span>
+            </div>
+            <div v-if="document.embedding_model" class="meta-item">
+              <span class="meta-label">Embedding</span>
+              <span
+                class="meta-value meta-value-long"
+                :title="
+                  document.embedding_model +
+                  (document.embedding_dim != null ? ` · ${document.embedding_dim} 维` : '')
+                "
+              >
+                {{ document.embedding_model
+                }}<template v-if="document.embedding_dim != null">
+                  · {{ document.embedding_dim }} 维</template
+                >
+              </span>
+            </div>
+            <div v-if="document.parse_duration_ms != null" class="meta-item">
+              <span class="meta-label">解析耗时</span>
+              <span class="meta-value">{{ formatDuration(document.parse_duration_ms / 1000) }}</span>
+            </div>
+            <div v-if="parseQualityWarnings.length > 0" class="meta-item">
+              <span class="meta-label">解析质量</span>
+              <span class="meta-value quality-warnings" :title="parseQualityWarnings.join('\n')"
+                >⚠ {{ parseQualityWarnings.length }} 条降级警告</span
+              >
+            </div>
+            <div v-else-if="document.quality" class="meta-item">
+              <span class="meta-label">解析质量</span>
+              <span class="meta-value">无警告</span>
+            </div>
+            <!-- 已纳入 Wiki 反向条：读完原文一步跳到 AI 综合页（读者自然下一步） -->
+            <div v-if="wikiRefs.length > 0" class="meta-item">
+              <span class="meta-label">Wiki</span>
+              <span class="meta-value wiki-refs-value">
+                <template v-for="(r, i) in wikiRefs.slice(0, 3)" :key="r.slug">
+                  <RouterLink
+                    class="wiki-ref-link"
+                    :to="`/home/spaces/${spaceId}/knowledge-bases/${kbId}/wiki?page=${encodeURIComponent(r.slug)}`"
+                    :title="r.title"
+                    >《{{ r.title.length > 18 ? r.title.slice(0, 18) + '…' : r.title }}》</RouterLink
+                  ><span v-if="i < Math.min(wikiRefs.length, 3) - 1">、</span>
+                </template>
+                <span v-if="wikiRefs.length > 3" class="wiki-refs-more">
+                  等 {{ wikiRefs.length }} 页 →
+                </span>
+              </span>
+            </div>
+            <!-- 用户自定义标签：业务分类过滤维度（检索页可按标签筛选）；行内编辑。
+                空态给「打标签」行动按钮（而非消极的「无」），有标签时编辑入口收成铅笔图标 -->
+            <div class="meta-item">
+              <span class="meta-label">标签</span>
+              <span v-if="!tagsEditing" class="meta-value tags-value">
+                <template v-if="(document.tags || []).length > 0">
+                  <el-tag
+                    v-for="t in document.tags"
+                    :key="t"
+                    size="small"
+                    effect="plain"
+                    round
+                    class="tag-chip"
+                    >{{ t }}</el-tag
+                  >
+                  <el-button
+                    text
+                    size="small"
+                    class="tags-edit-btn"
+                    aria-label="编辑标签"
+                    title="编辑标签"
+                    @click="startEditTags"
+                  >
+                    <el-icon><Edit /></el-icon>
+                  </el-button>
+                </template>
+                <el-button v-else text size="small" class="tags-add-btn" @click="startEditTags">
+                  <el-icon><Plus /></el-icon>
+                  打标签
+                </el-button>
+              </span>
+              <span v-else class="meta-value tags-value">
+                <el-select
+                  v-model="tagsInput"
+                  multiple
+                  filterable
+                  allow-create
+                  default-first-option
+                  placeholder="输入标签回车，可多个"
+                  size="small"
+                  class="tags-editor"
+                  :max-collapse-tags="10"
+                />
+                <el-button size="small" type="primary" :loading="tagsSaving" @click="saveTags">
+                  保存
+                </el-button>
+                <el-button size="small" @click="tagsEditing = false">取消</el-button>
+              </span>
+            </div>
+          </div>
+
+      
         </div>
-        <DocumentOriginalPreview :space-id="spaceId" :kb-id="kbId" :document="document" />
+
+        <div class="sidebar-card">
+          <div class="sidebar-card__head sidebar-header">
+            <h4>导出</h4>
+            <el-button text size="small" @click="showOriginalPanel = false">
+              <el-icon><Close /></el-icon>
+            </el-button>
+          </div>
+          <DocumentOriginalPreview :space-id="spaceId" :kb-id="kbId" :document="document" />
+        </div>
       </div>
 
       <!-- 原文 / 解析MD 左右对比 -->
@@ -912,15 +940,12 @@ function maybeAutoExpandTimeline() {
 
 /* ===== Info Section ===== */
 
+/* 卷宗封面：衬线文件名 + 状态 + 摘要句（+失败横幅），属性全表沉右栏 */
 .info-section {
-  /* flex column：order 重排子块（标题/错误 → 属性带 → 预览 → 流程）的前提 */
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
   background: var(--color-bg-card);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-xl);
-  padding: var(--space-5);
+  padding: var(--space-5) var(--space-6);
   margin-bottom: var(--space-4);
 }
 
@@ -932,12 +957,6 @@ function maybeAutoExpandTimeline() {
   margin-bottom: var(--space-4);
 }
 
-/* 子块视觉分组（零 DOM 移动）：标题/错误 → 属性带 → 正文预览 → 流程。
-   预览与流程自带边框成卡，属性带以浅底色区分，阅读顺序自上而下不打断 */
-.info-section > .info-title-row,
-.info-section > .error-line {
-  order: 0;
-}
 
 .info-section > .meta-grid {
   order: 1;
@@ -955,6 +974,29 @@ function maybeAutoExpandTimeline() {
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-lg);
   padding: var(--space-3) var(--space-4);
+}
+
+/* 封面摘要行：关键属性行内点号分隔，一眼扫完 */
+.meta-summary {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-summary .ms-dot {
+  color: var(--color-text-faint);
+}
+
+.meta-summary .ms-embed {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .info-title-row {
@@ -981,12 +1023,11 @@ function maybeAutoExpandTimeline() {
 
 .doc-filename {
   margin: 0;
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-  color: var(--color-text);
   font-family: var(--font-display);
-  /* 长文件名单行收敛，悬停 title 看全名 */
-  min-width: 0;
+  font-size: 20px;
+  font-weight: var(--weight-bold);
+  color: var(--color-text);
+  letter-spacing: var(--tracking-tight);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1202,9 +1243,49 @@ function maybeAutoExpandTimeline() {
 .content-sidebar {
   width: 360px;
   flex-shrink: 0;
-  /* 侧栏 sticky 跟随：长分块列表滚动时预览/导出始终在视口内 */
+  /* 侧栏 sticky 跟随：长分块列表滚动时属性/导出始终在视口内 */
   position: sticky;
   top: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* 档案属性卡：右栏行式元信息表（label 左 value 右），与导出卡同宽同级 */
+.sidebar-card {
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+}
+
+.sidebar-card__head h4 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+/* 右栏行式档案表：meta-grid 在窄栏下改两列 label:value 行 */
+.sidebar-card .meta-grid {
+  /* flex column 而非 grid：原 meta-item 的 grid-column: span 2 在单列 grid
+     上会创建隐式列破坏布局（实测），flex 下该声明无效天然规避 */
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.sidebar-card .meta-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--color-border-light);
+}
+
+.sidebar-card .meta-item:last-child {
+  border-bottom: none;
 }
 
 .sidebar-header {
@@ -1627,6 +1708,8 @@ function maybeAutoExpandTimeline() {
 .pv-render {
   font-size: var(--text-sm);
   line-height: var(--leading-relaxed);
+  /* 可读行长上限：主列宽时正文不拉满（阅读器主角定位） */
+  max-width: 860px;
 }
 
 .pv-toggle {
