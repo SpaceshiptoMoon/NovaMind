@@ -184,12 +184,15 @@ onMounted(() => {
 
 <style scoped>
 .domain-subnav {
+  /* 首项文字左缘 = 壳层内容左缘 32px（space-8）：bar padding = 32 - 首项水平内边距 */
+  --sub-item-pad-x: 11px;
   height: 42px;
   flex: none;
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 0 var(--space-5, 20px);
+  padding-left: calc(var(--space-8, 32px) - var(--sub-item-pad-x));
   border-bottom: 1px solid var(--color-border-light);
   background: var(--color-bg-card);
   overflow-x: auto;
@@ -201,7 +204,7 @@ onMounted(() => {
   border: none;
   background: none;
   font-size: 13px;
-  padding: 5px 13px;
+  padding: 5px var(--sub-item-pad-x);
   border-radius: 8px;
   color: var(--color-text-secondary);
   cursor: pointer;
@@ -240,7 +243,7 @@ onMounted(() => {
   width: 1px;
   height: 18px;
   background: var(--color-border);
-  margin: 0 4px;
+  margin: 0 6px;
   flex: none;
 }
 .gapfill {

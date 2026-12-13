@@ -1783,7 +1783,8 @@ onMounted(() => {
 .kb-content {
   flex: 1;
   min-width: 0;
-  padding: var(--space-4) var(--space-5);
+  /* 左 padding 归 0：内容左缘统一到壳层 content-body 32px（与二级条首项对齐） */
+  padding: var(--space-4) var(--space-5) var(--space-4) 0;
   overflow-y: auto;
 }
 

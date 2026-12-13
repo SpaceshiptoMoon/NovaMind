@@ -1629,7 +1629,8 @@ onBeforeUnmount(() => {
   min-width: 0;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
+  /* 左 padding 归 0：内容左缘统一到壳层 content-body 32px */
+  padding: var(--space-4) var(--space-5) var(--space-4) 0;
   overflow: hidden;
 }
 
