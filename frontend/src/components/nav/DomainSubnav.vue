@@ -70,17 +70,10 @@ const items = computed(() => {
   const sid = routeSpaceId.value
   const kbid = routeKbId.value
   if (d === 'kb' && sid && kbid) {
-    // 知识库域 = 配置与维护。首项是上下文坐标「空间 › 知识库」：
-    // 空间段可点回该空间 KB 列表（返回选库），KB 段回文档列表。
+    // KB 子页二级条 = 纯页面 tab。坐标段（空间 › KB）已删：KB 名在顶栏面包屑与
+    // 页面内容头各有一遍，坐标点击目标（KB 列表）与顶栏返回箭头重复
     const kbBase = `/home/spaces/${sid}/knowledge-bases`
-    const spaceName =
-      spaceStore.spaces.find((s) => s.id === sid)?.name || spaceStore.currentSpace?.name || ''
     return [
-      {
-        label: `📚 ${spaceName} › ${kbName.value || '知识库'}`,
-        to: kbBase,
-        ctx: true
-      },
       { label: '文档列表', to: `${kbBase}/${kbid}/documents`, active: route.name === 'Documents' || route.name === 'DocumentDetail' },
       { label: '任务列表', to: `${kbBase}/${kbid}/tasks`, active: route.name === 'DocumentTasks' },
       { label: '知识库配置', to: `${kbBase}/${kbid}/config`, active: route.name === 'KbConfig' }
