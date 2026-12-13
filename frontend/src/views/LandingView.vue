@@ -314,13 +314,14 @@ function scrollToFeatures() {
 
 .hero-btn-primary {
   background: var(--color-btn-primary);
-  color: #ffffff;
+  /* token 化：原 #ffffff 硬编码在暗色（骨白底）下 1.2:1 不可读 */
+  color: var(--color-btn-primary-text);
   box-shadow: 0 4px 16px rgba(17, 24, 39, 0.25);
 }
 
 .hero-btn-primary:hover {
   background: var(--color-btn-primary-hover);
-  color: #ffffff;
+  color: var(--color-btn-primary-text);
   box-shadow: 0 6px 20px rgba(17, 24, 39, 0.35);
   transform: translateY(-1px);
 }

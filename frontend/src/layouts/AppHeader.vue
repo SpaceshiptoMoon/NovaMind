@@ -318,19 +318,20 @@ const handleCommand = async (command: string) => {
   padding: 4px 10px;
   border-radius: 6px;
   font-size: 14px;
-  color: rgba(0, 0, 0, 0.65);
+  /* 主题 token：原 rgba(0,0,0,.65) 在暗色玻璃底上对比 1.1:1 不可读 */
+  color: var(--color-text-secondary);
   cursor: pointer;
   transition: color 0.2s, background 0.2s;
 }
 
 .ops-nav-link:hover {
-  color: #1677ff;
-  background: #e6f4ff;
+  color: var(--color-primary);
+  background: var(--color-primary-muted);
 }
 
 .ops-nav-link.is-active {
-  color: #1677ff;
-  background: #e6f4ff;
+  color: var(--color-primary);
+  background: var(--color-primary-muted);
   font-weight: 500;
 }
 
@@ -560,11 +561,12 @@ const handleCommand = async (command: string) => {
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 6px;
-  color: rgba(0, 0, 0, 0.88);
+  /* 主题 token：原 rgba(0,0,0,.88) 暗色下 1.05:1 不可读 */
+  color: var(--color-text);
 }
 
 .brand-link:hover {
-  background: #e6f4ff;
+  background: var(--color-bg-hover);
 }
 
 .brand-name {

@@ -191,6 +191,29 @@ function handleRowCommand(cmd: string, row: ModelConfig) {
   transition: border-color 0.2s, color 0.2s, background 0.2s;
 }
 
+/* 暗色对账 + 色板收编（评审 M1/G2）：AntD #1677ff/#e6f4ff 并入全局墨水蓝 token */
+html[data-theme='dark'] .type-pill {
+  border-color: var(--color-border);
+  background: var(--color-bg-card);
+  color: var(--color-text-secondary);
+}
+
+html[data-theme='dark'] .type-pill:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+html[data-theme='dark'] .type-pill.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-muted);
+  color: var(--color-primary);
+}
+
+html[data-theme='dark'] .type-block {
+  background: var(--color-bg-card);
+  border-color: var(--color-border);
+}
+
 .type-pill:hover {
   border-color: #1677ff;
   color: #1677ff;

@@ -332,6 +332,43 @@ onMounted(() => {
   --el-fill-color-light: #fafafa;
 }
 
+/* 暗色对账（评审 M1）：页面作用域换肤只定义了亮色，暗色下白页头/黑字对比 1.05:1 不可读。
+   EP 变量引用全局 dark token 随主题自动对账；亮色观感不变。 */
+html[data-theme='dark'] .model-config-view {
+  --el-color-primary: var(--color-primary);
+  --el-color-primary-dark-2: var(--color-primary-hover);
+  --el-color-primary-light-3: var(--color-bg-hover);
+  --el-color-primary-light-5: var(--color-bg-hover);
+  --el-color-primary-light-7: var(--color-bg-stripe);
+  --el-color-primary-light-8: var(--color-bg-stripe);
+  --el-color-primary-light-9: var(--color-bg-card);
+  --el-bg-color: var(--color-bg-card);
+  --el-bg-color-overlay: var(--color-bg-card-elevated);
+  --el-border-color: var(--color-border);
+  --el-fill-color: var(--color-bg-stripe);
+  --el-fill-color-light: var(--color-bg-stripe);
+  --el-fill-color-blank: var(--color-bg-card);
+  --el-table-header-bg-color: var(--color-bg-stripe);
+  --el-table-header-text-color: var(--color-text-secondary);
+  --el-table-row-hover-bg-color: var(--color-bg-hover);
+  --el-table-border-color: var(--color-border);
+  --el-text-color-primary: var(--color-text);
+  --el-text-color-regular: var(--color-text-secondary);
+}
+
+html[data-theme='dark'] .page-header {
+  background: var(--color-bg-card);
+  border-color: var(--color-border);
+}
+
+html[data-theme='dark'] .page-header h2 {
+  color: var(--color-text);
+}
+
+html[data-theme='dark'] .page-header .desc {
+  color: var(--color-text-secondary);
+}
+
 .page-header {
   display: flex;
   justify-content: space-between;
