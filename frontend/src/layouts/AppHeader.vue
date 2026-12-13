@@ -56,17 +56,15 @@
       </button>
     </div>
 
-    <!-- 中轴：全局搜索（⌘K 快找面板为批 3 组件，本批保持回车跳检索页） -->
+    <!-- 中轴：全局快找触发钮（⌘K / 点击打开命令面板，跨空间语义检索） -->
     <div class="header-center">
-      <el-input
-        v-model="globalSearch"
-        class="global-search"
-        placeholder="搜索知识库、文档…　⌘K"
-        :prefix-icon="Search"
-        clearable
-        @keyup.enter="goGlobalSearch"
-      />
+      <button type="button" class="search-fake" aria-label="全局快找" @click="openPalette">
+        <span class="sf-ico">🔍</span>
+        <span class="sf-text">搜索知识库、文档…</span>
+        <span class="kbd">⌘K</span>
+      </button>
     </div>
+    <CommandPalette :open="paletteOpen" @close="paletteOpen = false" />
 
     <div class="header-right">
       <!-- 通知铃铛 -->
@@ -194,7 +192,6 @@ import {
   Bell,
   Moon,
   Sunny,
-  Search,
   Setting
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
@@ -280,19 +277,20 @@ function goOps() {
   void router.push(`/home/spaces/${sid}/ops`)
 }
 
-// ================= 全局搜索（回车跳检索页；⌘K 快找为批 3 组件） =================
-const globalSearch = ref('')
-function goGlobalSearch() {
-  const q = globalSearch.value.trim()
-  const sid = routeSpaceId.value
-  const kbid = routeKbId.value
-  if (q && sid != null && kbid != null) {
-    // 知识库上下文内：进入 KB 内检索并携带 query 与 kbId
-    void router.push(`/home/spaces/${sid}/search?kbId=${kbid}&q=${encodeURIComponent(q)}`)
-    return
-  }
-  router.push(q ? `/home/search?q=${encodeURIComponent(q)}` : '/home/search')
+// ================= ⌘K 全局快找面板 =================
+const paletteOpen = ref(false)
+
+function openPalette() {
+  paletteOpen.value = true
 }
+
+// 全局键盘流：⌘K / Ctrl+K 开合（组件内自持 ↑↓/↵/esc）
+window.addEventListener('keydown', (e: KeyboardEvent) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    paletteOpen.value = !paletteOpen.value
+  }
+})
 
 // ================= 空间角色（知识运营可见性保持兜底判断） =================
 const spaceIdRef = computed(() => (routeSpaceId.value ?? spaceStore.currentSpace?.id ?? null)) as unknown as Ref<number>
@@ -476,13 +474,33 @@ const handleCommand = async (command: string) => {
   justify-content: center;
 }
 
-.global-search {
-  width: 300px;
-  transition: width 0.2s;
+.search-fake {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: min(380px, 100%);
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-card);
+  border-radius: 18px;
+  padding: 6px 15px;
+  font-size: 13px;
+  color: var(--color-text-faint);
+  cursor: text;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-base);
 }
 
-.global-search:focus-within {
-  width: 380px;
+.search-fake:hover {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-muted);
+}
+
+.search-fake .sf-text {
+  flex: 1;
+  text-align: left;
+}
+
+.search-fake .kbd {
+  flex: none;
 }
 
 /* ==================== Header Right（通知/主题/用户，与左区对称） ==================== */
@@ -653,11 +671,8 @@ const handleCommand = async (command: string) => {
 
 /* ==================== Responsive ==================== */
 @media (max-width: 1100px) {
-  .global-search {
-    width: 220px;
-  }
-  .global-search:focus-within {
-    width: 300px;
+  .search-fake {
+    width: 260px;
   }
 }
 
@@ -668,8 +683,11 @@ const handleCommand = async (command: string) => {
   .user-name {
     display: none;
   }
-  .global-search {
-    width: 160px;
+  .search-fake {
+    width: 170px;
+  }
+  .search-fake .sf-text {
+    display: none;
   }
 }
 

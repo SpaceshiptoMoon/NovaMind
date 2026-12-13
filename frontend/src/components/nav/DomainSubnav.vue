@@ -42,7 +42,8 @@ const routeSpaceId = computed(() => {
   return Number.isFinite(id) && id > 0 ? id : null
 })
 const routeKbId = computed(() => {
-  const raw = route.params.kbId
+  // KB 内检索路由把 kbId 放 query（/spaces/:id/search?kbId=x），params/query 都要认
+  const raw = (route.params.kbId as string | undefined) ?? (route.query.kbId as string | undefined)
   const first = Array.isArray(raw) ? raw[0] : raw
   const id = first == null ? NaN : Number(first)
   return Number.isFinite(id) && id > 0 ? id : null
@@ -99,7 +100,7 @@ const items = computed(() => {
       : []
     return [
       {
-        label: `📚 ${spaceName}（空间范围）`,
+        label: `${spaceName}（空间范围）`,
         to: `/home/spaces/${sid}/knowledge-bases`,
         ctx: true
       },

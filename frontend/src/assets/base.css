@@ -123,28 +123,28 @@
   --blur-input: 4px;
 
   /* File type colors — 中性芯片 + 淡彩：doc=墨色芯片，md/other=墨水蓝族 */
-  --color-file-pdf-bg: var(--color-danger-subtle);
-  --color-file-pdf: var(--color-danger);
-  --color-file-doc-bg: #ededed;
-  --color-file-doc: #2e2e2e;
+  --color-file-pdf-bg: var(--color-bg-hover);
+  --color-file-pdf: var(--color-text-secondary);
+  --color-file-doc-bg: var(--color-bg-hover);
+  --color-file-doc: var(--color-text-secondary);
   --color-file-txt-bg: var(--color-bg-hover);
   --color-file-txt: var(--color-text-muted);
-  --color-file-md-bg: var(--color-primary-subtle);
-  --color-file-md: var(--color-primary);
-  --color-file-xlsx-bg: var(--color-success-subtle);
-  --color-file-xlsx: var(--color-success);
-  --color-file-pptx-bg: var(--color-warning-subtle);
-  --color-file-pptx: var(--color-warning);
-  --color-file-other-bg: var(--color-primary-subtle);
-  --color-file-other: var(--color-primary);
+  --color-file-md-bg: var(--color-bg-hover);
+  --color-file-md: var(--color-text-secondary);
+  --color-file-xlsx-bg: var(--color-bg-hover);
+  --color-file-xlsx: var(--color-text-secondary);
+  --color-file-pptx-bg: var(--color-bg-hover);
+  --color-file-pptx: var(--color-text-secondary);
+  --color-file-other-bg: var(--color-bg-hover);
+  --color-file-other: var(--color-text-secondary);
 
   /* 媒体文件类型（document.ts 徽章用，暗色下反转） */
-  --color-file-image-bg: #fef3c7;
-  --color-file-image: #b45309;
-  --color-file-video-bg: #dbeafe;
-  --color-file-video: #1d4ed8;
-  --color-file-audio-bg: #fce7f3;
-  --color-file-audio: #be185d;
+  --color-file-image-bg: var(--color-bg-hover);
+  --color-file-image: var(--color-text-secondary);
+  --color-file-video-bg: var(--color-bg-hover);
+  --color-file-video: var(--color-text-secondary);
+  --color-file-audio-bg: var(--color-bg-hover);
+  --color-file-audio: var(--color-text-secondary);
 
   /* Layout */
   --header-height: 56px;
@@ -336,12 +336,12 @@ html[data-theme='dark'] {
   --color-info-subtle: rgba(120, 118, 113, 0.2);
 
   /* 媒体文件类型 — 暗色下浅底改透明底、文字提亮 */
-  --color-file-image-bg: rgba(245, 158, 11, 0.15);
-  --color-file-image: #fbbf24;
-  --color-file-video-bg: rgba(59, 130, 246, 0.15);
-  --color-file-video: #60a5fa;
-  --color-file-audio-bg: rgba(236, 72, 153, 0.15);
-  --color-file-audio: #f472b6;
+  --color-file-image-bg: var(--color-bg-hover);
+  --color-file-image: var(--color-text-secondary);
+  --color-file-video-bg: var(--color-bg-hover);
+  --color-file-video: var(--color-text-secondary);
+  --color-file-audio-bg: var(--color-bg-hover);
+  --color-file-audio: var(--color-text-secondary);
 
   /* Chat / 布局浮层 */
   --color-chat-bg: #18181b;

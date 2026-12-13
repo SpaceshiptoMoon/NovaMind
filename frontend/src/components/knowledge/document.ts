@@ -42,7 +42,7 @@ export const taskStatusMap: Record<
 > = {
   0: { text: '待处理', type: 'info' },
   1: { text: '处理中', type: 'warning' },
-  2: { text: '已完成', type: 'success' },
+  2: { text: '已完成', type: 'info' },
   3: { text: '失败', type: 'danger' },
   4: { text: '已取消', type: 'info' },
 }
@@ -54,12 +54,12 @@ export const docStatusMap: Record<
 > = {
   pending: { text: '待处理', type: 'info' },
   processing: { text: '处理中', type: 'warning' },
-  completed: { text: '已完成', type: 'success' },
+  completed: { text: '已完成', type: 'info' },
   failed: { text: '失败', type: 'danger' },
   cancelled: { text: '已取消', type: 'info' },
   '0': { text: '待处理', type: 'info' },
   '1': { text: '处理中', type: 'warning' },
-  '2': { text: '已完成', type: 'success' },
+  '2': { text: '已完成', type: 'info' },
   '3': { text: '失败', type: 'danger' },
   '4': { text: '已取消', type: 'info' },
 }
