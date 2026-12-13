@@ -271,7 +271,7 @@
             </div>
 
             <!-- 高级设置折叠（仅专家模式：权重/Rerank/改写等工程参数不暴露给消费侧） -->
-            <el-collapse v-if="expertMode" v-model="advancedCollapsed" class="params-collapse">
+            <el-collapse v-model="advancedCollapsed" class="params-collapse">
               <el-collapse-item title="高级设置" name="advanced">
                 <!-- 检索参数 -->
                 <div class="advanced-section">
@@ -599,7 +599,8 @@ function stopClip() {
 
 const searching = ref(false)
 const hasSearched = ref(false)
-const advancedCollapsed = ref<string[]>([])
+// 高级参数全部平铺可见（走查反馈：配置不应藏在专家模式里）
+const advancedCollapsed = ref<string[]>(['advanced'])
 const knowledgeBases = ref<KnowledgeBase[]>([])
 const searchModes = ref<SearchMode[]>([])
 const searchResults = ref<SearchResultItem[]>([])
