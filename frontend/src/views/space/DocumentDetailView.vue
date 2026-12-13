@@ -51,8 +51,8 @@
       <!-- 正文预览：默认渲染视图（阅读优先），源码视图供分块检查（走查 P1-5） -->
       <div v-if="document && previewChunks.length" class="content-preview">
         <div class="pv-head">
-          <h3 class="pv-title">📄 正文预览</h3>
-          <span class="pv-meta">{{ totalChunks }} 分块</span>
+          <h3 class="pv-title">正文预览</h3>
+          <span class="pv-meta">预览 {{ previewChunks.length }}/{{ totalChunks }} 分块</span>
           <div class="pv-mode">
             <button
               type="button"
@@ -913,6 +913,10 @@ function maybeAutoExpandTimeline() {
 /* ===== Info Section ===== */
 
 .info-section {
+  /* flex column：order 重排子块（标题/错误 → 属性带 → 预览 → 流程）的前提 */
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
   background: var(--color-bg-card);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-xl);
@@ -924,8 +928,33 @@ function maybeAutoExpandTimeline() {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: var(--space-2);
+  gap: var(--space-3);
   margin-bottom: var(--space-4);
+}
+
+/* 子块视觉分组（零 DOM 移动）：标题/错误 → 属性带 → 正文预览 → 流程。
+   预览与流程自带边框成卡，属性带以浅底色区分，阅读顺序自上而下不打断 */
+.info-section > .info-title-row,
+.info-section > .error-line {
+  order: 0;
+}
+
+.info-section > .meta-grid {
+  order: 1;
+  background: var(--color-bg-hover);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-4);
+}
+
+.info-section > .content-preview {
+  order: 2;
+}
+
+.info-section > .pipeline-timeline-section {
+  order: 3;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-4);
 }
 
 .info-title-row {
