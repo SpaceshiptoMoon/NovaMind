@@ -110,11 +110,17 @@ const KB_SUBNAV_NAMES = new Set(['Documents', 'DocumentDetail', 'DocumentTasks',
 const OPS_SUBNAV_NAMES = new Set([
   'SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth', 'KbEvaluation',
 ])
+// 无 kbId 的检索页（选库态）不渲染面包屑条：范围选择器已承担选库，
+// 只剩孤立返回键 + 单段「知识检索」无信息量（用户确认删除）
+const isBareSearch = computed(
+  () => route.name === 'Search' && !route.query.kbId,
+)
 const showPageCrumb = computed(
   () =>
     (breadcrumbStore.items.length > 0 || !!breadcrumbStore.back) &&
     !KB_SUBNAV_NAMES.has(String(route.name || '')) &&
-    !OPS_SUBNAV_NAMES.has(String(route.name || '')),
+    !OPS_SUBNAV_NAMES.has(String(route.name || '')) &&
+    !isBareSearch.value,
 )
 
 // 子页面极简返回栏的返回目标（按路由名精确判定，不依赖 activeTab 字符串匹配）。
