@@ -96,7 +96,8 @@ const handleLogin = async () => {
       if (data.must_change_password) {
         router.push('/home/change-password?forced=1')
       } else {
-        const redirect = (route.query.redirect as string) || '/'
+        // 登录成功直跳控制台（走查建议：已认证用户不再停留营销落地页）
+        const redirect = (route.query.redirect as string) || '/home/spaces'
         router.push(redirect)
       }
     } catch (error: unknown) {

@@ -117,13 +117,21 @@
  * 有无在「登录/免费开始」与「进入控制台」之间切换入口。
  */
 
-import { ref, computed } from 'vue'
+import { ref, computed, watchEffect } from 'vue'
+import { useRouter } from 'vue-router'
 import { tokenManager } from '@/api'
 import UnicornIcon from '@/components/common/UnicornIcon.vue'
 import NavIcon from '@/components/common/NavIcon.vue'
 
+const router = useRouter()
 const featuresRef = ref<HTMLElement>()
 const hasToken = computed(() => !!tokenManager.getToken())
+
+// 已登录访问落地页：自动替换为控制台（营销页仅对未认证访客展示）。
+// watchEffect 创建即同步执行，router 必须先于其声明
+watchEffect(() => {
+  if (hasToken.value) void router.replace('/home/spaces')
+})
 
 function scrollToTop() {
   window.scrollTo({ top: 0, behavior: 'smooth' })

@@ -37,6 +37,23 @@
         </p>
       </div>
 
+      <!-- 正文预览：分块按序拼接，阅读不再需要逐块展开（走查建议） -->
+      <div v-if="document && previewChunks.length" class="content-preview">
+        <div class="pv-head">
+          <h3 class="pv-title">📄 正文预览</h3>
+          <span class="pv-meta">{{ totalChunks }} 分块</span>
+          <button type="button" class="pv-toggle" @click="previewExpanded = !previewExpanded">
+            {{ previewExpanded ? '收起' : '展开全文' }}
+          </button>
+        </div>
+        <div class="pv-body" :class="{ 'is-collapsed': !previewExpanded }">
+          <div v-for="(c, i) in previewChunks" :key="c.chunk_id" class="pv-chunk">
+            <span class="pv-idx">{{ i + 1 }}</span>
+            <span class="pv-text">{{ cleanChunkText(c.content) }}</span>
+          </div>
+        </div>
+      </div>
+
       <!-- Meta grid：规模/媒体/解析产出统一行内 label 随值，比上标签下值的格子更紧凑扫读 -->
       <div v-if="document" class="meta-grid">
         <div class="meta-item">
@@ -428,7 +445,7 @@
       <!-- 右栏：原文预览（sticky 跟随滚动；关闭后经左栏头部「预览」钮召回） -->
       <div v-if="showOriginalPanel" class="content-sidebar">
         <div class="sidebar-header">
-          <h4>预览与导出</h4>
+          <h4>导出</h4>
           <el-button text size="small" @click="showOriginalPanel = false">
             <el-icon><Close /></el-icon>
           </el-button>
@@ -484,6 +501,7 @@
  */
 
 import { ref, computed, onMounted } from 'vue'
+import { cleanChunkText } from '@/utils/highlight'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useActivityPolling } from '@/composables/useActivityPolling'
@@ -514,6 +532,9 @@ const loadFailed = ref(false)
 const document = ref<DocumentDetail | null>(null)
 const latestTask = ref<DocumentTaskItem | null>(null)
 const chunks = ref<Chunk[]>([])
+/** 正文预览独立分块集（全量一页拉取，与下方分页管理互不干扰） */
+const previewChunks = ref<Chunk[]>([])
+const previewExpanded = ref(true)
 const totalChunks = ref(0)
 const chunkCurrentPage = ref(1)
 const chunkPageSize = ref(10)
@@ -647,7 +668,23 @@ onMounted(async () => {
   }
   fetchDocument()
   fetchLatestTask()
+  // 正文预览懒加载（阅读=首屏一等公民；失败不影响管理视图）
+  void fetchPreviewChunks()
 })
+
+/** 全量拉取分块供正文预览拼接（独立于分页管理列表） */
+async function fetchPreviewChunks() {
+  if (kbId.value === 0) return
+  try {
+    const data = await documentApi.getDocumentChunks(spaceId.value, kbId.value, docId.value, {
+      skip: 0,
+      limit: 500,
+    })
+    previewChunks.value = (data.items || []).slice().sort((a, b) => a.chunk_index - b.chunk_index)
+  } catch {
+    // 预览失败不影响管理视图
+  }
+}
 
 // ===== 视频叙事文档（章节化连贯文档，按需生成） =====
 
@@ -1429,5 +1466,85 @@ function maybeAutoExpandTimeline() {
   .meta-grid {
     grid-template-columns: 1fr;
   }
+}
+.content-preview {
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg, 10px);
+  background: var(--color-bg-card);
+  margin: 14px 0 18px;
+  overflow: hidden;
+}
+
+.pv-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.pv-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.pv-meta {
+  font-size: 11.5px;
+  color: var(--color-text-faint);
+}
+
+.pv-toggle {
+  margin-left: auto;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-card);
+  border-radius: 7px;
+  padding: 3px 11px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.pv-toggle:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.pv-body {
+  padding: 14px 18px;
+  max-height: 560px;
+  overflow-y: auto;
+}
+
+.pv-body.is-collapsed {
+  max-height: 220px;
+}
+
+.pv-chunk {
+  display: flex;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--color-border-light);
+}
+
+.pv-chunk:last-child {
+  border-bottom: none;
+}
+
+.pv-idx {
+  flex: none;
+  font-size: 11px;
+  color: var(--color-text-faint);
+  font-variant-numeric: tabular-nums;
+  padding-top: 2px;
+}
+
+.pv-text {
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--color-text);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>
