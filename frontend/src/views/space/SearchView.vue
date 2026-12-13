@@ -63,7 +63,7 @@
               <div class="results-header">
                 <h3>检索结果</h3>
                 <span class="results-meta">
-                  共 {{ totalResults }} 条 · {{ elapsedMs }}ms
+                  共 {{ totalResults }} 条 · {{ elapsedLabel }}
                   <el-tag v-if="cached" type="success" size="small" effect="plain">缓存</el-tag>
                   <el-tag v-if="modeFallback" type="warning" size="small" effect="plain"
                     >降级: {{ originalMode }}</el-tag
@@ -613,6 +613,12 @@ const scoreUniform = computed(() => {
 })
 const totalResults = ref(0)
 const elapsedMs = ref(0)
+
+/** 耗时展示：秒级一位小数 / 毫秒取整（与全局检索同口径，不裸露浮点） */
+const elapsedLabel = computed(() => {
+  const ms = elapsedMs.value
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
+})
 const cached = ref(false)
 const modeFallback = ref(false)
 const availableLlmModels = ref<string[]>([])

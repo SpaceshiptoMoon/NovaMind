@@ -58,7 +58,7 @@
           <template v-else>{{ seg.text }}</template>
         </template>
       </template>
-      <template v-else>{{ result.content }}</template>
+      <template v-else>{{ cleanChunkText(result.content) }}</template>
     </div>
     <button
       v-if="truncated"
@@ -156,7 +156,7 @@ import { ArrowDown } from '@element-plus/icons-vue'
 import { chunkTypeLabels } from '../document'
 import type { GlobalSearchResultItem } from '@/api/types'
 import { formatDuration } from '@/utils/format'
-import { highlightSegments, queryToTerms } from '@/utils/highlight'
+import { cleanChunkText, highlightSegments, queryToTerms } from '@/utils/highlight'
 
 /** 卡片入参类型：全局结果（含来源扩展字段）为超集，单库结果结构可赋值 */
 type AnyResultItem = GlobalSearchResultItem
@@ -244,7 +244,7 @@ function getScoreClass(score: number): string {
 // ===== 关键词高亮：查询非空时正文切分段渲染 =====
 const segments = computed(() => {
   if (!props.query) return []
-  return highlightSegments(props.result.content, queryToTerms(props.query))
+  return highlightSegments(cleanChunkText(props.result.content), queryToTerms(props.query))
 })
 
 // ===== 截断实测：量自身 content 节点（scrollHeight > clientHeight 即真截断） =====

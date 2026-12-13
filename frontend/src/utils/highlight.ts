@@ -89,3 +89,21 @@ export function highlightSegments(text: string, terms: string[]): HighlightSegme
   if (last < text.length) segments.push({ text: text.slice(last), hit: false })
   return segments.length ? segments : [{ text, hit: false }]
 }
+
+/**
+ * 知识库分块正文的展示级清洗（纯函数，供检索结果预览使用）。
+ *
+ * 分块原文常含内联标记（实体链接 [entity/x|名]、Markdown 强调/标题/链接），
+ * 结果卡是纯文本插值渲染，这些标记会原样裸露——按展示语义剥离：
+ * 实体链接保留可读名，Markdown 强调/链接保留文本，行首标题井号去除。
+ * 只做展示清洗，不改分块原文本身。
+ */
+export function cleanChunkText(text: string): string {
+  return text
+    .replace(/\[entity\/[^\]|]*\|([^\]]*)\]/g, '$1')
+    .replace(/\[\[[^\]|]*\|([^\]]*)\]\]/g, '$1')
+    .replace(/\[\[([^\]|]+)\]\]/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+}
