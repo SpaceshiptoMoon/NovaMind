@@ -2,7 +2,12 @@
   <nav v-if="items.length" class="domain-subnav" aria-label="域内导航">
     <template v-for="it in items" :key="it.label">
       <span v-if="it.divider" class="sub-divider" />
-      <RouterLink v-else :to="it.to" class="sub-item" :class="{ on: it.active }">
+      <RouterLink
+        v-else
+        :to="it.to"
+        class="sub-item"
+        :class="{ on: it.active, ctx: it.ctx }"
+      >
         {{ it.label }}
         <span v-if="it.badge" class="cnt" :class="{ red: it.badgeRed }">{{ it.badge }}</span>
       </RouterLink>
@@ -64,25 +69,40 @@ const items = computed(() => {
   const sid = routeSpaceId.value
   const kbid = routeKbId.value
   if (d === 'kb' && sid && kbid) {
-    // 知识库域 = 配置与维护：文档/任务/解析配置 + 空间设置。
-    // 使用类入口不在此：检索在「检索」域，效果评估在「知识运营」域。
-    const base = `/home/spaces/${sid}/knowledge-bases/${kbid}`
+    // 知识库域 = 配置与维护。首项是上下文坐标「空间 › 知识库」：
+    // 空间段可点回该空间 KB 列表（返回选库），KB 段回文档列表。
+    const kbBase = `/home/spaces/${sid}/knowledge-bases`
+    const spaceName =
+      spaceStore.spaces.find((s) => s.id === sid)?.name || spaceStore.currentSpace?.name || ''
     return [
-      { label: '文档列表', to: `${base}/documents`, active: route.name === 'Documents' || route.name === 'DocumentDetail' },
-      { label: '任务列表', to: `${base}/tasks`, active: route.name === 'DocumentTasks' },
-      // 空间设置不经此条：级联面板空间行 ⚙ 直达
-      { label: '知识库配置', to: `${base}/config`, active: route.name === 'KbConfig' }
+      {
+        label: `📚 ${spaceName} › ${kbName.value || '知识库'}`,
+        to: kbBase,
+        ctx: true
+      },
+      { label: '文档列表', to: `${kbBase}/${kbid}/documents`, active: route.name === 'Documents' || route.name === 'DocumentDetail' },
+      { label: '任务列表', to: `${kbBase}/${kbid}/tasks`, active: route.name === 'DocumentTasks' },
+      { label: '知识库配置', to: `${kbBase}/${kbid}/config`, active: route.name === 'KbConfig' }
     ]
   }
   if (d === 'kb') {
     return [{ label: '知识库列表 —— 从下方选择或新建知识库；⌘/Ctrl+K 全局快找', to: '/home/spaces', active: true }]
   }
   if (d === 'ops' && sid) {
+    // 运营域后端口径是空间级：上下文段如实标注「空间名（空间范围）」，
+    // 当前 KB 有则附效果评估（KB 颗粒度入口）
+    const spaceName =
+      spaceStore.spaces.find((s) => s.id === sid)?.name || spaceStore.currentSpace?.name || ''
     const base = `/home/spaces/${sid}/ops`
     const evalItems = kbid
-      ? [{ label: '效果评估', to: `/home/spaces/${sid}/knowledge-bases/${kbid}/evaluation`, active: route.name === 'KbEvaluation' }]
+      ? [{ label: `效果评估 · ${kbName.value || '当前知识库'}`, to: `/home/spaces/${sid}/knowledge-bases/${kbid}/evaluation`, active: route.name === 'KbEvaluation' }]
       : []
     return [
+      {
+        label: `📚 ${spaceName}（空间范围）`,
+        to: `/home/spaces/${sid}/knowledge-bases`,
+        ctx: true
+      },
       { label: '统一待办', to: base, active: route.name === 'SpaceOpsInbox' },
       { label: '缺口治理', to: `${base}/gaps`, active: route.name === 'SpaceOpsGaps' },
       { label: '建议队列', to: `${base}/queue`, active: route.name === 'SpaceOpsQueue' },
@@ -109,7 +129,6 @@ const items = computed(() => {
 
 const hint = computed(() => {
   if (domain.value === 'search') return '⌘/Ctrl+K 全局快找 · 面板底部可转深度检索'
-  if (domain.value === 'kb' && routeKbId.value) return kbName.value ? `当前知识库：${kbName.value}` : ''
   return ''
 })
 
@@ -193,6 +212,13 @@ onMounted(() => {
 .sub-item:hover {
   color: var(--color-text);
   background: var(--color-bg-hover);
+}
+.sub-item.ctx {
+  color: var(--color-text);
+  font-weight: 600;
+}
+.sub-item.ctx.on {
+  color: var(--color-primary);
 }
 .sub-item.on {
   color: var(--color-primary);

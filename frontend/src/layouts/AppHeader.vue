@@ -259,7 +259,8 @@ function goSearch() {
   const sid = routeSpaceId.value ?? spaceStore.currentSpace?.id ?? null
   const kbid = routeKbId.value
   if (sid != null && kbid != null) {
-    void router.push(`/home/spaces/${sid}/search`)
+    // KB 上下文内：带 kbId 进入该库的检索工作台（颗粒度=知识库）
+    void router.push(`/home/spaces/${sid}/search?kbId=${kbid}`)
     return
   }
   void router.push('/home/search')
@@ -286,8 +287,8 @@ function goGlobalSearch() {
   const sid = routeSpaceId.value
   const kbid = routeKbId.value
   if (q && sid != null && kbid != null) {
-    // 知识库上下文内：进入 KB 内检索并携带 query
-    void router.push(`/home/spaces/${sid}/search?q=${encodeURIComponent(q)}`)
+    // 知识库上下文内：进入 KB 内检索并携带 query 与 kbId
+    void router.push(`/home/spaces/${sid}/search?kbId=${kbid}&q=${encodeURIComponent(q)}`)
     return
   }
   router.push(q ? `/home/search?q=${encodeURIComponent(q)}` : '/home/search')
