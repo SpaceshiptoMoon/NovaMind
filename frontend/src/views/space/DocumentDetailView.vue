@@ -1553,7 +1553,9 @@ function maybeAutoExpandTimeline() {
     flex-direction: column;
   }
 
+  /* 纵向堆叠时属性栏提到流程/分块之前（紧随封面），不沉到折叠区下面（走查实测横在中间） */
   .content-sidebar {
+    order: -1;
     width: 100%;
     /* 纵向堆叠后不再 sticky（会遮住内容尾部） */
     position: static;
