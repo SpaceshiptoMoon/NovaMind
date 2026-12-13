@@ -234,8 +234,8 @@ html[data-theme='dark'] .type-block {
 
 /* ===== 类型页面 ===== */
 .type-block {
-  background: #fff;
-  border: 1px solid #f0f0f0;
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
   border-radius: 8px;
   padding: 16px 20px;
 }
@@ -253,7 +253,7 @@ html[data-theme='dark'] .type-block {
   margin: 0 0 4px;
   font-size: 14px;
   font-weight: 600;
-  color: rgba(0, 0, 0, 0.88);
+  color: var(--color-text);
 }
 
 .block-hint {
@@ -294,9 +294,9 @@ html[data-theme='dark'] .type-block {
 
 .default-tag {
   margin-left: 8px;
-  color: #52c41a;
-  background: #f6ffed;
-  border-color: #b7eb8f;
+  color: var(--color-success);
+  background: var(--color-success-subtle);
+  border-color: transparent;
 }
 
 .mono-text {

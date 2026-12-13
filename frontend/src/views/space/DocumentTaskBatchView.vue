@@ -131,10 +131,10 @@
                           {{ node.label }} {{ node.count }}
                         </span>
                       </div>
-                    </div>
-
-                    <!-- 中部：批次内文档预览 chips（走查 P1-6 空档填充，真实信息） -->
-                    <div v-if="task.items?.length" class="task-item__docs">
+                    <div
+                      v-if="task.items?.length"
+                      class="task-item__docs"
+                    >
                       <span
                         v-for="item in task.items.slice(0, 3)"
                         :key="item.id"
@@ -146,6 +146,7 @@
                       <span v-if="task.total_count > 3" class="task-doc-more">
                         +{{ task.total_count - 3 }}
                       </span>
+                    </div>
                     </div>
 
                     <div class="task-item__side">
@@ -1083,14 +1084,10 @@ onMounted(fetchTasks)
 }
 
 .task-item__docs {
-  flex: 1;
-  min-width: 0;
   display: flex;
   flex-wrap: wrap;
-  align-content: flex-start;
-  align-self: flex-start; /* 与左侧元信息行同高起步，不悬空居中（评审实测） */
   gap: 6px;
-  padding: 4px var(--space-4) 0;
+  padding: 2px 0 0;
 }
 
 .task-doc-chip {
