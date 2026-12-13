@@ -1,7 +1,6 @@
 <template>
   <div class="kb-evaluation-view">
     <div class="kb-layout">
-      <KbSidebar :nav-items="kbNavItems" />
 
       <!-- 右侧内容 -->
       <div class="kb-content">
@@ -1037,7 +1036,6 @@ import {
   RefreshRight,
 } from '@element-plus/icons-vue'
 
-import { KbSidebar, buildKbNavItems } from '@/components/knowledge'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
 import { evaluationApi } from '@/api/knowledge'
@@ -1061,13 +1059,6 @@ const kbId = computed(() => {
   return 0
 })
 
-const kbNavItems = computed(() =>
-  buildKbNavItems({
-    spaceId: spaceId.value,
-    kbId: kbId.value,
-    currentRouteName: route.name,
-  }),
-)
 
 const activeTab = ref('test-sets')
 

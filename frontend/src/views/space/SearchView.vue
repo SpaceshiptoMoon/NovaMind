@@ -1,7 +1,6 @@
 <template>
   <div class="search-view">
     <div class="kb-layout">
-      <KbSidebar :nav-items="kbNavItems" />
 
       <!-- 右侧内容 -->
       <div class="kb-content">
@@ -503,7 +502,7 @@ import { ElMessage } from 'element-plus'
 import { Search, ArrowDown, Collection } from '@element-plus/icons-vue'
 import { knowledgeBaseApi, searchApi, documentApi } from '@/api/knowledge'
 import { trackCitationClick } from '@/api/knowledge/spaceStats'
-import { KbSidebar, buildKbNavItems, SearchAnswerPanel, SearchResultCard } from '@/components/knowledge'
+import { SearchAnswerPanel, SearchResultCard } from '@/components/knowledge'
 import type { KnowledgeBase, SearchMode, SearchResultItem, SearchResponse } from '@/api/types'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { SEARCH_PRESETS, getPreset, type SearchPresetKey } from '@/utils/searchModes'
@@ -512,19 +511,6 @@ const route = useRoute()
 const router = useRouter()
 
 const spaceId = computed(() => Number(route.params.id))
-const currentKbId = computed(() => {
-  const raw = route.query.kbId
-  return Array.isArray(raw) ? raw[0] || '' : raw || ''
-})
-
-const kbNavItems = computed(() =>
-  buildKbNavItems({
-    spaceId: spaceId.value,
-    kbId: currentKbId.value,
-    currentRouteName: route.name,
-  }),
-)
-
 // ===== 三档预设与专家模式 =====
 // 默认三档（语义/混合/AI 问答）映射 9 模式；专家模式直选原始模式 + 高级参数墙。
 // 关闭专家模式时按当前预设档回写（显式降级，不保留专家选择的 question_* 等模式）。

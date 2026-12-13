@@ -1,7 +1,6 @@
 ﻿<template>
   <div class="document-view">
     <div class="kb-layout">
-      <KbSidebar :nav-items="kbNavItems" />
 
       <div class="kb-content">
         <!-- 非法 kbId（地址栏手改/坏链接）空态，替代打出 NaN 请求 -->
@@ -390,8 +389,6 @@ import { documentApi, knowledgeBaseApi } from '@/api/knowledge'
 import { spaceApi } from '@/api/space'
 import type { BatchUploadResponse, Document as DocType, KBStats } from '@/api/types'
 import {
-  KbSidebar,
-  buildKbNavItems,
   fileTypeStyles,
   getFileMaxSize,
   getFileTypeStyle,
@@ -413,13 +410,6 @@ const spaceId = computed(() => Number(route.params.id))
 const kbId = computed(() => Number(route.params.kbId) || 0)
 const kbInvalid = computed(() => kbId.value === 0)
 
-const kbNavItems = computed(() =>
-  buildKbNavItems({
-    spaceId: spaceId.value,
-    kbId: kbId.value,
-    currentRouteName: route.name,
-  }),
-)
 
 const loading = ref(false)
 const uploadLoading = ref(false)

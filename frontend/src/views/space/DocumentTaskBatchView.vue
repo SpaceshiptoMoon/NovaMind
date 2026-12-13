@@ -1,7 +1,6 @@
 <template>
   <div class="document-task-view">
     <div class="kb-layout">
-      <KbSidebar :nav-items="kbNavItems" />
 
       <div class="kb-content">
         <!-- 非法 kbId（地址栏手改/坏链接）空态，替代打出 NaN 请求 -->
@@ -300,7 +299,7 @@ import {
 
 import { documentApi } from '@/api/knowledge'
 import type { DocumentTask, TaskNodeLog } from '@/api/types'
-import { KbSidebar, TaskNodeLogTable, buildKbNavItems, taskStatusMap } from '@/components/knowledge'
+import { TaskNodeLogTable, taskStatusMap } from '@/components/knowledge'
 import Pagination from '@/components/common/Pagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
@@ -321,13 +320,6 @@ const spaceId = computed(() => Number(route.params.id))
 const kbId = computed(() => Number(route.params.kbId) || 0)
 const kbInvalid = computed(() => kbId.value === 0)
 
-const kbNavItems = computed(() =>
-  buildKbNavItems({
-    spaceId: spaceId.value,
-    kbId: kbId.value,
-    currentRouteName: route.name,
-  }),
-)
 
 const currentPageDocumentCount = computed(() =>
   tasks.value.reduce((sum, task) => sum + (task.total_count || 0), 0),
