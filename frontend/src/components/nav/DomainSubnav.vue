@@ -87,7 +87,17 @@ const items = computed(() => {
     ]
   }
   if (d === 'kb') {
-    return [{ label: '知识库列表 —— 从下方选择或新建知识库；⌘/Ctrl+K 全局快找', to: '/home/spaces', active: true }]
+    // KB 列表页本身（有空间上下文时标注当前空间坐标，与页头左上角下拉呼应）
+    const spaceName =
+      spaceStore.spaces.find((s) => s.id === sid)?.name || spaceStore.currentSpace?.name || ''
+    return [
+      {
+        label: spaceName ? `📚 ${spaceName} · 知识库` : '知识库列表',
+        to: '/home/spaces',
+        ctx: true,
+        active: true
+      }
+    ]
   }
   if (d === 'ops' && sid) {
     // 运营域后端口径是空间级：上下文段如实标注「空间名（空间范围）」，

@@ -248,8 +248,10 @@ const domain = computed<'kb' | 'search' | 'ops' | null>(() => {
 
 // ================= 三域跳转 =================
 function goKb() {
-  // 知识库 tab = 选库入口：每次从这里选定空间与知识库（选库落地页）
-  void router.push('/home/spaces')
+  // 知识库 tab = KB 列表页（页头左上角空间下拉选库）：
+  // 已有空间上下文则直达该空间 KB 页，否则推裸路径由壳重定向到最近空间
+  const sid = routeSpaceId.value ?? spaceStore.currentSpace?.id ?? null
+  void router.push(sid != null ? `/home/spaces/${sid}/knowledge-bases` : '/home/spaces')
 }
 
 function goSearch() {

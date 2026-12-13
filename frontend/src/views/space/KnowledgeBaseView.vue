@@ -1,9 +1,25 @@
 <template>
   <div class="knowledge-base-view">
-    <!-- 页头：eyebrow 空间名 + 主标题 + 描述，右上唯一主 CTA（与用户管理/角色管理同范式） -->
+    <!-- 页头：左上角空间下拉（选空间即切本页 KB 网格）+ 主标题 + 描述，右上唯一主 CTA -->
     <div class="page-header">
       <div>
-        <p class="eyebrow">{{ spaceStore.currentSpace?.name || '知识空间' }}</p>
+        <div class="space-picker-slot">
+          <el-select
+            :model-value="spaceId"
+            filterable
+            class="space-select"
+            aria-label="选择知识空间"
+            @change="onSpaceChange"
+          >
+            <el-option v-for="sp in spaceStore.spaces" :key="sp.id" :label="sp.name" :value="sp.id">
+              <span class="sp-opt">
+                <span class="sp-opt-av" :style="{ background: avatarColor(sp.name) }">{{ sp.name.charAt(0) }}</span>
+                <span class="sp-opt-nm">{{ sp.name }}</span>
+                <span class="sp-opt-vis">{{ visibilityText(sp.visibility) }}</span>
+              </span>
+            </el-option>
+          </el-select>
+        </div>
         <h2>知识库</h2>
         <p class="desc">管理空间内的知识库：上传文档、配置解析与检索，或归档不再使用的库</p>
       </div>
@@ -203,9 +219,10 @@
 /**
  * 空间内知识库列表页。
  *
- * 对应路由 /home/spaces/:id/knowledge-bases：页头（空间名 eyebrow）+ 统计卡条
- * （点击筛选活跃/归档）+ 搜索工具行 + 横卡网格。点击卡片进入文档管理，hover 提供
- * 编辑/配置/归档激活/删除操作；新建与空态快捷创建统一走同一弹窗（名称+描述）。
+ * 对应路由 /home/spaces/:id/knowledge-bases：页头左上角为可搜索空间下拉（选空间
+ * 即切本页 KB 网格，路由驱动）+ 统计卡条（点击筛选活跃/归档）+ 搜索工具行 + 横卡
+ * 网格。点击卡片进入文档管理，hover 提供编辑/配置/归档激活/删除操作；新建与空态
+ * 快捷创建统一走同一弹窗（名称+描述）。
  */
 
 import { ref, reactive, computed, onMounted, watch } from 'vue'
@@ -226,12 +243,25 @@ import { useSpaceStore } from '@/stores/space'
 import type { KnowledgeBase } from '@/api/types'
 import type { FormInstance, FormRules } from 'element-plus'
 import EmptyState from '@/components/common/EmptyState.vue'
+import { avatarColor } from '@/components/workbench/avatar'
 
 const route = useRoute()
 const router = useRouter()
 const spaceStore = useSpaceStore()
 
 const spaceId = computed(() => Number(route.params.id))
+
+/** 页头左上角切换空间：replace 到目标空间 KB 列表（router-view key 含 :id，本页自动重挂载重拉） */
+function onSpaceChange(id: number) {
+  if (!Number.isFinite(id) || id === spaceId.value) return
+  router.replace(`/home/spaces/${id}/knowledge-bases`)
+}
+
+/** 空间下拉选项的可见性文案（0-私有 1-团队 2-公开） */
+function visibilityText(v?: number): string {
+  if (v === undefined) return '未知'
+  return ({ 0: '私有', 1: '团队', 2: '公开' } as Record<number, string>)[v] || '未知'
+}
 
 const loading = ref(false)
 const submitLoading = ref(false)
@@ -444,6 +474,12 @@ function goToDocuments(kbId: number) {
 
 onMounted(() => {
   fetchKnowledgeBases()
+  // 空间下拉数据源兜底：正常由 DomainSubnav 预取，深链直进时此处补拉
+  if (!spaceStore.spaces.length) {
+    void spaceStore.fetchSpaces().catch(() => {
+      // 失败时下拉仅显示当前空间
+    })
+  }
   // 侧栏 KB 登记册的「新建知识库」入口经 ?create=1 触发本页弹窗
   if (route.query.create === '1') {
     showCreateDialog()
@@ -483,16 +519,47 @@ watch(
   margin-bottom: var(--space-4);
 }
 
-.eyebrow {
-  margin: 0 0 var(--space-1);
+/* 左上角空间选择：eyebrow 位置的可搜索下拉（选空间即切本页） */
+.space-picker-slot {
+  margin-bottom: var(--space-2);
+}
+
+.space-select {
+  width: 260px;
+}
+
+/* el-option 内容随 popper 传送至 body，但 slot 编译自本组件、携带 scoped 属性，scoped 可命中 */
+.sp-opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sp-opt-av {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
   font-size: 12px;
-  font-weight: var(--weight-semibold);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--color-text-faint);
+  font-weight: 600;
+}
+
+.sp-opt-nm {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sp-opt-vis {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--color-text-faint);
 }
 
 .page-header h2 {
