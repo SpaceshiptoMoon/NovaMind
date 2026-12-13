@@ -47,9 +47,7 @@
  */
 
 import { ref, computed, watchEffect, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
-import { markRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Setting } from '@element-plus/icons-vue'
 
 import { useSpaceStore } from '@/stores/space'
 import { useUserStore } from '@/stores/user'
@@ -118,9 +116,8 @@ const navBack = computed<{ label: string; to: string } | null>(() => {
   return { label: '返回知识库', to: kbBase }
 })
 
-// 面包屑发布到全局顶栏（store 桥接）：所有空间页面统一上移——
-// 空间首页链路短（仅空间名段）+ 附「空间设置」动作；子页面带返回目标。
-// isSpaceHome / 链路 / 返回目标任一变化即整体覆盖
+// 面包屑发布到全局顶栏（store 桥接）：子页面带返回目标；空间首页（KB 列表页）
+// 链路与动作皆空——「空间设置」入口在 KB 页头空间切换器旁，不上顶栏
 watchEffect(() => {
   if (!selectedSpaceId.value) {
     breadcrumbStore.clear()
@@ -130,13 +127,7 @@ watchEffect(() => {
   breadcrumbStore.set(
     crumbItems.value,
     isHome ? null : navBack.value,
-    isHome
-      ? {
-          label: '空间设置',
-          to: `/home/spaces/${selectedSpaceId.value}/settings`,
-          icon: markRaw(Setting),
-        }
-      : null,
+    null,
   )
 })
 

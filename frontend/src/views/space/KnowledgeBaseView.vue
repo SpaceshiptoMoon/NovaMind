@@ -3,24 +3,32 @@
     <!-- 页头：左上角空间切换器（主标题级，选空间即切本页 KB 网格）+ 小节标签，右上主 CTA -->
     <div class="page-header">
       <div class="ph-main">
-        <el-select
-          :model-value="spaceId"
-          filterable
-          class="space-switch"
-          aria-label="选择知识空间"
-          @change="onSpaceChange"
-        >
-          <template #prefix>
-            <span class="sw-av" :style="{ background: avatarColor(currentSpaceName) }">{{ currentSpaceName.charAt(0) || '·' }}</span>
-          </template>
-          <el-option v-for="sp in spaceStore.spaces" :key="sp.id" :label="sp.name" :value="sp.id">
-            <span class="sp-opt">
-              <span class="sp-opt-av" :style="{ background: avatarColor(sp.name) }">{{ sp.name.charAt(0) }}</span>
-              <span class="sp-opt-nm">{{ sp.name }}</span>
-              <span class="sp-opt-vis">{{ visibilityText(sp.visibility) }}</span>
-            </span>
-          </el-option>
-        </el-select>
+        <div class="switch-row">
+          <el-select
+            :model-value="spaceId"
+            filterable
+            class="space-switch"
+            aria-label="选择知识空间"
+            @change="onSpaceChange"
+          >
+            <template #prefix>
+              <span class="sw-av" :style="{ background: avatarColor(currentSpaceName) }">{{ currentSpaceName.charAt(0) || '·' }}</span>
+            </template>
+            <el-option v-for="sp in spaceStore.spaces" :key="sp.id" :label="sp.name" :value="sp.id">
+              <span class="sp-opt">
+                <span class="sp-opt-av" :style="{ background: avatarColor(sp.name) }">{{ sp.name.charAt(0) }}</span>
+                <span class="sp-opt-nm">{{ sp.name }}</span>
+                <span class="sp-opt-vis">{{ visibilityText(sp.visibility) }}</span>
+              </span>
+            </el-option>
+          </el-select>
+          <!-- 空间设置入口贴着空间切换器：设置属于当前选中空间，不再上顶栏 -->
+          <el-tooltip content="空间设置" placement="top">
+            <button type="button" class="sw-cfg" aria-label="空间设置" @click="router.push(`/home/spaces/${spaceId}/settings`)">
+              <el-icon><Setting /></el-icon>
+            </button>
+          </el-tooltip>
+        </div>
         <div class="ph-line">
           <h2 class="ph-title">知识库</h2>
           <p class="desc">管理空间内的知识库：上传文档、配置解析与检索，或归档不再使用的库</p>
@@ -527,6 +535,34 @@ watch(
   margin-bottom: var(--space-4);
 }
 
+/* 切换器 + 空间设置同行；设置入口为 28px 幽灵钮 */
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.sw-cfg {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: none;
+  border-radius: var(--radius-md);
+  color: var(--color-text-faint);
+  cursor: pointer;
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.sw-cfg:hover {
+  color: var(--color-primary);
+  background: var(--color-primary-muted);
+}
+
 /* 左上角空间切换器：主标题级（工作区切换器范式），无框、悬浮显底、头像+大字+caret */
 .ph-main {
   display: flex;
@@ -536,8 +572,12 @@ watch(
 }
 
 .space-switch {
-  margin-left: -6px; /* 视觉对齐下方文本（抵消 wrapper 内边距） */
+  /* flex 行内收缩到内容宽（否则被拉伸、⚙ 设置钮吊远）；placeholder 已改 static
+     占流，max-content 计算正常（wrapper 有 min-width 220 兜底） */
+  flex: none;
+  width: max-content;
   max-width: 100%;
+  margin-left: -6px; /* 视觉对齐下方文本（抵消 wrapper 内边距） */
 }
 
 .space-switch :deep(.el-select__wrapper) {
