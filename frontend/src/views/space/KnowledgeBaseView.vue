@@ -1,27 +1,30 @@
 <template>
   <div class="knowledge-base-view">
-    <!-- 页头：左上角空间下拉（选空间即切本页 KB 网格）+ 主标题 + 描述，右上唯一主 CTA -->
+    <!-- 页头：左上角空间切换器（主标题级，选空间即切本页 KB 网格）+ 小节标签，右上主 CTA -->
     <div class="page-header">
-      <div>
-        <div class="space-picker-slot">
-          <el-select
-            :model-value="spaceId"
-            filterable
-            class="space-select"
-            aria-label="选择知识空间"
-            @change="onSpaceChange"
-          >
-            <el-option v-for="sp in spaceStore.spaces" :key="sp.id" :label="sp.name" :value="sp.id">
-              <span class="sp-opt">
-                <span class="sp-opt-av" :style="{ background: avatarColor(sp.name) }">{{ sp.name.charAt(0) }}</span>
-                <span class="sp-opt-nm">{{ sp.name }}</span>
-                <span class="sp-opt-vis">{{ visibilityText(sp.visibility) }}</span>
-              </span>
-            </el-option>
-          </el-select>
+      <div class="ph-main">
+        <el-select
+          :model-value="spaceId"
+          filterable
+          class="space-switch"
+          aria-label="选择知识空间"
+          @change="onSpaceChange"
+        >
+          <template #prefix>
+            <span class="sw-av" :style="{ background: avatarColor(currentSpaceName) }">{{ currentSpaceName.charAt(0) || '·' }}</span>
+          </template>
+          <el-option v-for="sp in spaceStore.spaces" :key="sp.id" :label="sp.name" :value="sp.id">
+            <span class="sp-opt">
+              <span class="sp-opt-av" :style="{ background: avatarColor(sp.name) }">{{ sp.name.charAt(0) }}</span>
+              <span class="sp-opt-nm">{{ sp.name }}</span>
+              <span class="sp-opt-vis">{{ visibilityText(sp.visibility) }}</span>
+            </span>
+          </el-option>
+        </el-select>
+        <div class="ph-line">
+          <h2 class="ph-title">知识库</h2>
+          <p class="desc">管理空间内的知识库：上传文档、配置解析与检索，或归档不再使用的库</p>
         </div>
-        <h2>知识库</h2>
-        <p class="desc">管理空间内的知识库：上传文档、配置解析与检索，或归档不再使用的库</p>
       </div>
       <div class="header-actions">
         <!-- 搜索上移到页头操作区：开箱即达，不再沉到统计卡下的工具行 -->
@@ -250,6 +253,11 @@ const router = useRouter()
 const spaceStore = useSpaceStore()
 
 const spaceId = computed(() => Number(route.params.id))
+
+/** 切换器头像/标题取当前空间名（spaces 未加载时兜底空串，显示占位符「·」） */
+const currentSpaceName = computed(
+  () => spaceStore.spaces.find((sp) => sp.id === spaceId.value)?.name || '',
+)
 
 /** 页头左上角切换空间：replace 到目标空间 KB 列表（router-view key 含 :id，本页自动重挂载重拉） */
 function onSpaceChange(id: number) {
@@ -519,13 +527,85 @@ watch(
   margin-bottom: var(--space-4);
 }
 
-/* 左上角空间选择：eyebrow 位置的可搜索下拉（选空间即切本页） */
-.space-picker-slot {
-  margin-bottom: var(--space-2);
+/* 左上角空间切换器：主标题级（工作区切换器范式），无框、悬浮显底、头像+大字+caret */
+.ph-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
-.space-select {
-  width: 260px;
+.space-switch {
+  margin-left: -6px; /* 视觉对齐下方文本（抵消 wrapper 内边距） */
+  max-width: 100%;
+}
+
+.space-switch :deep(.el-select__wrapper) {
+  /* trigger 收窄到内容宽（caret 紧贴文字）；EP wrapper 默认 width:100% */
+  width: max-content;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 4px 10px 4px 6px;
+  background: transparent;
+  box-shadow: none;
+  border-radius: var(--radius-lg);
+  transition: background var(--transition-fast);
+}
+
+.space-switch :deep(.el-select__wrapper:hover) {
+  background: var(--color-bg-hover);
+}
+
+.space-switch :deep(.el-select__selection) {
+  gap: 8px;
+  min-width: 0;
+}
+
+/* EP 单选态用 .el-select__placeholder 承载已选文本：默认 absolute+flex:1，
+   会让 wrapper 撑满/文字脱离流（caret 吊远）——收回归位为普通 flex 项 */
+.space-switch :deep(.el-select__placeholder) {
+  position: static;
+  transform: none;
+  flex: none;
+  display: flex;
+  align-items: center;
+  font-size: 20px;
+  font-weight: var(--weight-bold);
+  color: var(--color-text);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.space-switch :deep(.el-select__input) {
+  font-size: 16px;
+}
+
+.space-switch :deep(.el-select__caret) {
+  font-size: 14px;
+  color: var(--color-text-faint);
+}
+
+.sw-av {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* avatarColor 是全站灰阶色板（Neutral Minimal），必须配深字，白字会隐形 */
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: var(--weight-semibold);
+}
+
+/* 小节标签 + 描述合并为一行，让位给切换器 */
+.ph-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding-left: 6px;
 }
 
 /* el-option 内容随 popper 传送至 body，但 slot 编译自本组件、携带 scoped 属性，scoped 可命中 */
@@ -544,7 +624,8 @@ watch(
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  /* 同 sw-av：灰阶底配深字 */
+  color: var(--color-text-secondary);
   font-size: 12px;
   font-weight: 600;
 }
@@ -562,15 +643,17 @@ watch(
   color: var(--color-text-faint);
 }
 
-.page-header h2 {
-  margin: 0 0 var(--space-1);
-  font-size: 22px;
-  font-weight: var(--weight-bold);
+.page-header .ph-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.12em;
+  color: var(--color-text-faint);
 }
 
 .page-header .desc {
   color: var(--color-text-muted);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   margin: 0;
 }
 
