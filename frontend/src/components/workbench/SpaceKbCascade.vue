@@ -42,6 +42,11 @@
               <span class="row-avatar" :style="{ background: avatarColor(s.name) }">{{ s.name.charAt(0) }}</span>
               <span class="row-name">{{ s.name }}</span>
               <span v-if="s.id === currentSpace?.id" class="row-mark">当前</span>
+              <span
+                class="row-cfg"
+                title="空间设置"
+                @click.stop="openSpaceSettings(s)"
+              >⚙</span>
             </button>
             <div v-if="filteredSpaces.length === 0" class="cas-empty">没有匹配的空间</div>
           </div>
@@ -69,6 +74,11 @@
                 <span class="dot" :class="kb.status === 1 ? 'dot-ok' : 'dot-err'" />
                 <span class="row-name">{{ kb.name }}</span>
                 <span class="cnt">{{ kb.document_count }} 文档</span>
+                <span
+                  class="row-cfg"
+                  title="解析配置"
+                  @click.stop="openKbConfig(kb)"
+                >⚙</span>
               </button>
               <div v-if="pickedKbs.length === 0" class="cas-empty">该空间暂无知识库</div>
             </template>
@@ -185,6 +195,19 @@ function pickKb(kb: KnowledgeBase) {
 function openCreate() {
   panelVisible.value = false
   createVisible.value = true
+}
+
+/** 重新配置入口：KB 解析配置 / 空间设置（面板内直达，不改变当前选择） */
+function openKbConfig(kb: KnowledgeBase) {
+  panelVisible.value = false
+  const sid = pickedSpaceId.value ?? space.value?.id
+  if (sid == null) return
+  void router.push(`/home/spaces/${sid}/knowledge-bases/${kb.id}/config`)
+}
+
+function openSpaceSettings(s: Space) {
+  panelVisible.value = false
+  void router.push(`/home/spaces/${s.id}/settings`)
 }
 </script>
 
@@ -337,6 +360,19 @@ function openCreate() {
   color: var(--color-text-faint);
   font-variant-numeric: tabular-nums;
   flex: none;
+}
+.row-cfg {
+  flex: none;
+  font-size: 12px;
+  color: var(--color-text-faint);
+  border-radius: 6px;
+  padding: 2px 5px;
+  cursor: pointer;
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+.row-cfg:hover {
+  color: var(--color-primary);
+  background: var(--color-primary-muted);
 }
 .cas-empty {
   padding: 10px;

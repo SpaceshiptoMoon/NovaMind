@@ -238,13 +238,11 @@ const KB_NAMES = new Set([
   'KnowledgeBases',
   'Documents',
   'KbWiki',
-  'Search',
-  'KbEvaluation',
   'DocumentTasks',
   'KbConfig',
   'DocumentDetail'
 ])
-const OPS_NAMES = new Set(['SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth'])
+const OPS_NAMES = new Set(['SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth', 'KbEvaluation'])
 
 /** 当前域：三域 tab 的高亮依据 */
 const domain = computed<'kb' | 'search' | 'ops' | null>(() => {

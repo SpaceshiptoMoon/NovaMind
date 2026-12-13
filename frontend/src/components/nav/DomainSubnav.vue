@@ -43,8 +43,8 @@ const routeKbId = computed(() => {
   return Number.isFinite(id) && id > 0 ? id : null
 })
 
-const KB_NAMES = new Set(['Documents', 'KbWiki', 'Search', 'KbEvaluation', 'DocumentTasks', 'KbConfig', 'DocumentDetail'])
-const OPS_NAMES = new Set(['SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth'])
+const KB_NAMES = new Set(['Documents', 'DocumentTasks', 'KbConfig', 'DocumentDetail'])
+const OPS_NAMES = new Set(['SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth', 'KbEvaluation'])
 const ADMIN_NAMES = new Set(['ModelConfig', 'ApiKeyManage', 'UserManage', 'RoleManage'])
 
 const domain = computed<'kb' | 'ops' | 'search' | 'admin' | null>(() => {
@@ -64,14 +64,14 @@ const items = computed(() => {
   const sid = routeSpaceId.value
   const kbid = routeKbId.value
   if (d === 'kb' && sid && kbid) {
+    // 知识库域 = 配置与维护：文档/任务/解析配置 + 空间设置。
+    // 使用类入口不在此：检索在「检索」域，效果评估在「知识运营」域。
     const base = `/home/spaces/${sid}/knowledge-bases/${kbid}`
     return [
       { label: '文档列表', to: `${base}/documents`, active: route.name === 'Documents' || route.name === 'DocumentDetail' },
-      { label: 'Wiki', to: `${base}/wiki`, active: route.name === 'KbWiki' },
-      { label: '本库检索', to: `/home/spaces/${sid}/search`, active: route.name === 'Search' },
-      { label: '效果评估', to: `${base}/evaluation`, active: route.name === 'KbEvaluation' },
       { label: '任务列表', to: `${base}/tasks`, active: route.name === 'DocumentTasks' },
-      { label: '解析配置', to: `${base}/config`, active: route.name === 'KbConfig' }
+      { label: '解析配置', to: `${base}/config`, active: route.name === 'KbConfig' },
+      { label: '空间设置', to: `/home/spaces/${sid}/settings`, active: route.name === 'SpaceSettings' }
     ]
   }
   if (d === 'kb') {
@@ -79,11 +79,15 @@ const items = computed(() => {
   }
   if (d === 'ops' && sid) {
     const base = `/home/spaces/${sid}/ops`
+    const evalItems = kbid
+      ? [{ label: '效果评估', to: `/home/spaces/${sid}/knowledge-bases/${kbid}/evaluation`, active: route.name === 'KbEvaluation' }]
+      : []
     return [
       { label: '统一待办', to: base, active: route.name === 'SpaceOpsInbox' },
       { label: '缺口治理', to: `${base}/gaps`, active: route.name === 'SpaceOpsGaps' },
       { label: '建议队列', to: `${base}/queue`, active: route.name === 'SpaceOpsQueue' },
-      { label: '健康报告', to: `${base}/health`, active: route.name === 'SpaceOpsHealth' }
+      { label: '健康报告', to: `${base}/health`, active: route.name === 'SpaceOpsHealth' },
+      ...evalItems
     ]
   }
   if (d === 'search') {
