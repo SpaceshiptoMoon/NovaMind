@@ -240,10 +240,10 @@ const crumbItems = computed(() => {
 const kbNameMap = ref<Record<number, string>>({})
 const currentKbName = ref('')
 
-async function ensureKbName(kbId: number) {
+async function ensureKbName(kbId: number, sid: number) {
   if (kbNameMap.value[kbId]) return
   try {
-    const kb = await knowledgeBaseApi.getKnowledgeBase(selectedSpaceId.value!, kbId)
+    const kb = await knowledgeBaseApi.getKnowledgeBase(sid, kbId)
     kbNameMap.value = { ...kbNameMap.value, [kbId]: kb.name }
   } catch {
     // 拉取失败保留兜底文案
@@ -251,10 +251,12 @@ async function ensureKbName(kbId: number) {
 }
 
 watch(
-  () => route.params.kbId,
-  (kbId) => {
-    if (kbId && selectedSpaceId.value) {
-      ensureKbName(Number(kbId))
+  () => [route.params.kbId, route.params.id] as const,
+  async ([kbId, id]) => {
+    // 空间 id 必须取路由真实值：级联切库时 selectedSpaceId 尚未跟上，
+    // 用它会拼出「旧空间 id + 新 kb id」的 404 请求并误弹报错
+    if (kbId && id) {
+      ensureKbName(Number(kbId), Number(id))
     }
   },
   { immediate: true },

@@ -137,6 +137,7 @@
                   v-for="(result, index) in searchResults"
                   :key="result.chunk_id"
                   :result="result"
+              :score-uniform="scoreUniform"
                   :index="index"
                   :query="searchForm.query"
                   :active-clip-key="playingClipKey"
@@ -616,6 +617,14 @@ const advancedCollapsed = ref<string[]>([])
 const knowledgeBases = ref<KnowledgeBase[]>([])
 const searchModes = ref<SearchMode[]>([])
 const searchResults = ref<SearchResultItem[]>([])
+
+/** 命中分无区分度（融合归一后全部同顶格）时不展示百分比假信号 */
+const scoreUniform = computed(() => {
+  const arr = searchResults.value
+  if (!arr || arr.length < 2) return false
+  const scores = arr.map((r) => r.score)
+  return Math.max(...scores) - Math.min(...scores) < 1e-6
+})
 const totalResults = ref(0)
 const elapsedMs = ref(0)
 const cached = ref(false)

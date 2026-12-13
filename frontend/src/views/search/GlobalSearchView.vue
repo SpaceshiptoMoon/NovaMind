@@ -83,6 +83,7 @@
               :key="`${result.kb_id}-${result.chunk_id}`"
               :result="result"
               :index="index"
+              :score-uniform="scoreUniform"
               :query="lastQuery"
               show-source
               :active-clip-key="playingClipKey"
@@ -123,7 +124,7 @@
  * 结果经共享 SearchResultCard 展示（关键词高亮 + 空间/库来源行）。
  * 支持 ?q= 深链自动执行。
  */
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Search } from '@element-plus/icons-vue'
@@ -163,12 +164,20 @@ const inputRef = ref<{ focus: () => void } | null>(null)
 
 const skippedTooltip = ref('')
 
+/** 命中分无区分度（融合归一后全部同顶格）时不展示百分比假信号 */
+const scoreUniform = computed(() => {
+  const arr = searchResults.value
+  if (!arr || arr.length < 2) return false
+  const scores = arr.map((r) => r.score)
+  return Math.max(...scores) - Math.min(...scores) < 1e-6
+})
+
 /** 耗时展示：秒级取一位小数，毫秒级取整 */
 function formatElapsed(ms: number): string {
   return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
 }
 function buildSkippedTooltip(items: GlobalSearchSkippedKb[]) {
-  const label = (r: string) => (r === 'fan_out_limit' ? '超参与上限' : '检索失败')
+  const label = (r: string) => (r === 'fan_out_limit' ? '超出本次检索的覆盖上限，未参与' : '检索失败，未参与')
   skippedTooltip.value = items
     .slice(0, 6)
     .map((s) => `${s.kb_name}：${label(s.reason)}`)

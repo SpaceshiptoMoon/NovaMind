@@ -150,7 +150,17 @@
           <el-button @click="clearFilters">清除搜索与筛选</el-button>
         </EmptyState>
         <EmptyState
-          v-if="!loading && knowledgeBases.length === 0"
+          v-if="!loading && loadFailed && knowledgeBases.length === 0"
+          variant="default"
+          headline="知识库加载失败"
+          description="网络或服务暂时不可用，请重试"
+        >
+          <button type="button" class="t t-pri" style="margin-top: 12px" @click="fetchKnowledgeBases">
+            重试
+          </button>
+        </EmptyState>
+        <EmptyState
+          v-if="!loading && !loadFailed && knowledgeBases.length === 0"
           variant="default"
           headline="暂无知识库"
           description="创建知识库，上传文档，开始构建你的知识体系"
@@ -228,6 +238,7 @@ const dialogVisible = ref(false)
 const editKbId = ref<number | null>(null)
 const formRef = ref<FormInstance>()
 const knowledgeBases = ref<KnowledgeBase[]>([])
+const loadFailed = ref(false)
 
 // 筛选：''=全部 / 1=活跃 / 2=已归档（与统计卡点击联动）
 type StatusFilter = '' | 1 | 2
@@ -304,11 +315,13 @@ function goConfig(kb: KnowledgeBase) {
 /** 加载空间下知识库列表（含文档数统计与归档状态）。 */
 async function fetchKnowledgeBases() {
   loading.value = true
+  loadFailed.value = false
   try {
     const data = await knowledgeBaseApi.getKnowledgeBases(spaceId.value)
     knowledgeBases.value = data.items || []
   } catch {
-    // 请求失败已由拦截器统一提示（唯一 toast 点）
+    // 失败与「确实没有」区分展示：空态引导创建，失败态给重试
+    loadFailed.value = true
   } finally {
     loading.value = false
   }

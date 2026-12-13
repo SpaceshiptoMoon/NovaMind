@@ -36,7 +36,8 @@
         <span class="result-chunk-pos">分块{{ result.chunk_index + 1 }}</span>
       </template>
       <span class="result-score" :class="getScoreClass(result.score)">
-        {{ (result.score * 100).toFixed(1) }}%
+        <!-- 分数无区分度时（RRF 融合归一后多条同顶格）改显「命中」，避免 100% 假信号 -->
+        {{ scoreUniform ? '命中' : (result.score * 100).toFixed(1) + '%' }}
       </span>
     </div>
     <!-- 来源行：全局检索展示 空间 / 知识库（空间内检索不重复展示） -->
@@ -162,6 +163,8 @@ type AnyResultItem = GlobalSearchResultItem
 
 const props = withDefaults(
   defineProps<{
+    /** 全部命中同顶格分时为 true：分数徽标改显「命中」而非无区分度的 100.0% */
+    scoreUniform?: boolean
     result: AnyResultItem
     /** 序号（1 起展示用，传入 0 起下标） */
     index: number
@@ -176,7 +179,7 @@ const props = withDefaults(
     /** 父级单实例播放状态：是否视频 */
     activeClipIsVideo?: boolean
   }>(),
-  { query: '', showSource: false, activeClipKey: null, activeClipUrl: null, activeClipIsVideo: false },
+  { scoreUniform: false, query: '', showSource: false, activeClipKey: null, activeClipUrl: null, activeClipIsVideo: false },
 )
 
 const emit = defineEmits<{
