@@ -3,7 +3,7 @@
     <!-- 左区：品牌 + 空间›KB 级联选择 + 三域 tab（全部直接操作当前知识库）+
          面包屑（页面发布）+ 页头动作 -->
     <div class="header-left">
-      <button type="button" class="brand-link" @click="router.push('/home')" aria-label="回首页">
+      <button type="button" class="brand-link" @click="router.push('/home/spaces')" aria-label="回知识库列表" title="回知识库列表">
         <UnicornIcon :size="18" />
         <span class="brand-name">NovaMind</span>
       </button>

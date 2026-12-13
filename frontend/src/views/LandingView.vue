@@ -44,7 +44,7 @@
         <p class="section-desc">从文档上传到语义检索，从 Wiki 沉淀到开放接口</p>
 
         <div class="feature-cards">
-          <div class="feature-card feature-card-main">
+          <div class="feature-card">
             <div class="feature-card-icon feature-icon-blue">
               <NavIcon name="spaces" :size="28" />
             </div>
@@ -417,7 +417,7 @@ function scrollToFeatures() {
 
 .feature-cards {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: var(--space-4);
 }
 

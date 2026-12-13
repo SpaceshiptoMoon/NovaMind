@@ -817,10 +817,32 @@ function hasActiveDocuments(): boolean {
   )
 }
 
+// 终态通报（走查 P0-2 深化）：对比前后两轮活跃集合，刚落定终态的文档在
+// 动作附近给反馈；批量落定合并成一条避免 toast 堆叠。
+let lastActiveIds = new Set<number>()
+
 const statusPolling = useActivityPolling({
   task: async () => {
+    const prevActive = lastActiveIds
     await fetchDocuments(false)
-    return hasActiveDocuments()
+    const activeDocs = () =>
+      documents.value.filter(
+        (d) =>
+          d.has_active_task ??
+          ((d.status ?? 0) === DOC_STATUS.PENDING || (d.status ?? 0) === DOC_STATUS.PROCESSING),
+      )
+    const nowActive = activeDocs()
+    lastActiveIds = new Set(nowActive.map((d) => d.id))
+
+    const settled = documents.value.filter((d) => prevActive.has(d.id) && !lastActiveIds.has(d.id))
+    if (settled.length) {
+      const done = settled.filter((d) => (d.status ?? 0) === DOC_STATUS.COMPLETED)
+      const failed = settled.filter((d) => (d.status ?? 0) === DOC_STATUS.FAILED)
+      if (done.length >= 3) ElMessage.success(`${done.length} 篇文档解析完成`)
+      else done.forEach((d) => ElMessage.success(`「${d.filename}」解析完成`))
+      failed.forEach((d) => ElMessage.error(`「${d.filename}」解析失败，可重试`))
+    }
+    return lastActiveIds.size > 0
   },
 })
 
