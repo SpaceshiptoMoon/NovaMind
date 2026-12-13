@@ -171,17 +171,34 @@
 
           <!-- ====== 右侧：检索参数 ====== -->
           <aside class="search-params">
-            <!-- 知识库选择 -->
+            <!-- 检索范围：空间 → 该空间下的知识库（选中即路由切换，URL 驱动重挂载重拉） -->
             <div class="param-section">
-              <label class="param-section-label">知识库</label>
+              <label class="param-section-label">检索范围</label>
               <el-select
-                v-model="searchForm.kb_id"
-                placeholder="选择知识库"
+                v-model="scopeSpaceId"
+                filterable
+                placeholder="选择知识空间"
                 class="param-full-select"
-                @change="handleKbChange"
+                @change="handleScopeSpaceChange"
               >
                 <el-option
-                  v-for="kb in knowledgeBases"
+                  v-for="sp in spaceStore.spaces"
+                  :key="sp.id"
+                  :label="sp.name"
+                  :value="sp.id"
+                />
+              </el-select>
+              <el-select
+                v-model="scopeKbId"
+                filterable
+                placeholder="选择知识库"
+                class="param-full-select"
+                style="margin-top: var(--space-2)"
+                :loading="scopeKbLoading"
+                @change="handleScopeKbChange"
+              >
+                <el-option
+                  v-for="kb in scopeKbs"
                   :key="kb.id"
                   :label="kb.name"
                   :value="kb.id"
@@ -501,6 +518,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Search, ArrowDown, Collection } from '@element-plus/icons-vue'
 import { knowledgeBaseApi, searchApi, documentApi } from '@/api/knowledge'
+import { useSpaceStore } from '@/stores/space'
 import { trackCitationClick } from '@/api/knowledge/spaceStats'
 import { SearchAnswerPanel, SearchResultCard } from '@/components/knowledge'
 import type { KnowledgeBase, SearchMode, SearchResultItem, SearchResponse } from '@/api/types'
@@ -602,6 +620,60 @@ const hasSearched = ref(false)
 // 高级参数全部平铺可见（走查反馈：配置不应藏在专家模式里）
 const advancedCollapsed = ref<string[]>(['advanced'])
 const knowledgeBases = ref<KnowledgeBase[]>([])
+
+// ===== 检索范围：跨空间选库（空间 → 库联动；选中即 replace 路由） =====
+const spaceStore = useSpaceStore()
+const scopeSpaceId = ref<number | null>(Number(route.params.id) || null)
+const scopeKbId = ref<number | null>((route.query.kbId as string) ? Number(route.query.kbId) : null)
+const scopeKbs = ref<KnowledgeBase[]>([])
+const scopeKbLoading = ref(false)
+
+/** 切空间：拉该空间活跃库列表（清空库选择，等用户选库后路由切换） */
+async function handleScopeSpaceChange(sid: number) {
+  scopeKbId.value = null
+  scopeKbs.value = []
+  if (!sid) return
+  scopeKbLoading.value = true
+  try {
+    const data = await knowledgeBaseApi.getKnowledgeBases(sid)
+    scopeKbs.value = (data.items || []).filter(
+      (kb): kb is KnowledgeBase => kb && typeof kb.id !== 'undefined' && kb.status === 1,
+    )
+    // 该空间只有一个库时直接选中，少一步
+    if (scopeKbs.value.length === 1) handleScopeKbChange(scopeKbs.value[0]!.id)
+  } finally {
+    scopeKbLoading.value = false
+  }
+}
+
+/** 选库：replace 路由（router-view key 含 kbId，本页重挂载按新范围重拉） */
+function handleScopeKbChange(kbid: number) {
+  if (!kbid || !scopeSpaceId.value) return
+  void router.replace(`/home/spaces/${scopeSpaceId.value}/search?kbId=${kbid}`)
+}
+
+/** 初始化范围空间下拉数据源 + 与路由同步初始库列表 */
+async function initScope() {
+  if (!spaceStore.spaces.length) {
+    try {
+      await spaceStore.fetchSpaces()
+    } catch {
+      // 失败时下拉仅显示当前空间范围
+    }
+  }
+  const sid = Number(route.params.id) || scopeSpaceId.value
+  if (!sid) return
+  scopeSpaceId.value = sid
+  scopeKbLoading.value = true
+  try {
+    const data = await knowledgeBaseApi.getKnowledgeBases(sid)
+    scopeKbs.value = (data.items || []).filter(
+      (kb): kb is KnowledgeBase => kb && typeof kb.id !== 'undefined' && kb.status === 1,
+    )
+  } finally {
+    scopeKbLoading.value = false
+  }
+}
 const searchModes = ref<SearchMode[]>([])
 const searchResults = ref<SearchResultItem[]>([])
 
@@ -838,6 +910,7 @@ async function handleSearch() {
 
 onMounted(async () => {
   await fetchKnowledgeBases()
+  void initScope()
   // ?q= 深链：门户/顶栏带查询直达时自动执行（等 KB 默认选中就绪）
   const raw = route.query.q
   const q = Array.isArray(raw) ? raw[0] : raw
