@@ -76,7 +76,7 @@
                 <span class="cnt">{{ kb.document_count }} 文档</span>
                 <span
                   class="row-cfg"
-                  title="解析配置"
+                  title="知识库配置"
                   @click.stop="openKbConfig(kb)"
                 >⚙</span>
               </button>

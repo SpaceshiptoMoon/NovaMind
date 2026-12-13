@@ -71,7 +71,7 @@ const items = computed(() => {
       { label: '文档列表', to: `${base}/documents`, active: route.name === 'Documents' || route.name === 'DocumentDetail' },
       { label: '任务列表', to: `${base}/tasks`, active: route.name === 'DocumentTasks' },
       // 空间设置不经此条：级联面板空间行 ⚙ 直达
-      { label: '解析配置', to: `${base}/config`, active: route.name === 'KbConfig' }
+      { label: '知识库配置', to: `${base}/config`, active: route.name === 'KbConfig' }
     ]
   }
   if (d === 'kb') {
