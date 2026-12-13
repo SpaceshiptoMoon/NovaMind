@@ -1204,6 +1204,8 @@ onMounted(async () => {
   color: var(--color-text-muted);
   font-size: 13px;
   font-weight: 600;
+
+  margin-right: var(--space-2);
 }
 
 .status-filter {

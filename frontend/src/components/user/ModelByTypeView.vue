@@ -13,7 +13,7 @@
         @click="selectedType = t"
       >
         {{ MODEL_TYPE_LABELS[t] }}
-        <span v-if="boundCount(t) > 0" class="pill-count">{{ boundCount(t) }}</span>
+        <span class="pill-count">{{ boundCount(t) }}</span>
       </button>
     </div>
 
@@ -56,7 +56,7 @@
         </el-table-column>
         <el-table-column prop="protocol" label="协议" width="130">
           <template #default="{ row }: { row: ModelConfig }">
-            <el-tag size="small" effect="plain">{{ row.protocol }}</el-tag>
+            <el-tag size="small" effect="plain" class="proto-chip">{{ row.protocol }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="归属" min-width="180" show-overflow-tooltip>
@@ -65,7 +65,7 @@
             <el-tag v-else size="small" type="info" effect="plain">经典配置</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="信息" min-width="90">
+        <el-table-column v-if="selectedType === 'embedding'" label="信息" min-width="90">
           <template #default="{ row }: { row: ModelConfig }">
             <span v-if="row.extra_config?.dimension != null" class="mono-text text-muted">
               dim={{ row.extra_config?.dimension }}
@@ -275,11 +275,12 @@ html[data-theme='dark'] .type-block {
   margin-right: var(--space-1);
 }
 
+/* 协议 chip：灰阶描边（评审 P2：antd 硬编码蓝游离于全站墨蓝唯一主色之外） */
 .proto-chip {
   font-size: 12px;
-  color: #1677ff;
-  background: #e6f4ff;
-  border-color: #91caff;
+  color: var(--color-text-secondary);
+  background: var(--color-bg-card);
+  border-color: var(--color-border);
 }
 
 .no-protocol {

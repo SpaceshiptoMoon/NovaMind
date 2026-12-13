@@ -2,10 +2,10 @@
   <div class="sub-section">
     <h4 class="sub-title">文本解析</h4>
     <p class="sub-desc">
-      按文件类型设置解析策略。PDF 支持默认（Python 库纯文字层，电子版快）、
-      DeepDoc（文字层+OCR 融合，扫描件适用，默认）、外部 OCR 与 VLM 转写
-      （逐页图→markdown，版面还原最高，成本随页数线性）；PPT 支持 DeepDoc
-      与 VLM 转写（需环境安装 LibreOffice）；Excel、EPUB 仅支持 DeepDoc。
+      按文件类型设置解析策略。各选项的适用场景与代价见下方说明：
+      PDF 的四种策略差异最大（电子版选默认最快，扫描件选 DeepDoc/外部 OCR，
+      版面还原要求高选 VLM 转写）；PPT 支持 DeepDoc 与 VLM 转写；
+      Excel、EPUB 仅支持 DeepDoc。
     </p>
 
     <el-form :model="configForm" label-width="120px" class="config-form">

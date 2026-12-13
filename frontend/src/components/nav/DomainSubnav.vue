@@ -116,7 +116,8 @@ const items = computed(() => {
   if (d === 'search') {
     return [
       { label: kbid && sid ? `本库检索 · ${kbName.value}` : '跨空间检索', to: kbid && sid ? `/home/spaces/${sid}/search` : '/home/search', active: true },
-      { label: '⌘/Ctrl+K 全局快找', to: '/home/search', active: route.name === 'GlobalSearch', divider: false }
+      // 快捷键提示只留右侧 hint 一处（评审 P2：同屏 ⌘K 字样重复两遍）
+      { label: '全局快找面板', to: '/home/search', active: route.name === 'GlobalSearch', divider: false }
     ]
   }
   if (d === 'admin') {

@@ -103,13 +103,18 @@ watchEffect(() => {
 // 是否处于空间首页（KB 列表）——决定显示完整空间栏还是极简返回栏
 const isSpaceHome = computed(() => !selectedSpaceId.value || route.name === 'KnowledgeBases')
 
-// KB 四子页（文档/详情/任务/配置）的位置锚点已并入 DomainSubnav 左端，
-// 页面面包屑条只服务其余子页面（运营/设置/评估/Wiki）
+// KB 四子页（文档/详情/任务/配置）的位置锚点已并入 DomainSubnav 左端；
+// 运营五页同理——二级条 ctx「空间名（空间范围）」+ 模块 tab 已承载位置与切换，
+// 独立面包屑条只剩孤立返回键（走查 P2 实测观感）。条只服务设置/评估/Wiki 等页面
 const KB_SUBNAV_NAMES = new Set(['Documents', 'DocumentDetail', 'DocumentTasks', 'KbConfig'])
+const OPS_SUBNAV_NAMES = new Set([
+  'SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth', 'KbEvaluation',
+])
 const showPageCrumb = computed(
   () =>
     (breadcrumbStore.items.length > 0 || !!breadcrumbStore.back) &&
-    !KB_SUBNAV_NAMES.has(String(route.name || '')),
+    !KB_SUBNAV_NAMES.has(String(route.name || '')) &&
+    !OPS_SUBNAV_NAMES.has(String(route.name || '')),
 )
 
 // 子页面极简返回栏的返回目标（按路由名精确判定，不依赖 activeTab 字符串匹配）。

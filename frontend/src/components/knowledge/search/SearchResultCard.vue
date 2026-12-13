@@ -29,6 +29,8 @@
       <span v-if="isWikiResult(result)" class="wiki-hit-title">
         {{ strMetaOf(result, 'wiki_title') || 'Wiki 条目' }}
       </span>
+      <!-- 徽标上移卡头：特殊底色的语义进门即见（评审 P2：图例缺失） -->
+      <span v-if="isWikiResult(result)" class="wiki-hit-badge">综合条目</span>
       <template v-else>
         <span class="result-doc">{{
           fileInfoOf(result).filename || `文档 #${result.document_id}`
@@ -88,7 +90,7 @@
     <div class="result-footer">
       <!-- wiki 命中：来源是 LLM 综合条目（带加权说明），非原文档分块 -->
       <template v-if="isWikiResult(result)">
-        <span class="wiki-hit-badge">Wiki 综合条目 · 检索加权中</span>
+        <span class="wiki-hit-badge">综合条目 · 检索加权</span>
         <span class="wiki-hit-open">打开页面</span>
       </template>
       <template v-else>
