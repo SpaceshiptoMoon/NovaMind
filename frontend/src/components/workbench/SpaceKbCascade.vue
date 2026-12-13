@@ -74,11 +74,6 @@
                 <span class="dot" :class="kb.status === 1 ? 'dot-ok' : 'dot-err'" />
                 <span class="row-name">{{ kb.name }}</span>
                 <span class="cnt">{{ kb.document_count }} 文档</span>
-                <span
-                  class="row-cfg"
-                  title="知识库配置"
-                  @click.stop="openKbConfig(kb)"
-                >⚙</span>
               </button>
               <div v-if="pickedKbs.length === 0" class="cas-empty">该空间暂无知识库</div>
             </template>
@@ -194,14 +189,7 @@ function openCreate() {
   createVisible.value = true
 }
 
-/** 重新配置入口：KB 解析配置 / 空间设置（面板内直达，不改变当前选择） */
-function openKbConfig(kb: KnowledgeBase) {
-  panelVisible.value = false
-  const sid = pickedSpaceId.value ?? space.value?.id
-  if (sid == null) return
-  void router.push(`/home/spaces/${sid}/knowledge-bases/${kb.id}/config`)
-}
-
+/** 重新配置入口：空间行 ⚙ 直达空间设置（KB 的「知识库配置」经 KB 列表页二级导航） */
 function openSpaceSettings(s: Space) {
   panelVisible.value = false
   void router.push(`/home/spaces/${s.id}/settings`)
