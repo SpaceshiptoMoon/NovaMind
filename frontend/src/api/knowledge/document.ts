@@ -215,7 +215,7 @@ export const documentApi = {
   getDocumentTasksOverview(
     spaceId: number,
     kbId: number,
-    params?: { skip?: number; limit?: number },
+    params?: { skip?: number; limit?: number; status?: 'failed' | 'active' | 'completed' },
   ) {
     return request.get<DocumentTaskListResponse>(
       `/spaces/${spaceId}/knowledge-bases/${kbId}/document-tasks`,

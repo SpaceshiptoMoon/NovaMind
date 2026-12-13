@@ -22,30 +22,28 @@
             </el-button>
           </div>
 
+          <!-- 统计卡 = 状态筛选器（点击筛选批次），失败 >0 红色警示 -->
           <div class="dashboard-grid">
-            <article class="dashboard-stat dashboard-stat--primary">
-              <span class="dashboard-stat__label">总任务数</span>
-              <strong class="dashboard-stat__value">{{ total }}</strong>
-              <span class="dashboard-stat__note">后端分页总量</span>
-            </article>
-
-            <article class="dashboard-stat">
-              <span class="dashboard-stat__label">当前页任务</span>
-              <strong class="dashboard-stat__value">{{ tasks.length }}</strong>
-              <span class="dashboard-stat__note">本页已加载任务</span>
-            </article>
-
-            <article class="dashboard-stat">
-              <span class="dashboard-stat__label">本页文档数</span>
-              <strong class="dashboard-stat__value">{{ currentPageDocumentCount }}</strong>
-              <span class="dashboard-stat__note">当前页任务包含的文档总数</span>
-            </article>
-
-            <article class="dashboard-stat">
-              <span class="dashboard-stat__label">失败项</span>
-              <strong class="dashboard-stat__value">{{ currentPageFailedCount }}</strong>
-              <span class="dashboard-stat__note">当前页任务中的失败项</span>
-            </article>
+            <button
+              v-for="opt in statusOptions"
+              :key="opt.key"
+              type="button"
+              class="dashboard-stat"
+              :class="[
+                { 'is-active': statusFilter === opt.key, 'is-primary': opt.key === 'all' },
+                { 'is-danger-card': opt.key === 'failed' && (statusCounts.failed ?? 0) > 0 },
+              ]"
+              @click="setStatusFilter(opt.key)"
+            >
+              <span class="dashboard-stat__label">{{ opt.label }}</span>
+              <strong
+                class="dashboard-stat__value"
+                :class="{ 'is-danger-text': opt.key === 'failed' && (statusCounts.failed ?? 0) > 0 }"
+              >
+                {{ statusCounts[opt.key] ?? 0 }}
+              </strong>
+              <span class="dashboard-stat__note">{{ opt.note }}</span>
+            </button>
           </div>
         </section>
 
@@ -245,7 +243,15 @@
                               :show-after="200"
                               popper-class="task-error-tooltip"
                             >
-                              <span class="flow-seg" :class="`flow-seg--${seg.tone}`">
+                              <span
+                                class="flow-seg"
+                                :class="[
+                                  `flow-seg--${seg.tone}`,
+                                  { 'flow-seg--copyable': !!seg.error },
+                                ]"
+                                :title="seg.error ? `${seg.error}（点击复制全文）` : ''"
+                                @click="seg.error && copyFlowError(seg.error)"
+                              >
                                 <span class="flow-seg__icon">{{ seg.icon }}</span>
                                 <span v-if="seg.label" class="flow-seg__label">{{
                                   seg.label
@@ -292,10 +298,12 @@
  */
 
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import {
   RefreshRight,
 } from '@element-plus/icons-vue'
+
+import { ElMessage } from 'element-plus'
 
 import { documentApi } from '@/api/knowledge'
 import type { DocumentTask, TaskNodeLog } from '@/api/types'
@@ -306,6 +314,33 @@ import { useActivityPolling } from '@/composables/useActivityPolling'
 import { formatDate } from '@/utils/format'
 
 const route = useRoute()
+const router = useRouter()
+
+// 状态筛选：''=全部（统计卡点击联动，route ?status= 同步——文档列表「失败 N」
+// 点击直达带预筛选；status_counts 由后端恒返回全量口径做徽标）
+type StatusFilter = '' | 'failed' | 'active' | 'completed'
+const statusFilter = ref<StatusFilter>('')
+const statusCounts = ref<{ all: number; active: number; completed: number; failed: number }>({
+  all: 0, active: 0, completed: 0, failed: 0,
+})
+
+const statusOptions: Array<{ key: StatusFilter; label: string; note: string }> = [
+  { key: 'all', label: '全部任务', note: '知识库内全部批次' },
+  { key: 'active', label: '进行中', note: '含待处理或处理中子项' },
+  { key: 'completed', label: '已完成', note: '子项全部完成' },
+  { key: 'failed', label: '失败', note: '含失败子项的批次' },
+]
+
+function setStatusFilter(next: StatusFilter) {
+  if (statusFilter.value === next) return
+  statusFilter.value = next
+  page.value = 1
+  // route query 同步（replace 不留历史），与深链 ?status=failed 互为来源
+  void router.replace({
+    query: { ...route.query, status: next || undefined },
+  })
+  fetchTasks()
+}
 
 const loading = ref(false)
 const tasks = ref<DocumentTask[]>([])
@@ -320,13 +355,12 @@ const spaceId = computed(() => Number(route.params.id))
 const kbId = computed(() => Number(route.params.kbId) || 0)
 const kbInvalid = computed(() => kbId.value === 0)
 
+// 深链预筛选：文档列表「失败 N」点击带 ?status=failed 进入
+const queryStatus = route.query.status
+if (queryStatus === 'failed' || queryStatus === 'active' || queryStatus === 'completed') {
+  statusFilter.value = queryStatus
+}
 
-const currentPageDocumentCount = computed(() =>
-  tasks.value.reduce((sum, task) => sum + (task.total_count || 0), 0),
-)
-const currentPageFailedCount = computed(() =>
-  tasks.value.reduce((sum, task) => sum + (task.task_summary?.failed ?? 0), 0),
-)
 
 /** 分页拉取批次任务总览；silent=true 为轮询静默刷新，不闪 loading、不重置展开态。 */
 async function fetchTasks(silent = false) {
@@ -336,10 +370,12 @@ async function fetchTasks(silent = false) {
     const data = await documentApi.getDocumentTasksOverview(spaceId.value, kbId.value, {
       skip: (page.value - 1) * pageSize.value,
       limit: pageSize.value,
+      status: statusFilter.value || undefined,
     })
 
     tasks.value = data.items || []
     total.value = data.total || 0
+    if (data.status_counts) statusCounts.value = data.status_counts
     // 任务列表默认全部收起，不自动展开第一个任务（轮询静默刷新时保留用户展开状态）
     if (!silent) expandedTaskIds.value = []
     syncTaskPolling()
@@ -393,6 +429,16 @@ function getTaskDocumentName(
   const filename = pipelineResult?.filename
   if (typeof filename === 'string' && filename) return filename
   return `文档 ${documentId}`
+}
+
+/** 复制流程段错误全文（走查 P0-3：截断文本的完整诊断指引不可达） */
+async function copyFlowError(msg: string) {
+  try {
+    await navigator.clipboard.writeText(msg)
+    ElMessage.success('错误全文已复制')
+  } catch {
+    ElMessage.warning('复制失败，请手动选中复制')
+  }
 }
 
 function getErrorPreview(errorMessage?: string | null) {
@@ -724,6 +770,24 @@ onMounted(fetchTasks)
   border-radius: var(--radius-2xl);
   background: var(--color-bg-card-elevated);
   border: 1px solid var(--color-border-light);
+  /* 统计卡即状态筛选器（button 语义）：hover 提边框、选中描边 */
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.dashboard-stat:hover {
+  border-color: var(--color-border-focus);
+}
+
+.dashboard-stat.is-active {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+/* 失败筛选卡有失败项时红色数字（描边 chip 纪律：色不过底） */
+.dashboard-stat__value.is-danger-text {
+  color: var(--color-danger);
 }
 
 /* 主统计卡走 --color-btn-primary（亮色灰-500、暗色抬高深灰），
@@ -1134,6 +1198,14 @@ onMounted(fetchTasks)
   align-items: center;
   gap: 4px 8px;
   line-height: 1.6;
+}
+
+.flow-seg--copyable {
+  cursor: pointer;
+}
+
+.flow-seg--copyable:hover .flow-seg__err {
+  text-decoration: underline;
 }
 
 .flow-seg {

@@ -876,6 +876,8 @@ export interface DocumentTask {
 export interface DocumentTaskListResponse {
   items: DocumentTask[]
   total: number
+  /** 各筛选口径的批次总数（筛选器徽标用，恒全量口径） */
+  status_counts?: { all: number; active: number; completed: number; failed: number }
 }
 
 export interface DocumentTaskItem {

@@ -34,6 +34,17 @@
           @click="errorExpanded = !errorExpanded"
         >
           {{ errorDisplayText }}
+          <!-- 可发现性提示（走查 P0-3：截断文本点击无反应观感）+ 复制全文入口 -->
+          <span v-if="latestTask.error_message.length > 60" class="error-line__toggle">{{
+            errorExpanded ? '收起 ▴' : '展开全文 ▾'
+          }}</span>
+          <span
+            class="error-line__copy"
+            title="复制完整错误"
+            @click.stop="copyError(latestTask.error_message)"
+          >
+            <el-icon :size="12"><CopyDocument /></el-icon>
+          </span>
         </p>
       </div>
 
@@ -578,6 +589,16 @@ const errorDisplayText = computed(() => {
   return msg.slice(0, 60) + '...'
 })
 
+/** 复制完整错误全文（走查 P0-3：诊断指引不应只藏在 tooltip） */
+async function copyError(msg: string) {
+  try {
+    await navigator.clipboard.writeText(msg)
+    ElMessage.success('错误全文已复制')
+  } catch {
+    ElMessage.warning('复制失败，请手动选中复制')
+  }
+}
+
 /** 解析质量警告明细（engine 层 quality 元数据，截断 50 条由后端保证） */
 const parseQualityWarnings = computed(() => document.value?.quality?.warnings ?? [])
 
@@ -915,6 +936,25 @@ function maybeAutoExpandTimeline() {
 }
 
 /* 失败原因独立一行：不再挤在元信息格子里截断 60px，可展开看全文 */
+.error-line__toggle {
+  margin-left: 6px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.error-line__copy {
+  margin-left: 8px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.error-line__copy:hover {
+  color: var(--color-danger);
+}
+
 .error-line {
   margin: 0;
   padding: var(--space-2) var(--space-3);

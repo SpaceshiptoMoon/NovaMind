@@ -708,6 +708,13 @@ async def get_document_tasks_overview(
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     skip: Annotated[int, Query(ge=0, description="跳过的记录数")] = 0,
     limit: Annotated[int, Query(ge=1, le=100, description="返回的最大记录数")] = 20,
+    status: Annotated[
+        str | None,
+        Query(
+            description="批次内子项状态筛选：failed=含失败子项 / active=含待处理或处理中子项 / completed=全部完成；缺省=全部",
+            pattern="^(failed|active|completed)$",
+        ),
+    ] = None,
     member: SpaceMember = Depends(validate_space_member),
     document_task_service: DocumentTaskService = Depends(get_document_task_service),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
@@ -717,8 +724,8 @@ async def get_document_tasks_overview(
     await validate_kb_access(kb_id, space_id, db)
 
     # 批次概览为只读聚合（实时计数经 overlay 覆盖，无写副作用）
-    total, entries = await document_task_service.list_batch_overview(
-        kb_id=kb_id, skip=skip, limit=limit
+    total, entries, status_counts = await document_task_service.list_batch_overview(
+        kb_id=kb_id, skip=skip, limit=limit, status_filter=status
     )
 
     items: list[DocumentTaskResponse] = []
@@ -742,6 +749,7 @@ async def get_document_tasks_overview(
     return DocumentTaskListResponse(
         items=items,
         total=total,
+        status_counts=status_counts,
     )
 
 

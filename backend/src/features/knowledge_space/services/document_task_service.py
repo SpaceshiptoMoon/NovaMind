@@ -97,6 +97,7 @@ class DocumentTaskService:
         kb_id: int,
         skip: int,
         limit: int,
+        status_filter: str | None = None,
     ) -> tuple:
         """
         获取知识库的文档处理批次概览（含子任务明细）。
@@ -105,15 +106,31 @@ class DocumentTaskService:
         写路径（任务生命周期 5 处 refresh_summary）才是冗余字段的维护者，
         GET 轮询不再对 DB 产生写放大。
 
+        Args:
+            kb_id: 知识库 ID。
+            skip/limit: 分页参数。
+            status_filter: 批次内子项状态筛选（failed/active/completed），
+                None=全部；透传到 repo 的 EXISTS 聚合谓词（批次行 status 列
+                可能滞后，实时口径以子任务聚合为准）。
+
         Returns:
-            (total, entries)：entries 为 [(batch, tasks, overlay), ...]，
+            (total, entries, status_counts)：entries 为 [(batch, tasks, overlay), ...]，
             overlay 是覆盖在批次行之上的实时计数字典（total_count/
-            processed_count/task_summary/status），仅包含有子任务的批次。
+            processed_count/task_summary/status），仅包含有子任务的批次；
+            status_counts 为各筛选口径的批次总数（筛选器徽标用，恒全量口径）。
         """
         batch_repo = DocumentTaskBatchRepository(self.session)
         task_repo = DocumentTaskRepository(self.session)
-        total = await batch_repo.count_by_kb(kb_id=kb_id)
-        batches = await batch_repo.list_by_kb(kb_id=kb_id, skip=skip, limit=limit)
+        total = await batch_repo.count_by_kb(kb_id=kb_id, status_filter=status_filter)
+        status_counts = {
+            "all": await batch_repo.count_by_kb(kb_id=kb_id),
+            "active": await batch_repo.count_by_kb(kb_id=kb_id, status_filter="active"),
+            "completed": await batch_repo.count_by_kb(kb_id=kb_id, status_filter="completed"),
+            "failed": await batch_repo.count_by_kb(kb_id=kb_id, status_filter="failed"),
+        }
+        batches = await batch_repo.list_by_kb(
+            kb_id=kb_id, skip=skip, limit=limit, status_filter=status_filter
+        )
 
         entries: list = []
         for batch in batches:
@@ -140,7 +157,7 @@ class DocumentTaskService:
             }
             entries.append((batch, tasks, overlay))
 
-        return total, entries
+        return total, entries, status_counts
 
     async def list_tasks_by_document(self, document_id: int) -> list:
         """取指定文档的全部处理任务记录（按时间倒序）。

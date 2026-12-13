@@ -75,7 +75,11 @@ class DocumentTaskResponse(BaseModel):
 class DocumentTaskListResponse(BaseModel):
     """批次列表分页响应。"""
     items: list[DocumentTaskResponse] = Field(..., description="任务列表")
-    total: int = Field(..., description="总数")
+    total: int = Field(..., description="当前筛选口径下的批次总数")
+    status_counts: dict[str, int] = Field(
+        default_factory=dict,
+        description="各筛选口径的批次总数（all/active/completed/failed），筛选器徽标用",
+    )
 
 
 class DocumentTaskItemListResponse(BaseModel):

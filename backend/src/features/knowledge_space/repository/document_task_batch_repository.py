@@ -10,7 +10,7 @@ from novamind.features.knowledge_space.models.document_task_batch import (
     DocumentTaskBatch,
 )
 from novamind.shared.utils.time_utils import now_china
-from sqlalchemy import desc, func, select
+from sqlalchemy import and_, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
@@ -103,50 +103,104 @@ class DocumentTaskBatchRepository:
         await self.session.flush()
         return True
 
-    async def list_by_kb(self, kb_id: int, skip: int = 0, limit: int = 50) -> list[DocumentTaskBatch]:
+    async def list_by_kb(
+        self,
+        kb_id: int,
+        skip: int = 0,
+        limit: int = 50,
+        status_filter: str | None = None,
+    ) -> list[DocumentTaskBatch]:
         """分页列出 KB 内至少含一个子任务的批次（按 ID 降序）。
 
         Args:
             kb_id: 知识库 ID。
             skip: 分页偏移量。
             limit: 单页条数上限。
+            status_filter: 批次内子项状态筛选（failed=含失败子项 / active=含
+                待处理或处理中子项 / completed=全部子项已完成且非空）；
+                None 不过滤。批次行的 status 列可能滞后，实时口径以子任务
+                EXISTS 聚合为准——与 overlay 派生状态同源。
 
         Returns:
             按 ID 降序的批次页；空批次被过滤不出现。
         """
+        conditions = [
+            DocumentTaskBatch.kb_id == kb_id,
+            select(func.count(DocumentTask.id))
+            .where(DocumentTask.batch_id == DocumentTaskBatch.id)
+            .scalar_subquery()
+            > 0,
+        ]
+        # where(None) 编译成 WHERE NULL（恒假，count/list 恒空实测坑），None 不挂条件
+        status_clause = self._status_filter_clause(status_filter)
+        if status_clause is not None:
+            conditions.append(status_clause)
         result = await self.session.execute(
             select(DocumentTaskBatch)
-            .where(DocumentTaskBatch.kb_id == kb_id)
-            .where(
-                select(func.count(DocumentTask.id))
-                .where(DocumentTask.batch_id == DocumentTaskBatch.id)
-                .scalar_subquery() > 0
-            )
+            .where(*conditions)
             .order_by(desc(DocumentTaskBatch.id))
             .offset(skip)
             .limit(limit)
         )
         return list(result.scalars().all())
 
-    async def count_by_kb(self, kb_id: int) -> int:
-        """统计 KB 内至少含一个子任务的批次总数。
+    async def count_by_kb(self, kb_id: int, status_filter: str | None = None) -> int:
+        """统计 KB 内至少含一个子任务的批次总数（可按子项状态筛选）。
 
         Args:
             kb_id: 知识库 ID。
+            status_filter: 同 list_by_kb；None 统计全部。
 
         Returns:
             有效批次总数（配对 list_by_kb 做分页 total）。
         """
+        conditions = [
+            DocumentTaskBatch.kb_id == kb_id,
+            select(func.count(DocumentTask.id))
+            .where(DocumentTask.batch_id == DocumentTaskBatch.id)
+            .scalar_subquery()
+            > 0,
+        ]
+        status_clause = self._status_filter_clause(status_filter)
+        if status_clause is not None:
+            conditions.append(status_clause)
         result = await self.session.execute(
-            select(func.count(DocumentTaskBatch.id))
-            .where(DocumentTaskBatch.kb_id == kb_id)
-            .where(
-                select(func.count(DocumentTask.id))
-                .where(DocumentTask.batch_id == DocumentTaskBatch.id)
-                .scalar_subquery() > 0
-            )
+            select(func.count(DocumentTaskBatch.id)).where(*conditions)
         )
         return result.scalar() or 0
+
+    @staticmethod
+    def _status_filter_clause(status_filter: str | None):
+        """批次状态筛选谓词（按子任务状态 EXISTS 聚合，非批次行的滞后列）。
+
+        failed=含失败子项；active=含待处理/处理中子项；completed=非空且
+        全部子项已完成。未知值返回 None（SQLAlchemy 的恒真谓词），失败方向
+        安全：误传值退化为不过滤而非空结果。
+        """
+        from novamind.features.knowledge_space.models.document_task import TaskStatus
+
+        sub_failed = select(DocumentTask.id).where(
+            DocumentTask.batch_id == DocumentTaskBatch.id,
+            DocumentTask.status == int(TaskStatus.FAILED),
+        )
+        sub_active = select(DocumentTask.id).where(
+            DocumentTask.batch_id == DocumentTaskBatch.id,
+            DocumentTask.status.in_([int(TaskStatus.PENDING), int(TaskStatus.PROCESSING)]),
+        )
+        sub_not_completed = select(DocumentTask.id).where(
+            DocumentTask.batch_id == DocumentTaskBatch.id,
+            DocumentTask.status != int(TaskStatus.COMPLETED),
+        )
+        sub_any = select(DocumentTask.id).where(
+            DocumentTask.batch_id == DocumentTaskBatch.id,
+        )
+        if status_filter == "failed":
+            return sub_failed.exists()
+        if status_filter == "active":
+            return sub_active.exists()
+        if status_filter == "completed":
+            return and_(~sub_not_completed.exists(), sub_any.exists())
+        return None
 
     async def refresh_summary(self, batch_id: int) -> DocumentTaskBatch | None:
         """按子任务状态聚合刷新批次计数、汇总与状态机，含终态时间戳写入，flush-only。

@@ -131,6 +131,72 @@ def test_document_task_batch_repository_filters_empty_batches():
     asyncio.run(_run_repository_check())
 
 
+def test_document_task_batch_repository_status_filter():
+    """按批次内子项状态筛选：failed/active/completed 语义与 overlay 派生一致。
+
+    正例：含 FAILED 子项的批次进 failed 筛选、含 PENDING 的进 active；
+    反例：全 COMPLETED 的批次不进 failed/active；误传未知筛选退化为不过滤。
+    """
+    asyncio.run(_run_status_filter_check())
+
+
+async def _run_status_filter_check() -> None:
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await _create_tables(conn)
+
+    Session = async_sessionmaker(engine, expire_on_commit=False)
+
+    async with Session() as session:
+        session.add(
+            Document(
+                id=1, space_id=1, kb_id=1, uploader_id=1,
+                filename="a.txt", file_type="txt", file_size=1, file_hash="a" * 64, storage={},
+            )
+        )
+        # 三个批次：300 含失败、301 含待处理、302 全完成
+        session.add_all(
+            [
+                DocumentTaskBatch(
+                    id=300, space_id=1, kb_id=1, creator_id=1,
+                    action=BatchAction.PROCESS, pipeline_config={}, total_count=1,
+                ),
+                DocumentTaskBatch(
+                    id=301, space_id=1, kb_id=1, creator_id=1,
+                    action=BatchAction.PROCESS, pipeline_config={}, total_count=1,
+                ),
+                DocumentTaskBatch(
+                    id=302, space_id=1, kb_id=1, creator_id=1,
+                    action=BatchAction.PROCESS, pipeline_config={}, total_count=1,
+                ),
+                DocumentTask(id=400, batch_id=300, document_id=1, kb_id=1, space_id=1,
+                             status=TaskStatus.FAILED),
+                DocumentTask(id=401, batch_id=300, document_id=1, kb_id=1, space_id=1,
+                             status=TaskStatus.COMPLETED),
+                DocumentTask(id=402, batch_id=301, document_id=1, kb_id=1, space_id=1,
+                             status=TaskStatus.PENDING),
+                DocumentTask(id=403, batch_id=302, document_id=1, kb_id=1, space_id=1,
+                             status=TaskStatus.COMPLETED),
+            ]
+        )
+        await session.commit()
+
+        repo = DocumentTaskBatchRepository(session)
+
+        async def ids(**kw):
+            return sorted(b.id for b in await repo.list_by_kb(kb_id=1, skip=0, limit=20, **kw))
+
+        assert (await ids(status_filter="failed")) == [300]
+        assert (await ids(status_filter="active")) == [301]
+        assert (await ids(status_filter="completed")) == [302]
+        assert (await ids()) == [300, 301, 302]  # None 不过滤
+        assert (await ids(status_filter="bogus")) == [300, 301, 302]  # 未知值退化不过滤
+        assert await repo.count_by_kb(kb_id=1, status_filter="failed") == 1
+        assert await repo.count_by_kb(kb_id=1) == 3
+
+    await engine.dispose()
+
+
 async def _run_processed_count_check() -> None:
     """refresh_summary 应把 processed_count 写成 completed+failed+cancelled 之和。"""
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")

@@ -41,10 +41,11 @@
             <!-- 与知识库卡片同一套三桶：失败 / 处理中（排队+运行）/ 待处理（未触发+已取消），非零才显示 -->
             <template v-if="kbStats.failed_documents > 0">
               <span class="stats-divider"></span>
-              <div class="stats-item">
+              <!-- 失败桶可点：跳任务列表并预筛选含失败子项的批次（走查 P0-1 反向定位路径） -->
+              <button type="button" class="stats-item stats-item--link" title="查看含失败子项的任务批次" @click="goFailedTasks">
                 <span class="stats-label">失败</span>
                 <strong class="stats-value is-danger">{{ kbStats.failed_documents }}</strong>
-              </div>
+              </button>
             </template>
             <template v-if="activeDocCount > 0">
               <span class="stats-divider"></span>
@@ -404,6 +405,14 @@ import { formatDuration, formatFileSize, formatShortDate } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
+
+/** 失败桶点击：跳任务列表预筛选含失败子项的批次（route query 驱动任务页筛选器） */
+function goFailedTasks() {
+  void router.push({
+    path: `/home/spaces/${spaceId.value}/knowledge-bases/${kbId.value}/tasks`,
+    query: { status: 'failed' },
+  })
+}
 
 const spaceId = computed(() => Number(route.params.id))
 // 非法 kbId（手改地址栏/坏链接 → NaN）兜 0；onMounted 拦截后走空态，不打 NaN 请求
@@ -777,8 +786,22 @@ async function fetchDocuments(showLoading = true) {
     documents.value = data.items || []
     total.value = data.total || 0
     syncStatusPolling()
+    // 统计行与列表同链路刷新（走查 P0-2：上传后「文档 N」与分页器同屏矛盾）
+    void fetchStats()
   } finally {
     if (showLoading) loading.value = false
+  }
+}
+
+/** 拉取 KB 配置/统计（头部统计行数据源），容错：失败保留旧值不炸列表。 */
+async function fetchStats() {
+  try {
+    const kbConfig = await knowledgeBaseApi.getConfig(spaceId.value, kbId.value)
+    kbName.value = kbConfig.name || ''
+    kbStats.value = { ...EMPTY_KB_STATS, ...kbConfig.stats }
+    return kbConfig
+  } catch {
+    return null
   }
 }
 
@@ -961,12 +984,10 @@ onMounted(async () => {
     currentPage.value = queryPage
   }
   await fetchDocuments()
+  const kbConfig = await fetchStats()
   try {
-    const kbConfig = await knowledgeBaseApi.getConfig(spaceId.value, kbId.value)
-    kbName.value = kbConfig.name || ''
-    kbStats.value = { ...EMPTY_KB_STATS, ...kbConfig.stats }
     if (
-      kbConfig.config?.space_type &&
+      kbConfig?.config?.space_type &&
       Array.isArray(kbConfig.config.space_type) &&
       kbConfig.config.space_type.length > 0
     ) {
@@ -975,7 +996,7 @@ onMounted(async () => {
 
     const space = await spaceApi.getSpace(spaceId.value)
     if (
-      !kbConfig.config?.space_type ||
+      !kbConfig?.config?.space_type ||
       !Array.isArray(kbConfig.config.space_type) ||
       kbConfig.config.space_type.length === 0
     ) {
@@ -986,7 +1007,7 @@ onMounted(async () => {
       textDimension: space.config?.embedding?.dimension ?? null,
     }
   } catch {
-    // keep default text
+    // 空间信息拉取失败：保留 KB 配置已取到的默认值
   }
 })
 </script>
@@ -1115,6 +1136,20 @@ onMounted(async () => {
   display: flex;
   align-items: baseline;
   gap: 6px;
+}
+
+/* 失败桶可点：同数值样式 + hover 提示可交互（按钮语义，无默认钮样式残留） */
+.stats-item--link {
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  font: inherit;
+  transition: opacity var(--transition-fast);
+}
+
+.stats-item--link:hover {
+  opacity: 0.75;
 }
 
 .stats-label {
