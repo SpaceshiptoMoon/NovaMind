@@ -133,6 +133,21 @@
                       </div>
                     </div>
 
+                    <!-- 中部：批次内文档预览 chips（走查 P1-6 空档填充，真实信息） -->
+                    <div v-if="task.items?.length" class="task-item__docs">
+                      <span
+                        v-for="item in task.items.slice(0, 3)"
+                        :key="item.id"
+                        class="task-doc-chip"
+                        :class="{ 'is-failed': Number(item.status) === 3 }"
+                      >
+                        {{ getTaskDocumentName(item.document_id, item.pipeline_result, item.document_name) }}
+                      </span>
+                      <span v-if="task.total_count > 3" class="task-doc-more">
+                        +{{ task.total_count - 3 }}
+                      </span>
+                    </div>
+
                     <div class="task-item__side">
                       <div class="task-overview">
                         <span class="task-overview__label">成功率</span>
@@ -1078,6 +1093,41 @@ onMounted(fetchTasks)
 .node-log-wrap {
   padding: 12px 16px;
   background: var(--color-bg-card-elevated);
+}
+
+.task-item__docs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px;
+  padding: 2px var(--space-4);
+}
+
+.task-doc-chip {
+  max-width: 220px;
+  padding: 2px 9px;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-card);
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-doc-chip.is-failed {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.task-doc-more {
+  padding: 2px 9px;
+  font-size: 12px;
+  color: var(--color-text-faint);
+  font-variant-numeric: tabular-nums;
 }
 
 .task-item__side {

@@ -48,20 +48,46 @@
         </p>
       </div>
 
-      <!-- 正文预览：分块按序拼接，阅读不再需要逐块展开（走查建议） -->
+      <!-- 正文预览：默认渲染视图（阅读优先），源码视图供分块检查（走查 P1-5） -->
       <div v-if="document && previewChunks.length" class="content-preview">
         <div class="pv-head">
           <h3 class="pv-title">📄 正文预览</h3>
           <span class="pv-meta">{{ totalChunks }} 分块</span>
+          <div class="pv-mode">
+            <button
+              type="button"
+              class="pv-mode-btn"
+              :class="{ 'is-on': previewMode === 'render' }"
+              @click="previewMode = 'render'"
+            >
+              渲染
+            </button>
+            <button
+              type="button"
+              class="pv-mode-btn"
+              :class="{ 'is-on': previewMode === 'raw' }"
+              @click="previewMode = 'raw'"
+            >
+              源码
+            </button>
+          </div>
           <button type="button" class="pv-toggle" @click="previewExpanded = !previewExpanded">
             {{ previewExpanded ? '收起' : '展开全文' }}
           </button>
         </div>
         <div class="pv-body" :class="{ 'is-collapsed': !previewExpanded }">
-          <div v-for="(c, i) in previewChunks" :key="c.chunk_id" class="pv-chunk">
-            <span class="pv-idx">{{ i + 1 }}</span>
-            <span class="pv-text">{{ cleanChunkText(c.content) }}</span>
-          </div>
+          <!-- 渲染视图：分块原文按序拼接后走站内 Markdown 渲染链（sanitize 内置） -->
+          <MarkdownRenderer
+            v-if="previewMode === 'render'"
+            class="pv-render"
+            :content="previewFullText"
+          />
+          <template v-else>
+            <div v-for="(c, i) in previewChunks" :key="c.chunk_id" class="pv-chunk">
+              <span class="pv-idx">{{ i + 1 }}</span>
+              <span class="pv-text">{{ cleanChunkText(c.content) }}</span>
+            </div>
+          </template>
         </div>
       </div>
 
@@ -515,11 +541,11 @@ import { ref, computed, onMounted } from 'vue'
 import { cleanChunkText } from '@/utils/highlight'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import MarkdownRenderer from '@/components/common/MarkdownRenderer.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
 import { Close, ArrowRight, View, Edit, Plus, CopyDocument } from '@element-plus/icons-vue'
 import { documentApi } from '@/api/knowledge'
 import Pagination from '@/components/common/Pagination.vue'
-import MarkdownRenderer from '@/components/common/MarkdownRenderer.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import DocumentOriginalPreview from '@/components/knowledge/DocumentOriginalPreview.vue'
 import DocumentCompareView from '@/components/knowledge/DocumentCompareView.vue'
@@ -575,6 +601,13 @@ const showCompareDialog = ref(false)
 // 节点级时间线 / 错误全文展开
 const timelineExpanded = ref(false)
 const errorExpanded = ref(false)
+
+/** 正文预览视图：render=Markdown 渲染（默认，阅读优先）/ raw=分块源码（检查用） */
+const previewMode = ref<'render' | 'raw'>('render')
+/** 渲染视图全文：分块原始内容按序拼接（不清洗——渲染需要原始 Markdown 语法） */
+const previewFullText = computed(() =>
+  previewChunks.value.map((c) => c.content || '').join('\n\n'),
+)
 
 // 处理状态失败/处理中时默认展开时间线，便于直接看到卡在哪个节点
 const hasNodeLogs = computed(() => {
@@ -1533,6 +1566,38 @@ function maybeAutoExpandTimeline() {
 .pv-meta {
   font-size: 11.5px;
   color: var(--color-text-faint);
+}
+
+.pv-mode {
+  display: inline-flex;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.pv-mode-btn {
+  border: none;
+  background: var(--color-bg-card);
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.pv-mode-btn + .pv-mode-btn {
+  border-left: 1px solid var(--color-border);
+}
+
+.pv-mode-btn.is-on {
+  background: var(--color-primary-muted);
+  color: var(--color-primary);
+  font-weight: var(--weight-semibold);
+}
+
+.pv-render {
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
 }
 
 .pv-toggle {

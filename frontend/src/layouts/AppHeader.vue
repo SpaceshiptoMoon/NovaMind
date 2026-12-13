@@ -101,8 +101,9 @@
       <!-- 用户菜单：个人级 + 管理收编（模型/密钥/用户/角色/系统设置） -->
       <el-dropdown trigger="click" @command="handleCommand">
         <div class="user-trigger">
+          <!-- 用户头像=灰阶首字（与用户管理表格同一语言）；彩色吉祥物只属品牌 logo 区 -->
           <el-avatar :size="32" class="user-avatar">
-            <UnicornIcon :size="20" />
+            {{ (userStore.user?.username || 'U').charAt(0).toUpperCase() }}
           </el-avatar>
           <span class="user-name">{{ userStore.user?.username || '用户' }}</span>
         </div>
