@@ -72,8 +72,6 @@
   <!-- 正文预览：默认渲染视图（阅读优先），源码视图供分块检查（走查 P1-5） -->
         <div v-if="document && previewChunks.length" class="content-preview">
           <div class="pv-head">
-            <h3 class="pv-title">正文预览</h3>
-            <span class="pv-meta">预览 {{ previewChunks.length }}/{{ totalChunks }} 分块</span>
             <div class="pv-mode">
               <button
                 type="button"
