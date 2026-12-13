@@ -1,25 +1,42 @@
 <template>
   <header class="app-header">
-    <!-- 左区：空间切换器（原侧栏上移，内联 chip 形态）+ 分隔线 + 面包屑 +
-         页头动作（如空间设置）。面包屑链路自 KB 级起——空间名由切换器承载 -->
+    <!-- 左区：品牌 + 空间›KB 级联选择 + 三域 tab（全部直接操作当前知识库）+
+         面包屑（页面发布）+ 页头动作 -->
     <div class="header-left">
       <button type="button" class="brand-link" @click="router.push('/home')" aria-label="回首页">
         <UnicornIcon :size="18" />
         <span class="brand-name">NovaMind</span>
       </button>
-      <SpaceSwitcher variant="header" />
-      <template v-if="currentSpaceId">
-        <div class="header-divider" />
+      <SpaceKbCascade />
+      <div class="header-divider" />
+      <nav class="domain-tabs" aria-label="域导航">
         <button
-          v-if="canSeeOps"
           type="button"
-          class="ops-nav-link"
-          :class="{ 'is-active': route.path === `/home/spaces/${currentSpaceId}/ops` }"
-          @click="router.push(`/home/spaces/${currentSpaceId}/ops`)"
+          class="domain-tab"
+          :class="{ 'is-active': domain === 'kb' }"
+          @click="goKb"
+        >
+          知识库
+        </button>
+        <button
+          type="button"
+          class="domain-tab"
+          :class="{ 'is-active': domain === 'search' }"
+          title="当前知识库内检索；无知识库上下文时为跨空间检索"
+          @click="goSearch"
+        >
+          检索
+        </button>
+        <button
+          type="button"
+          class="domain-tab"
+          :class="{ 'is-active': domain === 'ops' }"
+          :title="opsDisabledReason || '当前知识库的运营看板'"
+          @click="goOps"
         >
           知识运营
         </button>
-      </template>
+      </nav>
       <template v-if="crumbStore.items.length > 0">
         <div class="header-divider" />
         <BreadcrumbNav
@@ -41,23 +58,19 @@
       </button>
     </div>
 
-    <div class="header-right">
-      <!-- 全局检索：回车跳全局检索页（q 透传） -->
+    <!-- 中轴：全局搜索（⌘K 快找面板为批 3 组件，本批保持回车跳检索页） -->
+    <div class="header-center">
       <el-input
         v-model="globalSearch"
         class="global-search"
-        placeholder="全局搜索"
+        placeholder="搜索知识库、文档…　⌘K"
         :prefix-icon="Search"
         clearable
         @keyup.enter="goGlobalSearch"
       />
+    </div>
 
-      <!-- 主题切换 -->
-      <el-icon :size="20" class="theme-toggle" @click="toggleTheme">
-        <Sunny v-if="theme === 'dark'" />
-        <Moon v-else />
-      </el-icon>
-
+    <div class="header-right">
       <!-- 通知铃铛 -->
       <el-popover
         ref="notificationPopoverRef"
@@ -107,6 +120,13 @@
         </div>
       </el-popover>
 
+      <!-- 主题切换 -->
+      <el-icon :size="20" class="theme-toggle" @click="toggleTheme">
+        <Sunny v-if="theme === 'dark'" />
+        <Moon v-else />
+      </el-icon>
+
+      <!-- 用户菜单：个人级 + 管理收编（模型/密钥/用户/角色/系统设置） -->
       <el-dropdown trigger="click" @command="handleCommand">
         <div class="user-trigger">
           <el-avatar :size="32" class="user-avatar">
@@ -120,7 +140,11 @@
               <el-icon><User /></el-icon>
               个人信息
             </el-dropdown-item>
-            <el-dropdown-item command="models">
+            <el-dropdown-item command="notifications">
+              <el-icon><Bell /></el-icon>
+              通知中心
+            </el-dropdown-item>
+            <el-dropdown-item command="models" divided>
               <el-icon><Cpu /></el-icon>
               模型管理
             </el-dropdown-item>
@@ -129,7 +153,7 @@
               API 密钥
             </el-dropdown-item>
             <template v-if="permStore.hasPermission('user.manage')">
-              <el-dropdown-item divided command="admin/users">
+              <el-dropdown-item command="admin/users" divided>
                 <el-icon><User /></el-icon>
                 用户管理
               </el-dropdown-item>
@@ -137,9 +161,13 @@
             <template v-if="permStore.hasPermission('role.manage')">
               <el-dropdown-item command="admin/roles">
                 <el-icon><Cpu /></el-icon>
-                角色管理
+                角色与权限
               </el-dropdown-item>
             </template>
+            <el-dropdown-item command="settings" divided>
+              <el-icon><Setting /></el-icon>
+              系统设置
+            </el-dropdown-item>
             <el-dropdown-item divided command="logout">
               <el-icon><SwitchButton /></el-icon>
               退出登录
@@ -153,16 +181,25 @@
 
 <script setup lang="ts">
 /**
- * 全局顶栏：空间切换器 + 面包屑（页面发布）+ 主题/通知/用户。
- *
- * 品牌与主导航已下沉到 WorkbenchSidebar（登记簿式工作台），系统管理入口
- * 在侧栏系统组；空间切换器自侧栏上移至左区首位（2026-11），全局检索入口
- * 在检索页——顶栏不再内嵌搜索。
+ * 全局顶栏（F 方向）：品牌 + 空间›KB 级联（SpaceKbCascade，唯一上下文选择器）
+ * + 三域 tab（知识库/检索/知识运营，全部直接作用于当前知识库）+ 页面面包屑
+ * （breadcrumbStore）+ 搜索/通知/主题/用户。管理类入口收编进用户菜单——
+ * 顶栏不再出现非知识库颗粒度的跳转。
  */
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
-import { User, SwitchButton, Cpu, Key, Bell, Moon, Sunny, Search } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  User,
+  SwitchButton,
+  Cpu,
+  Key,
+  Bell,
+  Moon,
+  Sunny,
+  Search,
+  Setting
+} from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { useSpaceStore } from '@/stores/space'
 import { usePermissionStore } from '@/stores/permission'
@@ -173,39 +210,116 @@ import { formatRelativeTime } from '@/utils/format'
 import type { Notification } from '@/api/types'
 import UnicornIcon from '@/components/common/UnicornIcon.vue'
 import BreadcrumbNav from '@/components/common/BreadcrumbNav.vue'
-import SpaceSwitcher from '@/components/workbench/SpaceSwitcher.vue'
+import SpaceKbCascade from '@/components/workbench/SpaceKbCascade.vue'
 import { useTheme } from '@/composables/useTheme'
 
 const router = useRouter()
 const route = useRoute()
-
-// 全局检索：回车跳全局检索页（q 透传）
-const globalSearch = ref('')
-function goGlobalSearch() {
-  const q = globalSearch.value.trim()
-  router.push(q ? `/home/search?q=${encodeURIComponent(q)}` : '/home/search')
-}
 const spaceStore = useSpaceStore()
 const permStore = usePermissionStore()
-
-const currentSpaceId = computed(() => spaceStore.currentSpace?.id ?? null)
-const spaceIdRef = computed(() => currentSpaceId.value) as unknown as Ref<number>
-const { isSpaceAdmin } = useMySpaceRole(spaceIdRef)
-const canSeeOps = computed(() => permStore.isAdmin || isSpaceAdmin.value)
 const userStore = useUserStore()
 const { theme, toggleTheme } = useTheme()
 
-// ==================== 面包屑位 ====================
+// ================= 路由上下文 =================
+const routeSpaceId = computed(() => {
+  const raw = route.params.id
+  const first = Array.isArray(raw) ? raw[0] : raw
+  const id = first == null ? NaN : Number(first)
+  return Number.isFinite(id) && id > 0 ? id : null
+})
+const routeKbId = computed(() => {
+  const raw = route.params.kbId
+  const first = Array.isArray(raw) ? raw[0] : raw
+  const id = first == null ? NaN : Number(first)
+  return Number.isFinite(id) && id > 0 ? id : null
+})
+
+const KB_NAMES = new Set([
+  'KnowledgeBases',
+  'Documents',
+  'KbWiki',
+  'Search',
+  'KbEvaluation',
+  'DocumentTasks',
+  'KbConfig',
+  'DocumentDetail'
+])
+const OPS_NAMES = new Set(['SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth'])
+
+/** 当前域：三域 tab 的高亮依据 */
+const domain = computed<'kb' | 'search' | 'ops' | null>(() => {
+  const n = String(route.name || '')
+  if (n === 'GlobalSearch' || n === 'Search') return 'search'
+  if (OPS_NAMES.has(n)) return 'ops'
+  if (KB_NAMES.has(n)) return 'kb'
+  return null
+})
+
+// ================= 三域跳转 =================
+function goKb() {
+  const sid = routeSpaceId.value ?? spaceStore.currentSpace?.id ?? null
+  const kbid = routeKbId.value
+  if (sid != null && kbid != null) {
+    void router.push(`/home/spaces/${sid}/knowledge-bases/${kbid}/documents`)
+    return
+  }
+  void router.push('/home/spaces')
+}
+
+function goSearch() {
+  const sid = routeSpaceId.value ?? spaceStore.currentSpace?.id ?? null
+  const kbid = routeKbId.value
+  if (sid != null && kbid != null) {
+    void router.push(`/home/spaces/${sid}/search`)
+    return
+  }
+  void router.push('/home/search')
+}
+
+const opsDisabledReason = computed(() =>
+  spaceStore.currentSpace || routeSpaceId.value ? '当前知识库的运营看板' : '先创建或选择一个空间',
+)
+
+function goOps() {
+  const sid =
+    routeSpaceId.value ?? spaceStore.currentSpace?.id ?? spaceStore.getLastSpaceId(userStore.getUserIdFromToken()) ?? null
+  if (sid == null) {
+    ElMessage.warning(opsDisabledReason.value)
+    return
+  }
+  void router.push(`/home/spaces/${sid}/ops`)
+}
+
+// ================= 全局搜索（回车跳检索页；⌘K 快找为批 3 组件） =================
+const globalSearch = ref('')
+function goGlobalSearch() {
+  const q = globalSearch.value.trim()
+  const sid = routeSpaceId.value
+  const kbid = routeKbId.value
+  if (q && sid != null && kbid != null) {
+    // 知识库上下文内：进入 KB 内检索并携带 query
+    void router.push(`/home/spaces/${sid}/search?q=${encodeURIComponent(q)}`)
+    return
+  }
+  router.push(q ? `/home/search?q=${encodeURIComponent(q)}` : '/home/search')
+}
+
+// ================= 空间角色（知识运营可见性保持兜底判断） =================
+const spaceIdRef = computed(() => (routeSpaceId.value ?? spaceStore.currentSpace?.id ?? null)) as unknown as Ref<number>
+const { isSpaceAdmin } = useMySpaceRole(spaceIdRef)
+// tab 常驻（F 方向），角色仅用于运营页内的操作门控
+void isSpaceAdmin
+
+// ================= 面包屑位 =================
 const crumbStore = useBreadcrumbStore()
 
 function handleCrumbBack() {
   if (crumbStore.back) void router.push(crumbStore.back.to)
 }
 
-// ==================== 通知相关（经 notifStore：WS 实时 + 30s 轮询兜底） ====================
+// ================= 通知相关（WS 实时 + 30s 轮询兜底） =================
 const notifStore = useNotificationStore()
 
-// 点击「查看全部」跳转后须显式收起面板：目标页已是通知列表，弹层停留只会双份并存
 const notificationPopoverRef = ref<{ hide: () => void } | null>(null)
 
 function handleViewAll() {
@@ -213,7 +327,6 @@ function handleViewAll() {
   router.push('/home/notifications')
 }
 
-// 登录态驱动：登录后初始化订阅与轮询，登出后清理
 watch(
   () => userStore.isLoggedIn,
   (loggedIn) => {
@@ -236,56 +349,48 @@ function handleNotificationClick(n: Notification) {
 }
 
 const handleCommand = async (command: string) => {
-  if (command === 'profile') {
-    router.push('/home/profile')
-    return
-  }
-  if (command === 'models') {
-    router.push('/home/settings/models')
-    return
-  }
-  if (command === 'api-keys') {
-    router.push('/home/settings/api-keys')
-    return
-  }
-  if (command === 'admin/users') {
-    router.push('/home/admin/users')
-    return
-  }
-  if (command === 'admin/roles') {
-    router.push('/home/admin/roles')
-    return
+  const routes: Record<string, string> = {
+    profile: '/home/profile',
+    notifications: '/home/notifications',
+    models: '/home/settings/models',
+    'api-keys': '/home/settings/api-keys',
+    'admin/users': '/home/admin/users',
+    'admin/roles': '/home/admin/roles',
+    settings: '/home/profile'
   }
   if (command === 'logout') {
     try {
       await ElMessageBox.confirm('确定要退出登录吗？', '提示', {
         confirmButtonText: '确定',
         cancelButtonText: '取消',
-        type: 'warning',
+        type: 'warning'
       })
     } catch {
       return // 用户取消
     }
     userStore.logout()
-    // push 与确认分离：导航竞争导致的 reject 不能被「用户取消」分支吞掉
-    // （曾复现 push 被吞后停留已登出页面）；replace 兜底硬跳转保底
+    // push 与确认分离：导航竞争导致的 reject 不能被「用户取消」分支吞掉；
+    // replace 兜底硬跳转保底
     try {
       await router.replace('/login')
     } catch {
       window.location.replace('/login')
     }
+    return
   }
+  const to = routes[command]
+  if (to) void router.push(to)
 }
 </script>
 
 <style scoped>
 .app-header {
   height: var(--header-height);
-  /* 左列面包屑（页面发布）+ 右列全局操作，空面包屑时右列仍靠右 */
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 0 var(--space-6);
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0 var(--space-5, 20px);
   /* 顶栏磨砂玻璃（悬浮于内容之上，滚动时透出下方内容） */
   background: var(--glass-bg-strong);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.35);
@@ -297,42 +402,48 @@ const handleCommand = async (command: string) => {
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .app-header { background: var(--color-bg-card); }
+  .app-header {
+    background: var(--color-bg-card);
+  }
 }
 
-/* ==================== Header Left（左区：切换器 + 面包屑列） ==================== */
+/* ==================== Header Left（品牌 + 级联 + 域 tab + 面包屑） ==================== */
 .header-left {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   flex: 1;
   min-width: 0;
-  /* 窄屏放不下时整体截断（crumb-item 自带 ellipsis） */
   overflow: hidden;
 }
 
-/* 切换器与面包屑之间的细分隔线 */
-.ops-nav-link {
+.domain-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.domain-tab {
   border: none;
-  background: transparent;
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 14px;
-  /* 主题 token：原 rgba(0,0,0,.65) 在暗色玻璃底上对比 1.1:1 不可读 */
+  background: none;
+  font-size: 13.5px;
+  padding: 6px 13px;
+  border-radius: 8px;
   color: var(--color-text-secondary);
   cursor: pointer;
-  transition: color 0.2s, background 0.2s;
+  transition: color var(--transition-fast), background var(--transition-fast);
+  white-space: nowrap;
 }
 
-.ops-nav-link:hover {
-  color: var(--color-primary);
+.domain-tab:hover {
+  color: var(--color-text);
   background: var(--color-primary-muted);
 }
 
-.ops-nav-link.is-active {
+.domain-tab.is-active {
   color: var(--color-primary);
   background: var(--color-primary-muted);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .header-divider {
@@ -343,7 +454,7 @@ const handleCommand = async (command: string) => {
   margin: 0 var(--space-1);
 }
 
-/* 面包屑尾随动作（如空间设置）：28px 圆形操作位，与 crumb-back 同形态 */
+/* 面包屑尾随动作（如空间设置）：28px 圆形操作位 */
 .crumb-action {
   display: inline-flex;
   align-items: center;
@@ -368,14 +479,30 @@ const handleCommand = async (command: string) => {
   box-shadow: var(--shadow-xs);
 }
 
-/* ==================== Header Right（右列） ==================== */
+/* ==================== Header Center（全局搜索，中轴） ==================== */
+.header-center {
+  flex: none;
+  display: flex;
+  justify-content: center;
+}
+
+.global-search {
+  width: 300px;
+  transition: width 0.2s;
+}
+
+.global-search:focus-within {
+  width: 380px;
+}
+
+/* ==================== Header Right（通知/主题/用户，与左区对称） ==================== */
 .header-right {
+  flex: 1;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);
-  /* 顶栏右侧操作键统一 hover 浮起阴影（就近定义便于整体调档） */
   --header-hover-shadow: 0 2px 8px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
@@ -383,7 +510,6 @@ const handleCommand = async (command: string) => {
 .theme-toggle {
   color: var(--color-text-secondary);
   cursor: pointer;
-  /* 与折叠按钮/铃铛同规格 32px 圆形操作位 */
   width: 32px;
   height: 32px;
   border-radius: var(--radius-full);
@@ -536,13 +662,24 @@ const handleCommand = async (command: string) => {
 }
 
 /* ==================== Responsive ==================== */
+@media (max-width: 1100px) {
+  .global-search {
+    width: 220px;
+  }
+  .global-search:focus-within {
+    width: 300px;
+  }
+}
+
 @media (max-width: 768px) {
   .app-header {
     padding: 0 var(--space-3);
   }
-
   .user-name {
     display: none;
+  }
+  .global-search {
+    width: 160px;
   }
 }
 
@@ -552,6 +689,7 @@ const handleCommand = async (command: string) => {
     padding: 0 var(--space-2);
   }
 }
+
 .brand-link {
   display: inline-flex;
   align-items: center;
@@ -561,7 +699,6 @@ const handleCommand = async (command: string) => {
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 6px;
-  /* 主题 token：原 rgba(0,0,0,.88) 暗色下 1.05:1 不可读 */
   color: var(--color-text);
 }
 
@@ -573,14 +710,4 @@ const handleCommand = async (command: string) => {
   font-size: 16px;
   font-weight: 600;
 }
-
-.global-search {
-  width: 180px;
-  transition: width 0.2s;
-}
-
-.global-search:focus-within {
-  width: 240px;
-}
-
 </style>
