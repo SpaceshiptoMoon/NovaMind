@@ -25,56 +25,57 @@
         </div>
 
         <!-- 继续上次：最近空间的首个知识库，一键回工作台 -->
-        <button v-if="lastResume" type="button" class="resume-row" @click="enterKb(lastResume.space.id, lastResume.kb)">
+        <button v-if="lastResume" type="button" class="resume-row" @click="enterSpace(lastResume.space.id)">
           <span class="resume-label">继续上次</span>
-          <span class="resume-name">{{ lastResume.space.name }} › {{ lastResume.kb.name }}</span>
+          <span class="resume-name">{{ lastResume.space.name }}</span>
           <span class="resume-arrow">→</span>
         </button>
 
-        <div class="picker-toolbar">
-          <div class="picker-search"><input v-model="searchKw" placeholder="搜索空间或知识库名称" /></div>
-          <button type="button" class="pk-all-toggle" @click="toggleAllGroups">
-            {{ allGroupsOpen ? '全部收起' : '全部展开' }}
-          </button>
+        <!-- 空间选择：可搜索下拉（空间折叠为一个选择器，不占页面） -->
+        <div class="space-select-row">
+          <span class="ssr-label">知识空间</span>
+          <el-select
+            v-model="pickerSpaceId"
+            filterable
+            clearable
+            placeholder="搜索并选择知识空间"
+            class="ssr-select"
+            @change="onPickerSpaceChange"
+          >
+            <el-option v-for="sp in spaceOptions" :key="sp.id" :label="sp.name" :value="sp.id">
+              <span class="ssr-opt">
+                <span class="ssr-opt-av" :style="{ background: avatarColor(sp.name) }">{{ sp.name.charAt(0) }}</span>
+                <span class="ssr-opt-nm">{{ sp.name }}</span>
+                <span class="ssr-opt-vis">{{ visibilityText(sp.visibility) }}</span>
+              </span>
+            </el-option>
+          </el-select>
         </div>
 
-        <div v-if="kbLoading" class="pk-loading">正在加载知识库…</div>
-
-        <template v-else>
-          <section
-            v-for="g in filteredGroups"
-            :key="g.space.id"
-            class="pk-group"
-            :class="{ 'is-open': isGroupOpen(g) }"
-          >
-            <div class="pk-group-head" @click="toggleGroup(g.space.id)">
-              <span class="card-avatar" :style="{ background: avatarColor(g.space.name) }">{{ g.space.name.charAt(0) }}</span>
-              <span class="pk-gname">{{ g.space.name }}</span>
-              <span class="pk-gmeta">{{ visibilityText(g.space.visibility) }} · {{ g.kbs.length }} 个知识库</span>
-              <span class="gapfill"></span>
-              <button type="button" class="t" title="空间设置" @click.stop="router.push(`/home/spaces/${g.space.id}/settings`)">⚙ 空间设置</button>
-              <button type="button" class="t" title="进入该空间新建知识库" @click.stop="enterSpace(g.space.id)">＋ 新建知识库</button>
-              <span class="pk-chev">▾</span>
-            </div>
-            <div v-show="isGroupOpen(g)" class="pk-kbs">
-              <button
-                v-for="kb in g.kbs"
-                :key="kb.id"
-                type="button"
-                class="pk-kb"
-                :title="kb.config?.description || ''"
-                @click="enterKb(g.space.id, kb)"
-              >
-                <span class="pk-dot" :class="kb.status === 1 ? 'is-ok' : 'is-archived'"></span>
-                <span class="pk-kbname">{{ kb.name }}</span>
-                <span v-if="kb.document_count" class="pk-kbmeta">{{ kb.document_count }} 文档</span>
-                <span class="pk-cfg" title="知识库配置" @click.stop="router.push(`/home/spaces/${g.space.id}/knowledge-bases/${kb.id}/config`)">⚙</span>
-              </button>
-              <button v-if="g.kbs.length === 0" type="button" class="pk-kb new" @click="enterSpace(g.space.id)">＋ 新建知识库</button>
-            </div>
-          </section>
-          <div v-if="filteredGroups.length === 0" class="pk-nomatch">没有匹配的空间或知识库</div>
-        </template>
+        <!-- 该空间的知识库卡片平摊（点卡进工作台，⚙ 配置直达） -->
+        <div v-if="pickerSpaceId" class="kb-flat">
+          <div class="kb-flat-head">
+            <span class="kb-flat-title">{{ pickerSpaceName }}</span>
+            <span class="kb-flat-sub">{{ pickerKbs.length }} 个知识库</span>
+            <button type="button" class="t" @click="enterSpace(pickerSpaceId)">⚙ 空间设置</button>
+          </div>
+          <div v-loading="kbLoading" class="kb-flat-grid">
+            <button
+              v-for="kb in pickerKbs"
+              :key="kb.id"
+              type="button"
+              class="pk-kb"
+              :title="kb.config?.description || ''"
+              @click="enterKb(pickerSpaceId, kb)"
+            >
+              <span class="pk-dot" :class="kb.status === 1 ? 'is-ok' : 'is-archived'"></span>
+              <span class="pk-kbname">{{ kb.name }}</span>
+              <span v-if="kb.stats?.document_count" class="pk-kbmeta">{{ kb.stats.document_count }} 文档</span>
+              <span class="pk-cfg" title="知识库配置" @click.stop="router.push(`/home/spaces/${pickerSpaceId}/knowledge-bases/${kb.id}/config`)">⚙</span>
+            </button>
+            <button v-if="!kbLoading && pickerKbs.length === 0" type="button" class="pk-kb new" @click="router.push(`/home/spaces/${pickerSpaceId}/knowledge-bases`)">＋ 新建知识库</button>
+          </div>
+        </div>
 
         <div v-if="spaces.length === 0" class="none-state">
           <EmptyState
@@ -96,11 +97,12 @@
 
 <script setup lang="ts">
 /**
- * 知识空间子路由壳（纯壳）：KB 子路由出口 + 面包屑发布。
+ * 知识空间子路由壳：KB 子路由出口 + 选库落地页 + 面包屑发布。
  *
- * 对应路由 /home/spaces（SpaceList）。空间选择/创建/管理已上提全局侧栏
- * （WorkbenchSidebar），面包屑与页头动作（空间设置）经 breadcrumbStore
- * 发布到全局顶栏渲染——本壳只承载 router-view 与欢迎空态。
+ * 对应路由 /home/spaces（SpaceList）。未选空间时渲染选库落地页——空间折叠为
+ * 可搜索下拉，选中后该空间的知识库卡片平摊（点卡进工作台，⚙ 直达配置）；
+ * 已选空间时只承载 router-view。面包屑与页头动作经 breadcrumbStore 发布
+ * 到全局顶栏渲染。
  */
 
 import { ref, computed, watchEffect, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
@@ -109,8 +111,10 @@ import { useRoute, useRouter } from 'vue-router'
 import { Setting } from '@element-plus/icons-vue'
 
 import { useSpaceStore } from '@/stores/space'
+import { useUserStore } from '@/stores/user'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
 import { knowledgeBaseApi } from '@/api/knowledge'
+import type { KnowledgeBase } from '@/api/types'
 import EmptyState from '@/components/common/EmptyState.vue'
 import SpaceCreateDialog from '@/components/workbench/SpaceCreateDialog.vue'
 import { avatarColor } from '@/components/workbench/avatar'
@@ -118,6 +122,7 @@ import { avatarColor } from '@/components/workbench/avatar'
 const route = useRoute()
 const router = useRouter()
 const spaceStore = useSpaceStore()
+const userStore = useUserStore()
 const breadcrumbStore = useBreadcrumbStore()
 
 const selectedSpaceId = ref<number | null>(null)
@@ -140,110 +145,28 @@ function visibilityText(v?: number): string {
 }
 
 const kbLoading = ref(false)
-const kbGroups = ref<Array<{ space: Space; kbs: KnowledgeBase[] }>>([])
-const searchKw = ref('')
-/** 展开的空间 id 集合：默认只展开最近使用的组，其余收起（可手动展开/全部展开） */
-const expandedSpaceIds = ref<Set<number>>(new Set())
-const searchActive = computed(() => searchKw.value.trim().length > 0)
+/** 选库下拉所选空间（null = 未选择）；KB 卡片随它加载（fetchCurrentSpaceKbs 共享） */
+const pickerSpaceId = ref<number | null>(null)
+const spaceOptions = computed(() => spaceStore.spaces)
+const pickerSpaceName = computed(
+  () => spaceStore.spaces.find((sp) => sp.id === pickerSpaceId.value)?.name || '',
+)
+const pickerKbs = computed(() => spaceStore.currentSpaceKbs)
 
-function isGroupOpen(g: { space: Space; kbs: KnowledgeBase[] }): boolean {
-  // 搜索时命中组强制展开，便于直接点选
-  if (searchActive.value) return true
-  return expandedSpaceIds.value.has(g.space.id)
-}
-
-function toggleGroup(spaceId: number) {
-  const next = new Set(expandedSpaceIds.value)
-  if (next.has(spaceId)) next.delete(spaceId)
-  else next.add(spaceId)
-  expandedSpaceIds.value = next
-}
-
-const allGroupsOpen = computed(() => {
-  const groups = filteredGroups.value
-  return groups.length > 0 && groups.every((g) => expandedSpaceIds.value.has(g.space.id))
-})
-
-function toggleAllGroups() {
-  if (allGroupsOpen.value) expandedSpaceIds.value = new Set()
-  else expandedSpaceIds.value = new Set(filteredGroups.value.map((g) => g.space.id))
-}
-
-function statusDotClass(kb: KnowledgeBase): string {
-  // 状态点：绿=活跃可工作，灰=已归档（仅注册语义，不做假数字）
-  return kb.status === 1 ? 'is-ok' : 'is-archived'
-}
-
-function docCount(kb: KnowledgeBase): number | null {
-  const n = kb.stats?.document_count
-  return typeof n === 'number' ? n : null
+/** 下拉选空间 → 拉该空间信息与 KB 登记册（fetchCurrentSpaceKbs 带缓存守卫） */
+async function onPickerSpaceChange(spaceId: number) {
+  if (spaceId == null) return
+  pickerSpaceId.value = spaceId
+  await spaceStore.fetchSpace(spaceId)
+  await spaceStore.fetchCurrentSpaceKbs(spaceId, { force: true })
 }
 
 const spaces = computed(() => spaceStore.spaces)
 
-/** 进落地页即拉全量：每个空间的活跃 KB（并行，进组排序最近优先） */
-async function loadLanding() {
-  if (spaceStore.spaces.length === 0) {
-    try {
-      await spaceStore.fetchSpaces()
-    } catch {
-      return
-    }
-  }
-  kbLoading.value = true
-  try {
-    const order = spaceStore.recentSpaceIds(999)
-    const list = [...spaceStore.spaces].sort((a, b) => {
-      const ia = order.indexOf(a.id)
-      const ib = order.indexOf(b.id)
-      if (ia !== -1 && ib !== -1) return ia - ib
-      if (ia !== -1) return -1
-      if (ib !== -1) return 1
-      return a.name.localeCompare(b.name, 'zh')
-    })
-    const groups = await Promise.all(
-      list.map(async (sp) => {
-        try {
-          const data = await knowledgeBaseApi.getKnowledgeBases(sp.id, { status: 1 })
-          return { space: sp, kbs: data.items || [] }
-        } catch {
-          return { space: sp, kbs: [] as KnowledgeBase[] }
-        }
-      }),
-    )
-    kbGroups.value = groups
-    // 默认展开最近使用的组（列表首位）；用户手动展开过的组保持不变
-    if (expandedSpaceIds.value.size === 0 && groups[0]) {
-      expandedSpaceIds.value = new Set([groups[0].space.id])
-    }
-  } finally {
-    kbLoading.value = false
-  }
-}
-
-// 回到落地页（选中空间被清空）即刷新文档数等数据
-watch(selectedSpaceId, (v) => {
-  if (!v) void loadLanding()
-}, { immediate: true })
-
-/** 搜索：空间名命中显全组；否则组内按 KB 名过滤 */
-const filteredGroups = computed(() => {
-  const kw = searchKw.value.trim().toLowerCase()
-  if (!kw) return kbGroups.value
-  return kbGroups.value
-    .map((g) => {
-      const spaceHit = g.space.name.toLowerCase().includes(kw)
-      const kbs = spaceHit ? g.kbs : g.kbs.filter((k) => k.name.toLowerCase().includes(kw))
-      return { space: g.space, kbs, spaceHit }
-    })
-    .filter((g) => g.spaceHit || g.kbs.length > 0)
-})
-
-/** 继续上次：最近空间的首个知识库 */
 const lastResume = computed(() => {
-  const g = kbGroups.value[0]
-  if (!g || g.kbs.length === 0) return null
-  return { space: g.space, kb: g.kbs[0] }
+  const id = spaceStore.recentSpaceIds(1)[0] ?? null
+  const sp = id != null ? spaceStore.spaces.find((x) => x.id === id) || null : null
+  return sp ? { space: sp } : null
 })
 
 // === 空间选择（侧栏列表） ===
@@ -428,13 +351,34 @@ watch(
 // 空间列表拉取与「未带 :id 跳第一个空间」均已上提：前者归 WorkbenchSidebar，
 // 后者归 /home 路由守卫（直达最近空间）。
 
-onMounted(() => {
+onMounted(async () => {
+  // 空间列表：下拉选择器与「继续上次」的数据源（原侧栏的取数职责平移至此）
+  if (spaceStore.spaces.length === 0) {
+    void spaceStore.fetchSpaces().catch(() => {
+      // 失败时下拉显示「选择空间」占位
+    })
+  }
   // 避免浏览器自动聚焦第一个输入框导致页面上出现闪烁光标
   nextTick(() => {
     if (document.activeElement && document.activeElement !== document.body) {
       ;(document.activeElement as HTMLElement).blur()
     }
   })
+  // 预选最近空间：下拉即显其知识库卡片（用户可下拉随时切换）
+  const lastId = spaceStore.getLastSpaceId(userStore.getUserIdFromToken())
+  if (lastId != null) {
+    pickerSpaceId.value = lastId
+    kbLoading.value = true
+    try {
+      await spaceStore.fetchSpace(lastId)
+      await spaceStore.fetchCurrentSpaceKbs(lastId)
+    } catch {
+      // 最近空间已不可达：清回未选态，走通用下拉流程
+      pickerSpaceId.value = null
+    } finally {
+      kbLoading.value = false
+    }
+  }
 })
 </script>
 
@@ -529,91 +473,90 @@ onMounted(() => {
   color: var(--color-primary);
 }
 
-.picker-toolbar {
+/* ===== 空间可搜索下拉 ===== */
+
+.space-select-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 20px;
+  gap: 12px;
+  margin-bottom: 24px;
 }
 
-.picker-toolbar .pk-all-toggle {
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-card);
-  border-radius: 8px;
-  padding: 6px 12px;
-  font-size: 12px;
+.ssr-label {
+  font-size: 13px;
   color: var(--color-text-secondary);
-  cursor: pointer;
+  flex: none;
 }
 
-.picker-toolbar .pk-all-toggle:hover {
-  color: var(--color-primary);
-  border-color: var(--color-primary);
+.ssr-select {
+  width: 380px;
 }
 
-.picker-search {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  border: 1px solid var(--color-border);
-  background: var(--color-bg-card);
-  border-radius: 10px;
-  padding: 8px 14px;
-  color: var(--color-text-faint);
-}
-
-.picker-search input {
-  flex: 1;
-  border: none;
-  outline: none;
-  background: none;
-  color: var(--color-text);
-  font-size: 13.5px;
-}
-
-.pk-group {
-  margin-bottom: 6px;
-  border: 1px solid var(--line2);
-  border-radius: 12px;
-  background: var(--color-bg-card);
-  overflow: hidden;
-}
-
-.pk-group.is-open {
-  border-color: var(--color-border);
-}
-
-.pk-group-head {
+/* el-option 内容随 popper 传送至 body，但 slot 编译自本组件、携带 scoped 属性，scoped 可命中 */
+.ssr-opt {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 11px 14px;
-  cursor: pointer;
-  user-select: none;
-  transition: background var(--transition-fast);
+  min-width: 0;
 }
 
-.pk-group-head:hover {
-  background: var(--color-primary-muted);
+.ssr-opt-av {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
 }
 
-.pk-chev {
-  margin-left: 2px;
+.ssr-opt-nm {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ssr-opt-vis {
+  flex: none;
+  font-size: 11.5px;
   color: var(--color-text-faint);
-  font-size: 11px;
-  transition: transform var(--transition-fast);
 }
 
-.pk-group.is-open .pk-chev {
-  transform: rotate(180deg);
+/* ===== 知识库卡片平摊区 ===== */
+
+.kb-flat {
+  margin-top: 4px;
 }
 
-.pk-kbs {
+.kb-flat-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-border-light);
+  margin-bottom: 14px;
+}
+
+.kb-flat-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.kb-flat-sub {
+  font-size: 12px;
+  color: var(--color-text-faint);
+  flex: 1;
+}
+
+.kb-flat-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 10px;
-  padding: 4px 12px 14px;
+  gap: 12px;
 }
 
 .pk-dot {
@@ -624,53 +567,11 @@ onMounted(() => {
 }
 
 .pk-dot.is-ok {
-  background: var(--ok-color, #1a7f4b);
+  background: var(--color-success, #1a7f4b);
 }
 
 .pk-dot.is-archived {
   background: var(--color-border);
-}
-
-.pk-loading,
-.pk-nomatch {
-  padding: 40px 0;
-  text-align: center;
-  color: var(--color-text-secondary);
-  font-size: 13px;
-}
-
-.pk-group {
-  margin-bottom: 26px;
-}
-
-.pk-group-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line2);
-  margin-bottom: 12px;
-}
-
-.pk-gname {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-.pk-gmeta {
-  font-size: 12px;
-  color: var(--ink3);
-}
-
-.gapfill {
-  flex: 1;
-}
-
-.pk-kbs {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
 }
 
 .pk-kb {
@@ -707,23 +608,23 @@ onMounted(() => {
   flex: 1;
   font-size: 13.5px;
   font-weight: 600;
-  color: var(--ink);
+  color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .pk-kbmeta {
-  font-size: 11.5px;
-  color: var(--ink3);
   flex: none;
+  font-size: 11.5px;
+  color: var(--color-text-faint);
   font-variant-numeric: tabular-nums;
 }
 
 .pk-cfg {
   flex: none;
   font-size: 12px;
-  color: var(--ink3);
+  color: var(--color-text-faint);
   border-radius: 6px;
   padding: 2px 6px;
   cursor: pointer;
@@ -731,14 +632,12 @@ onMounted(() => {
 }
 
 .pk-cfg:hover {
-  color: var(--primary);
-  background: var(--primary-muted);
+  color: var(--color-primary);
+  background: var(--color-primary-muted);
 }
 
 .none-state {
   margin-top: 8vh;
 }
-
-/* ===== Dialog shared ===== */
 
 </style>

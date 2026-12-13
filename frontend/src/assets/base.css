@@ -252,6 +252,35 @@ a:hover {
   color: var(--color-primary-hover);
 }
 
+/* 轻量按钮工具类（.t 基础描边钮 / .t-pri 主行动钮）：选库页等零依赖场景用 */
+.t {
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-card);
+  border-radius: 8px;
+  padding: 7px 14px;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: color var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast);
+}
+
+.t:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.t-pri {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: #fff;
+}
+
+.t-pri:hover {
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
+  color: #fff;
+}
+
 /* Scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
