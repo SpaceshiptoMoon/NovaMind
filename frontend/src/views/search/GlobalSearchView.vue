@@ -40,6 +40,58 @@
             <el-option :value="20" label="20 条" />
             <el-option :value="30" label="30 条" />
           </el-select>
+          <!-- 检索配置：阈值/标签过滤/缓存（非默认时按钮带提示点） -->
+          <el-popover placement="bottom-end" :width="340" trigger="click" popper-class="gs-cfg-popper">
+            <template #reference>
+              <button
+                type="button"
+                class="gs-cfg-btn"
+                :class="{ 'is-active': hasNonDefaultConfig }"
+                aria-label="检索配置"
+                title="检索配置"
+              >
+                <el-icon :size="16"><Setting /></el-icon>
+                <span v-if="hasNonDefaultConfig" class="gs-cfg-dot" />
+              </button>
+            </template>
+            <div class="gs-cfg">
+              <div class="gs-cfg__row">
+                <div class="gs-cfg__label">
+                  相关度阈值
+                  <span class="gs-cfg__val">{{ (scoreThreshold * 100).toFixed(0) }}%</span>
+                </div>
+                <el-slider
+                  v-model="scoreThreshold"
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
+                  size="small"
+                />
+                <p class="gs-cfg__hint">低于该分数的结果被过滤（跨空间时仅库内生效）</p>
+              </div>
+              <div class="gs-cfg__row">
+                <div class="gs-cfg__label">按标签过滤 <span class="gs-cfg__opt">OR 语义，命中任一即保留</span></div>
+                <el-select
+                  v-model="filterTags"
+                  multiple
+                  filterable
+                  allow-create
+                  default-first-option
+                  placeholder="输入或选择标签，回车确认"
+                  size="small"
+                  class="gs-cfg__tags"
+                >
+                </el-select>
+              </div>
+              <div class="gs-cfg__row gs-cfg__row--inline">
+                <div class="gs-cfg__label">检索缓存</div>
+                <el-switch v-model="useCache" size="small" />
+              </div>
+              <div class="gs-cfg__footer">
+                <el-button text size="small" class="gs-cfg__reset" @click="resetConfig">恢复默认</el-button>
+              </div>
+            </div>
+          </el-popover>
         </div>
       </section>
 
@@ -127,7 +179,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Search } from '@element-plus/icons-vue'
+import { Search, Setting } from '@element-plus/icons-vue'
 import { searchApi } from '@/api/knowledge'
 import { SearchAnswerPanel, SearchResultCard } from '@/components/knowledge'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -149,6 +201,26 @@ const presetKey = ref<SearchPresetKey>('hybrid')
 const topK = ref(10)
 const searching = ref(false)
 const hasSearched = ref(false)
+
+// ===== 检索配置（GlobalSearchRequest 支持但此前未暴露的字段） =====
+const scoreThreshold = ref(0)
+const filterTags = ref<string[]>([])
+const useCache = ref(true)
+const CONFIG_DEFAULTS = { scoreThreshold: 0, filterTags: [] as string[], useCache: true }
+
+/** 存在非默认配置时按钮提示点 */
+const hasNonDefaultConfig = computed(
+  () =>
+    scoreThreshold.value !== CONFIG_DEFAULTS.scoreThreshold ||
+    filterTags.value.length > 0 ||
+    useCache.value !== CONFIG_DEFAULTS.useCache,
+)
+
+function resetConfig() {
+  scoreThreshold.value = CONFIG_DEFAULTS.scoreThreshold
+  filterTags.value = []
+  useCache.value = CONFIG_DEFAULTS.useCache
+}
 
 const searchResults = ref<GlobalSearchResultItem[]>([])
 const total = ref(0)
@@ -204,6 +276,9 @@ async function handleSearch() {
       query: q,
       search_mode: preset.mode,
       top_k: topK.value,
+      score_threshold: scoreThreshold.value,
+      filters: filterTags.value.length ? { tags: filterTags.value } : undefined,
+      use_cache: useCache.value,
       llm: preset.llmEnabled ? { enabled: true } : undefined,
     })
     searchResults.value = data.results || []
@@ -375,6 +450,96 @@ onMounted(applyRouteQuery)
   justify-content: space-between;
   gap: var(--space-3);
   margin-top: var(--space-3);
+}
+
+/* 检索配置按钮：非默认配置时带提示点 */
+.gs-cfg-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 32px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-card);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.gs-cfg-btn:hover,
+.gs-cfg-btn.is-active {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.gs-cfg-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
+
+/* 配置面板内容 */
+.gs-cfg__row {
+  padding: 10px 0;
+}
+
+.gs-cfg__row + .gs-cfg__row {
+  border-top: 1px solid var(--color-border-light);
+}
+
+.gs-cfg__row--inline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.gs-cfg__label {
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  margin-bottom: 8px;
+}
+
+.gs-cfg__row--inline .gs-cfg__label {
+  margin-bottom: 0;
+}
+
+.gs-cfg__val {
+  color: var(--color-primary);
+  font-variant-numeric: tabular-nums;
+  margin-left: 6px;
+}
+
+.gs-cfg__opt {
+  font-size: 11px;
+  color: var(--color-text-faint);
+  margin-left: 6px;
+}
+
+.gs-cfg__hint {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--color-text-faint);
+}
+
+.gs-cfg__tags {
+  width: 100%;
+}
+
+.gs-cfg__footer {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border-light);
+}
+
+.gs-cfg__reset {
+  color: var(--color-text-secondary);
 }
 
 .gs-topk {
