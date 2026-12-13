@@ -18,47 +18,44 @@
       <div v-if="!selectedSpaceId" class="space-picker">
         <div class="picker-head">
           <div>
-            <h2 class="picker-title">选择知识空间</h2>
-            <p class="picker-sub">选定后，知识库 / 检索 / 知识运营都在这个空间内工作</p>
+            <h2 class="picker-title">选择知识空间与知识库</h2>
+            <p class="picker-sub">知识库 / 检索 / 知识运营 都作用于选中的知识库</p>
           </div>
           <button type="button" class="t t-pri" @click="openCreate">＋ 新建空间</button>
         </div>
 
-        <!-- 继续上次工作（最近空间可达时显示） -->
-        <button
-          v-if="lastSpace"
-          type="button"
-          class="resume-row"
-          @click="enterSpace(lastSpace.id)"
-        >
-          <span class="resume-label">继续上次工作</span>
-          <span class="resume-name">{{ lastSpace.name }}</span>
+        <!-- 继续上次：最近空间的首个知识库，一键回工作台 -->
+        <button v-if="lastResume" type="button" class="resume-row" @click="enterKb(lastResume.space.id, lastResume.kb)">
+          <span class="resume-label">继续上次</span>
+          <span class="resume-name">{{ lastResume.space.name }} › {{ lastResume.kb.name }}</span>
           <span class="resume-arrow">→</span>
         </button>
 
-        <div class="space-grid">
-          <button
-            v-for="sp in spaces"
-            :key="sp.id"
-            type="button"
-            class="space-card"
-            :class="{ recent: recentIds.has(sp.id) }"
-            @click="enterSpace(sp.id)"
-          >
-            <span class="card-avatar" :style="{ background: avatarColor(sp.name) }">{{
-              sp.name.charAt(0)
-            }}</span>
-            <span class="card-name">{{ sp.name }}</span>
-            <span class="card-meta">
-              <span v-if="recentIds.has(sp.id)" class="recent-badge">最近使用</span>
-              <span class="vis-text">{{ visibilityText(sp.visibility) }}</span>
-            </span>
-          </button>
+        <div class="picker-search">🔍 <input v-model="searchKw" placeholder="搜索空间或知识库名称" /></div>
 
-          <button type="button" class="space-card new-card" @click="openCreate">
-            ＋ 新建空间
-          </button>
-        </div>
+        <div v-if="kbLoading" class="pk-loading">正在加载知识库…</div>
+
+        <template v-else>
+          <section v-for="g in filteredGroups" :key="g.space.id" class="pk-group">
+            <div class="pk-group-head">
+              <span class="card-avatar" :style="{ background: avatarColor(g.space.name) }">{{ g.space.name.charAt(0) }}</span>
+              <span class="pk-gname">{{ g.space.name }}</span>
+              <span class="pk-gmeta">{{ visibilityText(g.space.visibility) }} · {{ g.kbs.length }} 个知识库</span>
+              <span class="gapfill"></span>
+              <button type="button" class="t" @click="router.push(`/home/spaces/${g.space.id}/settings`)">⚙ 空间设置</button>
+              <button type="button" class="t" @click="enterSpace(g.space.id)">＋ 新建知识库</button>
+            </div>
+            <div class="pk-kbs">
+              <button v-for="kb in g.kbs" :key="kb.id" type="button" class="pk-kb" @click="enterKb(g.space.id, kb)">
+                <span class="pk-kbname">{{ kb.name }}</span>
+                <span v-if="kb.document_count" class="pk-kbmeta">{{ kb.document_count }} 文档</span>
+                <span class="pk-cfg" title="知识库配置" @click.stop="router.push(`/home/spaces/${g.space.id}/knowledge-bases/${kb.id}/config`)">⚙</span>
+              </button>
+              <button v-if="g.kbs.length === 0" type="button" class="pk-kb new" @click="enterSpace(g.space.id)">＋ 新建知识库</button>
+            </div>
+          </section>
+          <div v-if="filteredGroups.length === 0" class="pk-nomatch">没有匹配的空间或知识库</div>
+        </template>
 
         <div v-if="spaces.length === 0" class="none-state">
           <EmptyState
@@ -107,7 +104,7 @@ const breadcrumbStore = useBreadcrumbStore()
 const selectedSpaceId = ref<number | null>(null)
 const kbRefreshKey = ref(0)
 
-// ===== 选库落地页（无空间上下文时的第一选择入口） =====
+// ===== 选库落地页：空间（分组）× 知识库（卡片）同屏，一次点击进工作台 =====
 const createVisible = ref(false)
 function openCreate() {
   createVisible.value = true
@@ -115,18 +112,80 @@ function openCreate() {
 function enterSpace(spaceId: number) {
   void router.push(`/home/spaces/${spaceId}/knowledge-bases`)
 }
-const spaces = computed(() =>
-  [...spaceStore.spaces].sort((a, b) => a.name.localeCompare(b.name, 'zh')),
-)
-const recentIds = computed(() => new Set(spaceStore.recentSpaceIds(6)))
-const lastSpace = computed(() => {
-  const id = spaceStore.recentSpaceIds(1)[0] ?? null
-  return id ? spaceStore.spaces.find((sp) => sp.id === id) || null : null
-})
+function enterKb(spaceId: number, kb: KnowledgeBase) {
+  void router.push(`/home/spaces/${spaceId}/knowledge-bases/${kb.id}/documents`)
+}
 function visibilityText(v?: number): string {
   if (v === undefined) return '未知'
   return ({ 0: '私有', 1: '团队', 2: '公开' } as Record<number, string>)[v] || '未知'
 }
+
+const kbLoading = ref(false)
+const kbGroups = ref<Array<{ space: Space; kbs: KnowledgeBase[] }>>([])
+const searchKw = ref('')
+
+const spaces = computed(() => spaceStore.spaces)
+
+/** 进落地页即拉全量：每个空间的活跃 KB（并行，进组排序最近优先） */
+async function loadLanding() {
+  if (spaceStore.spaces.length === 0) {
+    try {
+      await spaceStore.fetchSpaces()
+    } catch {
+      return
+    }
+  }
+  kbLoading.value = true
+  try {
+    const order = spaceStore.recentSpaceIds(999)
+    const list = [...spaceStore.spaces].sort((a, b) => {
+      const ia = order.indexOf(a.id)
+      const ib = order.indexOf(b.id)
+      if (ia !== -1 && ib !== -1) return ia - ib
+      if (ia !== -1) return -1
+      if (ib !== -1) return 1
+      return a.name.localeCompare(b.name, 'zh')
+    })
+    const groups = await Promise.all(
+      list.map(async (sp) => {
+        try {
+          const data = await knowledgeBaseApi.getKnowledgeBases(sp.id, { status: 1 })
+          return { space: sp, kbs: data.items || [] }
+        } catch {
+          return { space: sp, kbs: [] as KnowledgeBase[] }
+        }
+      }),
+    )
+    kbGroups.value = groups
+  } finally {
+    kbLoading.value = false
+  }
+}
+
+// 回到落地页（选中空间被清空）即刷新文档数等数据
+watch(selectedSpaceId, (v) => {
+  if (!v) void loadLanding()
+}, { immediate: true })
+
+/** 搜索：空间名命中显全组；否则组内按 KB 名过滤 */
+const filteredGroups = computed(() => {
+  const kw = searchKw.value.trim().toLowerCase()
+  if (!kw) return kbGroups.value
+  return kbGroups.value
+    .map((g) => {
+      const spaceHit = g.space.name.toLowerCase().includes(kw)
+      const kbs = spaceHit ? g.kbs : g.kbs.filter((k) => k.name.toLowerCase().includes(kw))
+      return { space: g.space, kbs, spaceHit }
+    })
+    .filter((g) => g.spaceHit || g.kbs.length > 0)
+})
+
+/** 继续上次：最近空间的首个知识库 */
+const lastResume = computed(() => {
+  const g = kbGroups.value[0]
+  if (!g || g.kbs.length === 0) return null
+  return { space: g.space, kb: g.kbs[0] }
+})
 
 // === 空间选择（侧栏列表） ===
 
@@ -411,82 +470,129 @@ onMounted(() => {
   color: var(--color-primary);
 }
 
-.space-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
-  gap: 14px;
-}
-
-.space-card {
+.picker-search {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 9px;
   border: 1px solid var(--color-border);
   background: var(--color-bg-card);
-  border-radius: 12px;
-  padding: 16px;
+  border-radius: 10px;
+  padding: 8px 14px;
+  margin-bottom: 22px;
+  color: var(--color-text-faint);
+}
+
+.picker-search input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: none;
+  color: var(--color-text);
+  font-size: 13.5px;
+}
+
+.pk-loading,
+.pk-nomatch {
+  padding: 40px 0;
+  text-align: center;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.pk-group {
+  margin-bottom: 26px;
+}
+
+.pk-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line2);
+  margin-bottom: 12px;
+}
+
+.pk-gname {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.pk-gmeta {
+  font-size: 12px;
+  color: var(--ink3);
+}
+
+.gapfill {
+  flex: 1;
+}
+
+.pk-kbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.pk-kb {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-card);
+  border-radius: 11px;
+  padding: 12px 15px;
   cursor: pointer;
   text-align: left;
   transition: border-color var(--transition-fast), box-shadow var(--transition-base), transform var(--transition-fast);
+  min-width: 0;
 }
 
-.space-card:hover {
+.pk-kb:hover {
   border-color: var(--color-primary);
   box-shadow: 0 4px 14px rgba(32, 97, 143, 0.13);
   transform: translateY(-1px);
 }
 
-.card-avatar {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  color: #fff;
-  font-size: 15px;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.card-name {
-  font-size: 14.5px;
-  font-weight: 600;
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
-}
-
-.card-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11.5px;
-  color: var(--color-text-faint);
-}
-
-.recent-badge {
-  background: var(--color-primary-subtle, #e8f1f8);
-  color: var(--color-primary);
-  border-radius: 9px;
-  padding: 0 8px;
-  line-height: 18px;
-  font-size: 11px;
-}
-
-.new-card {
+.pk-kb.new {
   border-style: dashed;
   color: var(--color-text-secondary);
   justify-content: center;
-  min-height: 96px;
-  font-size: 13.5px;
-  align-items: center;
 }
 
-.new-card:hover {
+.pk-kb.new:hover {
   color: var(--color-primary);
+}
+
+.pk-kbname {
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pk-kbmeta {
+  font-size: 11.5px;
+  color: var(--ink3);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.pk-cfg {
+  flex: none;
+  font-size: 12px;
+  color: var(--ink3);
+  border-radius: 6px;
+  padding: 2px 6px;
+  cursor: pointer;
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.pk-cfg:hover {
+  color: var(--primary);
+  background: var(--primary-muted);
 }
 
 .none-state {
