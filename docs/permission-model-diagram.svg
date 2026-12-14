@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1500" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4A5568"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#38A169"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1440" height="1500" fill="#FAFBFC"/>
+  <text x="60" y="52" font-size="26" font-weight="700" fill="#1A202C">NovaMind 知识库权限模型图（2026-12-14 重构后）</text>
+  <text x="60" y="80" font-size="13" fill="#718096">单一可读性谓词 · 三层闸门 · TEAM/PUBLIC 语义 · 文档级 hidden 全路径 fail-closed　—　与 docs/permission-architecture.md 同步</text>
+
+  <!-- ① 可见性语义 -->
+  <rect x="60" y="108" width="6" height="20" fill="#3182CE"/>
+  <text x="76" y="124" font-size="17" font-weight="700" fill="#2D3748">① 空间可见性语义（只管「读」，域 = 平台登录用户；不做匿名）</text>
+  <rect x="60" y="140" width="420" height="92" rx="8" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.4"/>
+  <text x="76" y="164" font-size="14" font-weight="700" fill="#2D3748">PRIVATE(0) 私有</text>
+  <text x="76" y="186" font-size="12.5" fill="#4A5568">仅成员可读；非成员不可见、不可检索</text>
+  <text x="76" y="208" font-size="12" fill="#718096">加入路径：邀请 token（72h）→ ACTIVE</text>
+  <rect x="500" y="140" width="420" height="92" rx="8" fill="#EBF4FF" stroke="#3182CE" stroke-width="1.4"/>
+  <text x="516" y="164" font-size="14" font-weight="700" fill="#2B6CB0">TEAM(1) 团队（GitLab internal 语义）</text>
+  <text x="516" y="186" font-size="12.5" fill="#4A5568">登录用户可读、可被检索；不进公开目录</text>
+  <text x="516" y="208" font-size="12" fill="#718096">非成员形态：member=None（访客，只读）</text>
+  <rect x="940" y="140" width="440" height="92" rx="8" fill="#EBF4FF" stroke="#3182CE" stroke-width="1.4"/>
+  <text x="956" y="164" font-size="14" font-weight="700" fill="#2B6CB0">PUBLIC(2) 公开</text>
+  <text x="956" y="186" font-size="12.5" fill="#4A5568">登录可读 + 公开目录（/spaces/public）+ 搜索曝光</text>
+  <text x="956" y="208" font-size="12" fill="#718096">前端：切换器「公开空间」分组，点击即访客进入</text>
+
+  <!-- ② 统一判定与三层闸门 -->
+  <rect x="60" y="262" width="6" height="20" fill="#3182CE"/>
+  <text x="76" y="278" font-size="17" font-weight="700" fill="#2D3748">② 统一判定：resolve_space_access（全站唯一读出口）→ 三层闸门（写永远要显式角色）</text>
+
+  <rect x="60" y="300" width="560" height="64" rx="8" fill="#F0FFF4" stroke="#38A169" stroke-width="1.6"/>
+  <text x="76" y="324" font-size="13.5" font-weight="700" fill="#22543A">resolve_space_access(space, user) → AccessContext</text>
+  <text x="76" y="346" font-size="12.5" fill="#22543A">can_read = ACTIVE成员 ∨ 系统管理员(虚拟ADMIN) ∨ TEAM/PUBLIC</text>
+
+  <line x1="340" y1="364" x2="340" y2="392" stroke="#38A169" stroke-width="1.6" marker-end="url(#arrGreen)"/>
+
+  <rect x="60" y="396" width="520" height="96" rx="8" fill="#EBF4FF" stroke="#3182CE" stroke-width="1.6"/>
+  <text x="76" y="420" font-size="14" font-weight="700" fill="#2B6CB0">READ　validate_space_access / ensure_space_read</text>
+  <text x="76" y="442" font-size="12.5" fill="#2D3748">谓词放行即过；非成员返回 member=None（访客形态）</text>
+  <text x="76" y="464" font-size="12" fill="#4A5568">空间/文档/KB 列表详情 · 分块/下载/预览/媒体流 · Wiki 读</text>
+  <text x="76" y="482" font-size="12" fill="#4A5568">空间内检索 · 全局检索 · MCP　（三口径同源于此）</text>
+
+  <rect x="640" y="396" width="360" height="96" rx="8" fill="#EBF4FF" stroke="#3182CE" stroke-width="1.6"/>
+  <text x="656" y="420" font-size="14" font-weight="700" fill="#2B6CB0">WRITE　validate_space_editor</text>
+  <text x="656" y="442" font-size="12.5" fill="#2D3748">成员 ∧ role ≥ EDITOR</text>
+  <text x="656" y="464" font-size="12" fill="#4A5568">上传/删文档 · 建/改/归档 KB · KB 配置</text>
+  <text x="656" y="482" font-size="12" fill="#22543A">✅ Wiki 写（建/改/删页/回滚/重建/issue 状态）已挂此门</text>
+
+  <rect x="1060" y="396" width="320" height="96" rx="8" fill="#EBF4FF" stroke="#3182CE" stroke-width="1.6"/>
+  <text x="1076" y="420" font-size="14" font-weight="700" fill="#2B6CB0">ADMIN　validate_space_admin</text>
+  <text x="1076" y="442" font-size="12.5" fill="#2D3748">成员 ∧ role = ADMIN</text>
+  <text x="1076" y="464" font-size="12" fill="#4A5568">改/删空间 · 成员管理</text>
+  <text x="1076" y="482" font-size="12" fill="#22543A">✅ Wiki autofix 已挂此门</text>
+
+  <!-- ③ 文档级权限 -->
+  <rect x="60" y="530" width="6" height="20" fill="#3182CE"/>
+  <text x="76" y="546" font-size="17" font-weight="700" fill="#2D3748">③ 文档级权限：hidden_doc_ids（挂在成员行，只收窄读）</text>
+  <rect x="60" y="564" width="1320" height="120" rx="8" fill="#F0FFF4" stroke="#38A169" stroke-width="1.4"/>
+  <text x="76" y="590" font-size="13" fill="#22543A">成员行.custom_permissions.documents.hidden_doc_ids = [doc_id…] ⇒ 对该成员按「不存在」处理（404，不确认存在性）</text>
+  <text x="76" y="616" font-size="13" fill="#22543A">✅ 全读路径生效：列表（查询层 exclude）· 详情 · 分块 · 下载 · 预览 · 图片/音频 · 解析文本 · 页面/抽帧 · chunk 定位 · 复审 · 视频叙事 · 流式播放 · kb-id 反查</text>
+  <text x="76" y="642" font-size="13" fill="#22543A">✅ fail-closed：清单判定不可得 ⇒ 读端点拒绝 / 检索丢弃该空间结果 + error 告警（原 fail-open 已修）</text>
+  <text x="76" y="668" font-size="12" fill="#718096">访客（无成员行）无清单 = 全可见；后续批次规划资源侧 restrictions ACL（Confluence 收窄语义）替代成员行 deny</text>
+
+  <!-- ④ 禁用与平台层 -->
+  <rect x="60" y="712" width="6" height="20" fill="#3182CE"/>
+  <text x="76" y="728" font-size="17" font-weight="700" fill="#2D3748">④ 平台层与账号状态</text>
+  <rect x="60" y="746" width="640" height="110" rx="8" fill="#F0FFF4" stroke="#38A169" stroke-width="1.4"/>
+  <text x="76" y="772" font-size="13.5" font-weight="700" fill="#22543A">✅ 禁用即阻断（管理员无豁免）</text>
+  <text x="76" y="796" font-size="12.5" fill="#22543A">get_current_user / refresh 链删除 is_admin 豁免：DELETED/INACTIVE 一律拒</text>
+  <text x="76" y="820" font-size="12" fill="#718096">role_code 是 DB 派生（认证快照 60s TTL + 写入口主动失效），非 JWT 断言</text>
+  <text x="76" y="842" font-size="12" fill="#718096">应急通道：is_super_admin 种子账号（不可被禁用/降级）</text>
+  <rect x="760" y="746" width="620" height="110" rx="8" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.4"/>
+  <text x="776" y="772" font-size="13.5" font-weight="700" fill="#2D3748">平台身份三值（不变）</text>
+  <text x="776" y="796" font-size="12.5" fill="#4A5568">super_admin（种子）＞ admin（授权）＞ user；权限码封闭枚举 2 码</text>
+  <text x="776" y="820" font-size="12.5" fill="#4A5568">admin ⇒ 空间层虚拟 ADMIN 成员（不落库，逐操作审计）</text>
+  <text x="776" y="842" font-size="12" fill="#718096">API key 继承创建者身份（请求时求值）；scope/过期/级联 = 后续批次</text>
+
+  <!-- ⑤ 前端同源 -->
+  <rect x="60" y="884" width="6" height="20" fill="#3182CE"/>
+  <text x="76" y="900" font-size="17" font-weight="700" fill="#2D3748">⑤ 前端同源：按钮渲染只看 AccessContext（UI=API）</text>
+  <rect x="60" y="918" width="1320" height="110" rx="8" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.4"/>
+  <text x="76" y="944" font-size="13" fill="#2D3748">SpaceResponse.access = {can_read, is_member, effective_role}（resolve_space_access 判定透出）</text>
+  <text x="76" y="968" font-size="13" fill="#2D3748">composables/useSpaceAccess.ts ⇒ canEdit(≥EDITOR)：上传/建库/Wiki 写/标签/评测写；canManage(≥ADMIN)：空间设置/成员管理/autofix/删库</text>
+  <text x="76" y="992" font-size="13" fill="#22543A">✅ 全部写按钮按上下文渲染（KB/文档/详情/Wiki/设置/评测/配置 8 视图）；成员列表 403 → 「无权查看」提示（不再静默空表格）</text>
+  <text x="76" y="1016" font-size="12" fill="#718096">公开空间访客：KB/文档/检索页可达且只读；全局检索「定位原文」直达详情（读闸门放行）</text>
+
+  <!-- ⑥ 已修复断裂点追溯 -->
+  <rect x="60" y="1056" width="6" height="20" fill="#38A169"/>
+  <text x="76" y="1072" font-size="17" font-weight="700" fill="#2D3748">⑥ 本轮修复的断裂点（追溯）</text>
+  <rect x="60" y="1090" width="1320" height="150" rx="8" fill="#F0FFF4" stroke="#38A169" stroke-width="1.4"/>
+  <text x="76" y="1116" font-size="12.5" fill="#22543A">① Wiki 写原挂可见性门（公开空间任意登录用户可写）+ autofix 无门 ⇒ 已移 EDITOR/ADMIN 门</text>
+  <text x="76" y="1142" font-size="12.5" fill="#22543A">② hidden 清单只在检索层 ⇒ 已接全读路径 + fail-closed</text>
+  <text x="76" y="1168" font-size="12.5" fill="#22543A">③ 公开空间读写倒挂（检索可读、列表 403）⇒ 读端点统一 READ 门，访客可达</text>
+  <text x="76" y="1194" font-size="12.5" fill="#22543A">④ TEAM=1 死枚举 ⇒ 兑现为「登录可读不曝光」；检索/搜索/MCP 三口径统一</text>
+  <text x="76" y="1220" font-size="12.5" fill="#22543A">⑤ 禁用 admin 仍可登录 ⇒ 无条件阻断</text>
+
+  <!-- 图例 -->
+  <rect x="60" y="1272" width="14" height="14" fill="#EBF4FF" stroke="#3182CE" stroke-width="1.4"/>
+  <text x="82" y="1284" font-size="12.5" fill="#4A5568">闸门 / 可见性</text>
+  <rect x="200" y="1272" width="14" height="14" fill="#F0FFF4" stroke="#38A169" stroke-width="1.4"/>
+  <text x="222" y="1284" font-size="12.5" fill="#4A5568">谓词 / 已生效保障</text>
+  <rect x="360" y="1272" width="14" height="14" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.2"/>
+  <text x="382" y="1284" font-size="12.5" fill="#4A5568">资源 / 说明</text>
+  <text x="520" y="1284" font-size="12" fill="#A0AEC0">回归测试：backend/tests/features/knowledge_space/test_permission_gate_matrix.py（25 例正反用例）</text>
+  <text x="60" y="1320" font-size="12" fill="#A0AEC0">2026-12-14 · feat/kb-permission-refactor · 与 permission-architecture.md 同步维护</text>
+</svg>
