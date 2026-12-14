@@ -1587,6 +1587,12 @@ export interface ChunkPositionResponse {
   file_type: string
 }
 
+/** 文档视频帧（预签名 URL；仅视频文档有数据） */
+export interface DocumentFramesResponse {
+  frames: Array<{ index: number; url: string }>
+  total: number
+}
+
 export interface EvaluationConfig {
   search_mode?: string
   top_k?: number

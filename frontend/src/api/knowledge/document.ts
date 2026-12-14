@@ -15,6 +15,7 @@ import type {
   DocumentReviewInfo,
   DocumentReviewResponse,
   ChunkPositionResponse,
+  DocumentFramesResponse,
 } from '../types'
 
 /**
@@ -309,6 +310,13 @@ export const documentApi = {
   getDocumentReview(spaceId: number, kbId: number, docId: number): Promise<DocumentReviewResponse> {
     return request.get<DocumentReviewResponse>(
       `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/review`,
+    )
+  },
+
+  /** 文档视频帧预签名 URL 列表（仅视频文档有数据，其余返回空列表） */
+  getDocumentFrames(spaceId: number, kbId: number, docId: number): Promise<DocumentFramesResponse> {
+    return request.get<DocumentFramesResponse>(
+      `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/frames`,
     )
   },
 

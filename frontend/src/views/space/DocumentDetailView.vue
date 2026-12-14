@@ -87,6 +87,30 @@
           </el-collapse-transition>
         </div>
 
+        <!-- 视频关键帧：预签名 URL 缩略条，点击大图预览（frames 端点接入） -->
+        <div v-if="videoFrames?.frames.length" class="frames-section chunks-section">
+          <div class="section-header">
+            <h4>视频关键帧</h4>
+            <span class="chunk-count">{{ videoFrames.total }} 帧</span>
+          </div>
+          <div class="frames-strip">
+            <el-image
+              v-for="f in videoFrames.frames"
+              :key="f.index"
+              :src="f.url"
+              :preview-src-list="videoFrames.frames.map((x) => x.url)"
+              :initial-index="f.index"
+              fit="cover"
+              class="frame-thumb"
+              lazy
+            >
+              <template #placeholder>
+                <div class="frame-loading"><el-icon><Loading /></el-icon></div>
+              </template>
+            </el-image>
+          </div>
+        </div>
+
         <!-- 叙事文档（视频专属）：章节化连贯文档，与碎片块并存；按需生成 -->
         <div v-if="isVideoDoc" class="narrative-section chunks-section">
           <div class="section-header">
@@ -575,7 +599,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MarkdownRenderer from '@/components/common/MarkdownRenderer.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
-import { Close, ArrowRight, View, Edit, Plus, CopyDocument } from '@element-plus/icons-vue'
+import { Close, ArrowRight, View, Edit, Plus, CopyDocument, Loading } from '@element-plus/icons-vue'
 import { documentApi } from '@/api/knowledge'
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permission'
@@ -585,7 +609,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import DocumentOriginalPreview from '@/components/knowledge/DocumentOriginalPreview.vue'
 import DocumentCompareView from '@/components/knowledge/DocumentCompareView.vue'
 import { TaskNodeLogTable } from '@/components/knowledge'
-import type { DocumentDetail, Chunk, DocumentTaskItem, VideoNarrativeResponse, DocumentReviewResponse } from '@/api/types'
+import type { DocumentDetail, Chunk, DocumentTaskItem, VideoNarrativeResponse, DocumentReviewResponse, DocumentFramesResponse } from '@/api/types'
 import { chunkTypeLabels, getFileTypeStyle, taskStatusMap } from '@/components/knowledge'
 import { formatFileSize, formatDate, formatDuration } from '@/utils/format'
 
@@ -740,6 +764,9 @@ const reviewEditVisible = ref(false)
 const reviewSaving = ref(false)
 const reviewCycleInput = ref<number | null>(null)
 const { isSpaceAdmin } = useMySpaceRole(spaceId)
+
+// ===== 视频关键帧（frames 端点）：视频文档旁路拉取，失败静默 =====
+const videoFrames = ref<DocumentFramesResponse | null>(null)
 const canReview = computed(
   () =>
     document.value != null &&
@@ -787,6 +814,13 @@ async function fetchDocument() {
     if (narrative.value?.status === 'running') scheduleNarrativePolling()
     // 检索命中定位：kbId 就绪后再定位（翻页拉取依赖它）
     await locateChunkFromQuery()
+    // 视频文档旁路拉帧（失败静默，无帧不渲染条）
+    if (document.value?.chunk_type === 'video') {
+      void documentApi
+        .getDocumentFrames(spaceId.value, kbId.value, docId.value)
+        .then((r) => (videoFrames.value = r))
+        .catch(() => {})
+    }
     // 复审状态旁路拉取（失败静默——属性卡显示 '—' 不阻塞主数据）
     void documentApi
       .getDocumentReview(spaceId.value, kbId.value, docId.value)
@@ -1354,6 +1388,35 @@ function maybeAutoExpandTimeline() {
   gap: var(--space-3);
   padding: 7px 0;
   border-bottom: 1px dashed var(--color-border-light);
+}
+
+.frames-section {
+  margin-top: var(--space-4);
+}
+
+.frames-strip {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  padding-bottom: var(--space-2);
+}
+
+.frame-thumb {
+  width: 128px;
+  height: 72px;
+  flex: none;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-light);
+  cursor: zoom-in;
+}
+
+.frame-loading {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-faint);
 }
 
 .chunk-locate-hit {
