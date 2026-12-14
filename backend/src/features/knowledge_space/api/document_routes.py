@@ -453,6 +453,7 @@ async def set_document_tags(
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
     body: DocumentTagsUpdateRequest,
     member: SpaceMember = Depends(validate_space_editor),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
@@ -461,6 +462,9 @@ async def set_document_tags(
 
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限：对该成员隐藏的文档按不存在处理（hidden 是读收窄，写同样不可达）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id, user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     service = DocumentTagService(db)
@@ -686,6 +690,10 @@ async def get_document(
     document = await document_query_service.get_document(document_id)
 
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id, user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     # 分块不在详情接口返回，前端通过 /chunks 分页接口按需加载
@@ -1069,6 +1077,10 @@ async def delete_document(
     # 获取文档信息用于权限检查和审计日志
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限：对该成员隐藏的文档按不存在处理（hidden 是读收窄，写同样不可达）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id, user_id=user_id):
+        raise DocumentNotFoundError(document_id)
         raise DocumentNotFoundError(document_id)
 
     # 权限检查：ADMIN 可删任意文档，EDITOR 只能删自己上传的
