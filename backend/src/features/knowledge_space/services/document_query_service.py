@@ -94,6 +94,7 @@ class DocumentQueryService:
         completed_from: datetime | None = None,
         completed_to: datetime | None = None,
         file_type: str | None = None,
+        exclude_ids: list[int] | None = None,
     ) -> int:
         """统计知识库中的文档数量。
 
@@ -106,6 +107,7 @@ class DocumentQueryService:
                 的 completed_at），仅含成功完成的文档（失败/取消/未完成被排除），
                 None 表示不限。
             file_type: 可选文件格式过滤（小写扩展名等值），None 表示不过滤。
+            exclude_ids: 文档级权限排除清单（与 get_kb_documents 同源），None 表示不排除。
 
         Returns:
             满足过滤条件的文档总数（配对 get_kb_documents 做分页 total）。
@@ -114,7 +116,7 @@ class DocumentQueryService:
             kb_id=kb_id, status=status, keyword=keyword,
             uploaded_from=uploaded_from, uploaded_to=uploaded_to,
             completed_from=completed_from, completed_to=completed_to,
-            file_type=file_type,
+            file_type=file_type, exclude_ids=exclude_ids,
         )
 
     async def get_filename_map(self, document_ids: list[int]) -> dict[int, str]:
@@ -359,6 +361,7 @@ class DocumentQueryService:
         completed_from: datetime | None = None,
         completed_to: datetime | None = None,
         file_type: str | None = None,
+        exclude_ids: list[int] | None = None,
     ) -> list[Document]:
         """
         获取知识库的文档列表
@@ -374,6 +377,7 @@ class DocumentQueryService:
                 completed_at），仅含成功完成的文档（失败/取消/未完成被排除），
                 None 表示不限
             file_type: 文件格式过滤（小写扩展名等值），None 表示不过滤
+            exclude_ids: 文档级权限排除清单（hidden_doc_ids），None 表示不排除
 
         Returns:
             文档列表
@@ -389,6 +393,7 @@ class DocumentQueryService:
             completed_from=completed_from,
             completed_to=completed_to,
             file_type=file_type,
+            exclude_ids=exclude_ids,
         )
 
     async def get_document_chunks(

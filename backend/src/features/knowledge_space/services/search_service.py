@@ -787,12 +787,24 @@ class SearchService:
         if kb.is_archived():
             raise KnowledgeBaseArchivedError(kb_id)
 
-        # 3. 验证用户权限（检查是否是空间成员或空间是否公开）
+        # 3. 验证用户读权限（与全站读谓词同源：ACTIVE 成员 ∨ 系统管理员 ∨ TEAM/PUBLIC）
         is_member = await self.member_repo.is_member(kb.space_id, user_id)
         if not is_member:
             space = await self.space_repo.get_by_id(kb.space_id, use_cache=True)
-            if not space or space.visibility != SpaceVisibility.PUBLIC:
-                raise SpaceAccessDeniedError(kb.space_id, user_id, "无权访问此知识库")
+            if (
+                not space
+                or space.visibility
+                not in (SpaceVisibility.TEAM, SpaceVisibility.PUBLIC)
+            ):
+                # PRIVATE 非成员：仅系统管理员兜底放行（路由层读闸门已用同一谓词，
+                # 此处覆盖绕过路由直调服务层的路径）
+                from novamind.features.user.repository.user_repository import (
+                    UserRepository,
+                )
+
+                user = await UserRepository(self.session).get_user_by_id(user_id)
+                if user is None or not user.is_admin:
+                    raise SpaceAccessDeniedError(kb.space_id, user_id, "无权访问此知识库")
 
         # 4. 检查检索模式是否可用
         available_modes = kb.get_available_search_modes()

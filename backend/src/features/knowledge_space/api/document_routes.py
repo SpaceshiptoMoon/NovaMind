@@ -18,6 +18,7 @@ from novamind.core.middleware.rate_limit import RateLimits, get_limiter
 from novamind.features.knowledge_ops.services.ops_action_service import OpsActionService
 from novamind.features.knowledge_space.api.dependencies import (
     ensure_space_member,
+    ensure_space_read,
     get_audit_service,
     get_current_user_id,
     get_document_query_service,
@@ -27,8 +28,12 @@ from novamind.features.knowledge_space.api.dependencies import (
     get_lifecycle_service,
     validate_kb_access,
     validate_kb_writable,
+    validate_space_access,
     validate_space_editor,
     validate_space_member,
+)
+from novamind.features.knowledge_space.services.document_permission_filter import (
+    get_hidden_doc_ids_strict,
 )
 from novamind.features.knowledge_space.exceptions import (
     ChunkUploadChecksumMismatchError,
@@ -114,6 +119,31 @@ MAX_BATCH_FILE_COUNT = 200
 
 router = APIRouter(tags=["文档管理"])
 
+async def _hidden_doc_ids_or_deny(
+    db: AsyncSession, *, space_id: int, user_id: int,
+) -> list[int]:
+    """fail-closed 获取当前用户的文档隐藏清单（文档读路径专用）。
+
+    判定不可得（清单查询失败）时抛访问拒绝——宁可少给不给错；无成员行返回
+    空清单（公开空间访客不受成员级清单约束）。
+
+    Args:
+        db: 数据库会话。
+        space_id: 空间 ID。
+        user_id: 当前请求用户 ID。
+
+    Returns:
+        隐藏文档 ID 清单（可能为空）。
+
+    Raises:
+        SpaceAccessDeniedError: 权限清单判定不可得（fail-closed）。
+    """
+    hidden = await get_hidden_doc_ids_strict(db, space_id=space_id, user_id=user_id)
+    if hidden is None:
+        raise SpaceAccessDeniedError(space_id, user_id)
+    return hidden
+
+
 # 扁平路由（挂 spaces/{space_id} 前缀）：文档详情页裸链接（URL 无 kbId query）反查归属知识库用。
 # 文档路由主体仍挂 spaces/{space_id}/knowledge-bases 前缀，kb 级权限校验在对应路由内完成。
 flat_router = APIRouter(tags=["文档管理"])
@@ -127,12 +157,17 @@ flat_router = APIRouter(tags=["文档管理"])
 async def get_document_kb_id(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    user_id: int = Depends(get_current_user_id),
+    _access: tuple = Depends(validate_space_access),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
     """按 space_id + document_id 返回 kb_id；文档不存在或不属于该空间时 404。"""
     document = await document_query_service.get_document(document_id)
     if not document or document.space_id != space_id or document.deleted_at is not None:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id, user_id=user_id):
         raise DocumentNotFoundError(document_id)
     return {"kb_id": document.kb_id, "document_id": document.id}
 
@@ -358,7 +393,8 @@ async def list_document_wiki_references(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
@@ -367,6 +403,10 @@ async def list_document_wiki_references(
 
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     pages = await WikiPageRepository(db).list_by_source_document(kb_id, document_id)
@@ -390,7 +430,8 @@ async def list_document_wiki_references(
 async def aggregate_kb_tags(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """KB 级标签聚合：terms agg 统计 metadata.doc_tags（仅 active chunk）。"""
@@ -576,7 +617,8 @@ async def get_documents(
     file_type: Annotated[str | None, Query(max_length=50, description="文件格式过滤（扩展名，如 pdf/docx/mp4，不区分大小写）")] = None,
     skip: Annotated[int, Query(ge=0, description="跳过的记录数")] = 0,
     limit: Annotated[int, Query(ge=1, le=1000, description="返回的最大记录数")] = 100,
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
@@ -589,6 +631,9 @@ async def get_documents(
     # 格式归一：file_type 列存小写扩展名，入参统一小写等值匹配
     file_type = (file_type or "").strip().lower() or None
 
+    # 文档级权限（hidden_doc_ids）：查询层排除对该成员隐藏的文档（fail-closed）
+    hidden_doc_ids = await _hidden_doc_ids_or_deny(db, space_id=space_id, user_id=user_id)
+
     documents = await document_query_service.get_kb_documents(
         kb_id=kb_id,
         status=status,
@@ -598,16 +643,17 @@ async def get_documents(
         completed_from=completed_from,
         completed_to=completed_to,
         file_type=file_type,
+        exclude_ids=hidden_doc_ids or None,
         skip=skip,
         limit=limit,
     )
 
-    # 获取符合条件的总数（用于分页）
+    # 获取符合条件的总数（用于分页；与列表同源排除隐藏文档）
     total = await document_query_service.count_kb_documents(
         kb_id=kb_id, status=status, keyword=keyword,
         uploaded_from=uploaded_from, uploaded_to=uploaded_to,
         completed_from=completed_from, completed_to=completed_to,
-        file_type=file_type,
+        file_type=file_type, exclude_ids=hidden_doc_ids or None,
     )
 
     return DocumentListResponse(
@@ -628,7 +674,8 @@ async def get_document(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
@@ -657,7 +704,8 @@ async def get_document_chunks(
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
     skip: Annotated[int, Query(ge=0, description="跳过的记录数")] = 0,
     limit: Annotated[int, Query(ge=1, le=1000, description="返回的最大记录数")] = 10,
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
@@ -668,6 +716,10 @@ async def get_document_chunks(
     # 先验证文档存在
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     data = await document_query_service.get_document_chunks(
@@ -715,13 +767,18 @@ async def get_document_tasks_overview(
             pattern="^(failed|active|completed)$",
         ),
     ] = None,
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_task_service: DocumentTaskService = Depends(get_document_task_service),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
     """获取知识库批次任务列表"""
     await validate_kb_access(kb_id, space_id, db)
+    # 文档级权限：剔除对当前用户隐藏文档的任务项（文件名不外泄；批次计数不回改，
+    # 仅明细条目收口）
+    hidden_doc_ids = await _hidden_doc_ids_or_deny(db, space_id=space_id, user_id=user_id)
+    hidden_set = set(hidden_doc_ids)
 
     # 批次概览为只读聚合（实时计数经 overlay 覆盖，无写副作用）
     total, entries, status_counts = await document_task_service.list_batch_overview(
@@ -740,6 +797,9 @@ async def get_document_tasks_overview(
 
     # 关联文档名：批量按 document_id 查 Documents.filename，回填到每个任务项，
     # 供前端「文档」列展示真实文件名而非占位符（如「文档 24」）。
+    if hidden_set:
+        for task in items:
+            task.items = [t for t in task.items if t.document_id not in hidden_set]
     document_ids = {item.document_id for task in items for item in task.items}
     filename_map = await document_query_service.get_filename_map(list(document_ids))
     for task in items:
@@ -763,7 +823,8 @@ async def get_document_task_items(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     document_task_service: DocumentTaskService = Depends(get_document_task_service),
     db: AsyncSession = Depends(get_db),
@@ -775,6 +836,10 @@ async def get_document_task_items(
     # 先验证文档存在
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     tasks = await document_task_service.list_tasks_by_document(document_id)
@@ -797,7 +862,8 @@ async def download_document(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
@@ -808,6 +874,10 @@ async def download_document(
     # 获取文档
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     # 下载文件内容
@@ -914,16 +984,25 @@ async def stream_document(
 ):
     """视频流式播放：按 Range 分段从 MinIO 流式转发，内存峰值与文件大小解耦。
 
-    空间成员校验用 ``ensure_space_member``（路由体内显式传 query-token 解析出的
-    user_id）而非 ``validate_space_member`` 依赖——后者内嵌 header-only 的
-    get_current_user，``<video>`` 无 Authorization 头的子请求会在那里被 401。
+    读权限校验用 ``ensure_space_read``（路由体内显式传 query-token 解析出的
+    user_id）而非 header-only 依赖——``<video>`` 无 Authorization 头的子请求
+    会在那里被 401；判定与全站读闸门同源（成员 ∨ 管理员 ∨ TEAM/PUBLIC）。
     """
     current_user_id = int(current_user["id"])
-    await ensure_space_member(space_id, current_user_id, db)
+    # 读闸门（路由体内显式传 query-token 解析出的 user_id，见函数 docstring）
+    await ensure_space_read(space_id, current_user_id, db)
     await validate_kb_access(kb_id, space_id, db)
 
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=current_user_id):
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     content_type = _VIDEO_MIME_TYPES.get((document.file_type or "").lower())
@@ -1158,7 +1237,8 @@ async def get_video_narrative(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     from novamind.features.knowledge_space.models.video_narrative import VideoNarrativeStatus
@@ -1167,6 +1247,9 @@ async def get_video_narrative(
     )
 
     await validate_kb_access(kb_id, space_id, db)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document_id in await _hidden_doc_ids_or_deny(db, space_id=space_id, user_id=user_id):
+        raise DocumentNotFoundError(document_id)
     record = await VideoNarrativeService(db).get_by_document(document_id)
     if record is None:
         return {"document_id": document_id, "status": "not_generated", "exists": False}
@@ -1199,7 +1282,8 @@ async def get_document_image(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1208,6 +1292,10 @@ async def get_document_image(
 
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     storage = document.storage or {}
@@ -1249,7 +1337,8 @@ async def get_audio_clip(
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
     start: Annotated[float, Query(ge=0, description="片段起点（秒）")],
     end: Annotated[float, Query(gt=0, le=3600, description="片段终点（秒）")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1258,6 +1347,10 @@ async def get_audio_clip(
 
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     chunk_type = (document.file_type or "").lower()
@@ -1327,7 +1420,8 @@ async def get_document_parsed_text(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1336,6 +1430,10 @@ async def get_document_parsed_text(
 
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     parsed_text = await document_query_service.get_parsed_text(document_id)
@@ -1366,7 +1464,8 @@ async def download_document_parsed_text(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1375,6 +1474,10 @@ async def download_document_parsed_text(
 
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     parsed_text = await document_query_service.get_parsed_text(document_id)
@@ -1414,7 +1517,8 @@ async def get_document_pages(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1423,6 +1527,10 @@ async def get_document_pages(
 
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     result = await document_query_service.get_document_pages(document_id)
@@ -1438,7 +1546,8 @@ async def get_document_frames(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1447,6 +1556,10 @@ async def get_document_frames(
 
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     result = await document_query_service.get_document_frames(document_id)
@@ -1468,12 +1581,17 @@ async def get_document_chunk_position(
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
     chunk_id: Annotated[str, Query(min_length=1, description="分块ID（{document_id}_{index}）")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
     """查询 chunk 在 PDF 原文中的位置（页码 + bbox 矩形）"""
     await validate_kb_access(kb_id, space_id, db)
+
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document_id in await _hidden_doc_ids_or_deny(db, space_id=space_id, user_id=user_id):
+        raise DocumentNotFoundError(document_id)
 
     # service 内校验：文档存在且属于该空间、chunk 存在且归属该文档
     return await document_query_service.get_chunk_position(space_id, document_id, chunk_id)
@@ -1488,7 +1606,8 @@ async def get_document_preview(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1497,6 +1616,10 @@ async def get_document_preview(
 
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
         raise DocumentNotFoundError(document_id)
 
     storage = document.storage or {}
@@ -1556,11 +1679,16 @@ async def get_document_review(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
+    user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
 ) -> DocumentReviewResponse:
     """查文档复审状态（周期/下次复审/默认周期）。"""
     document = await _get_reviewable_document(document_id, kb_id, space_id, document_query_service)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
+                                                    user_id=user_id):
+        raise DocumentNotFoundError(document_id)
     from novamind.features.knowledge_space.services.document_review_service import (
         load_review_config,
     )

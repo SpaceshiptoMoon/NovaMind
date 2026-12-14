@@ -3,16 +3,21 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Path, Query, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 from novamind.features.knowledge_space.api.dependencies import (
     get_audit_service,
     get_current_user_id,
+    get_member_repository,
     get_optional_current_user_id,
     get_space_service,
     validate_space_access,
     validate_space_admin,
 )
+from novamind.features.knowledge_space.models.space_member import SpaceRole
+from novamind.features.knowledge_space.repository.member_repository import MemberRepository
 from novamind.features.knowledge_space.schemas.member_schema import MemberActionResponse
 from novamind.features.knowledge_space.schemas.space_schema import (
+    SpaceAccessInfo,
     SpaceConfigResponse,
     SpaceConfigUpdate,
     SpaceCreate,
@@ -24,6 +29,22 @@ from novamind.features.knowledge_space.services.audit_service import AuditServic
 from novamind.features.knowledge_space.services.space_service import SpaceService
 
 router = APIRouter(tags=["知识空间"])
+
+
+def _member_access(role):
+    """按成员角色构建访问上下文；role None 表示非成员（可见性放行的访客）。
+
+    Args:
+        role: SpaceRole 整数值，None 表示非成员。
+
+    Returns:
+        SpaceAccessInfo（can_read 恒 True——调用方已过读闸门）。
+    """
+    if role is None:
+        return SpaceAccessInfo(can_read=True, is_member=False, effective_role=None)
+    return SpaceAccessInfo(
+        can_read=True, is_member=True, effective_role=int(SpaceRole(role))
+    )
 
 
 @router.post(
@@ -74,6 +95,7 @@ async def get_my_spaces(
     limit: Annotated[int, Query(ge=1, le=1000, description="返回的最大记录数")] = 100,
     user_id: int = Depends(get_current_user_id),
     space_service: SpaceService = Depends(get_space_service),
+    db: AsyncSession = Depends(get_db),
 ):
     """分页列出当前用户所属的空间（含 total 计数）。"""
     # 使用 COUNT 查询获取总记录数
@@ -85,12 +107,16 @@ async def get_my_spaces(
         limit=limit,
     )
 
-    return SpaceListResponse(
-        items=[SpaceResponse.model_validate(s) for s in spaces],
-        total=total,
-        skip=skip,
-        limit=limit,
-    )
+    # 批量填充访问上下文：我的空间全部是成员关系（一次查询取角色映射）
+    member_repo = MemberRepository(db)
+    role_map = await member_repo.get_active_role_map(user_id)
+    items = []
+    for s in spaces:
+        resp = SpaceResponse.model_validate(s)
+        resp.access = _member_access(role_map.get(s.id))
+        items.append(resp)
+
+    return SpaceListResponse(items=items, total=total, skip=skip, limit=limit)
 
 
 @router.get(
@@ -114,12 +140,13 @@ async def get_public_spaces(
         limit=limit,
     )
 
-    return SpaceListResponse(
-        items=[SpaceResponse.model_validate(s) for s in spaces],
-        total=total,
-        skip=skip,
-        limit=limit,
-    )
+    items = []
+    for s in spaces:
+        resp = SpaceResponse.model_validate(s)
+        resp.access = SpaceAccessInfo(can_read=True, is_member=False, effective_role=None)
+        items.append(resp)
+
+    return SpaceListResponse(items=items, total=total, skip=skip, limit=limit)
 
 
 @router.get(
@@ -134,8 +161,9 @@ async def search_spaces(
     limit: Annotated[int, Query(ge=1, le=1000, description="返回的最大记录数")] = 100,
     user_id: int = Depends(get_current_user_id),
     space_service: SpaceService = Depends(get_space_service),
+    db: AsyncSession = Depends(get_db),
 ):
-    """按关键词搜索当前用户可见的空间，分页返回。"""
+    """按关键词搜索当前用户可见的空间（成员 ∨ TEAM ∨ PUBLIC），分页返回。"""
     # 先获取总数
     total = await space_service.count_search_spaces(
         keyword=keyword,
@@ -149,12 +177,16 @@ async def search_spaces(
         limit=limit,
     )
 
-    return SpaceListResponse(
-        items=[SpaceResponse.model_validate(s) for s in spaces],
-        total=total,
-        skip=skip,
-        limit=limit,
-    )
+    # 批量填充访问上下文：命中的成员空间带角色，其余为可见性放行的访客
+    member_repo = MemberRepository(db)
+    role_map = await member_repo.get_active_role_map(user_id)
+    items = []
+    for s in spaces:
+        resp = SpaceResponse.model_validate(s)
+        resp.access = _member_access(role_map.get(s.id))
+        items.append(resp)
+
+    return SpaceListResponse(items=items, total=total, skip=skip, limit=limit)
 
 
 @router.get(
@@ -167,9 +199,16 @@ async def get_space(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     validated: tuple = Depends(validate_space_access),
 ):
-    """读取单个空间详情（空间成员可见）。"""
-    space, _ = validated
-    return SpaceResponse.model_validate(space)
+    """读取单个空间详情（成员 ∨ TEAM/PUBLIC 可读，非成员返回访客上下文）。"""
+    space, member = validated
+    resp = SpaceResponse.model_validate(space)
+    if member is not None and member.is_active():
+        resp.access = SpaceAccessInfo(
+            can_read=True, is_member=True, effective_role=int(SpaceRole(member.role))
+        )
+    else:
+        resp.access = SpaceAccessInfo(can_read=True, is_member=False, effective_role=None)
+    return resp
 
 
 @router.put(

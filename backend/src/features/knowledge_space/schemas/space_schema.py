@@ -87,6 +87,19 @@ class SpaceUpdate(BaseModel):
     config: SpaceConfig | None = Field(None, description="空间配置")
 
 
+class SpaceAccessInfo(BaseModel):
+    """空间访问上下文摘要（后端 resolve_space_access 判定结果的透出）。
+
+    前端按钮/入口渲染只看这份上下文（UI=API 同源），不得自行推断角色。
+    """
+
+    can_read: bool = Field(True, description="当前用户是否可读空间内容")
+    is_member: bool = Field(False, description="当前用户是否为空间 ACTIVE 成员")
+    effective_role: int | None = Field(
+        None, description="生效空间角色: 0-查看者, 1-编辑者, 2-管理员；非成员为 null"
+    )
+
+
 class SpaceResponse(BaseModel):
     """空间响应"""
     model_config = ConfigDict(from_attributes=True)
@@ -99,6 +112,9 @@ class SpaceResponse(BaseModel):
     status: int = Field(..., description="状态: 1-活跃, 2-归档, 3-删除")
     created_at: datetime = Field(..., description="创建时间")
     updated_at: datetime = Field(..., description="更新时间")
+    access: SpaceAccessInfo | None = Field(
+        None, description="当前用户对该空间的访问上下文（列表端点可能省略）"
+    )
 
     @field_serializer('visibility')
     def serialize_visibility(self, value) -> int:
