@@ -461,6 +461,16 @@ html[data-theme='dark'] .el-button--primary:not(.is-link):not(.is-text) {
   --el-button-disabled-text-color: #0a0a0a;
 }
 
+/* 禁用态：暗色下 EP 默认 light-5 淡蓝底刺眼——改暗蓝玻璃底 + 静默墨水蓝字，
+   与浅墨水蓝选中语言同源（disabled 仍可读但明显不可按） */
+html[data-theme='dark'] .el-button--primary:not(.is-link):not(.is-text).is-disabled {
+  --el-button-disabled-bg-color: rgba(134, 175, 212, 0.16);
+  --el-button-disabled-border-color: transparent;
+  --el-button-disabled-text-color: #86afd4;
+  --el-button-disabled-hover-bg-color: rgba(134, 175, 212, 0.16);
+  --el-button-disabled-active-bg-color: rgba(134, 175, 212, 0.16);
+}
+
 /* Element Plus 以 primary 作「控件选中底色」的场景固定为墨水蓝：
    选中态=墨水蓝（与主按钮墨黑解耦），白勾 5:1 */
 html[data-theme='dark'] .el-switch.is-checked .el-switch__core {
