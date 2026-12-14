@@ -361,6 +361,52 @@
               <span class="meta-label">表格数</span>
               <span class="meta-value">{{ document.table_count }}</span>
             </div>
+            <div class="meta-item">
+              <span class="meta-label">复审周期</span>
+              <span class="meta-value">
+                <template v-if="reviewInfo">
+                  {{
+                    reviewInfo.review_cycle_days != null
+                      ? `${reviewInfo.review_cycle_days} 天`
+                      : `空间默认 ${reviewInfo.fallback_cycle_days} 天`
+                  }}
+                </template>
+                <template v-else>—</template>
+                <el-button
+                  v-if="canReview"
+                  link
+                  size="small"
+                  class="review-edit-btn"
+                  @click="toggleReviewEdit"
+                >
+                  改
+                </el-button>
+              </span>
+            </div>
+            <div v-if="reviewInfo?.next_review_at" class="meta-item">
+              <span class="meta-label">下次复审</span>
+              <span class="meta-value">{{ formatDate(reviewInfo.next_review_at) }}</span>
+            </div>
+            <div v-if="reviewEditVisible" class="review-edit-row">
+              <el-select
+                v-model="reviewCycleInput"
+                size="small"
+                style="width: 130px"
+                placeholder="选择周期"
+              >
+                <el-option label="空间默认" :value="null" />
+                <el-option v-for="d in [7, 30, 90, 180, 365]" :key="d" :label="`${d} 天`" :value="d" />
+              </el-select>
+              <el-button
+                size="small"
+                type="primary"
+                :loading="reviewSaving"
+                :disabled="reviewCycleInput === (reviewInfo?.review_cycle_days ?? null)"
+                @click="saveReviewCycle"
+              >
+                保存
+              </el-button>
+            </div>
             <div v-if="document.image_count != null" class="meta-item">
               <span class="meta-label">图片数</span>
               <span class="meta-value">{{ document.image_count }}</span>
@@ -527,12 +573,15 @@ import MarkdownRenderer from '@/components/common/MarkdownRenderer.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
 import { Close, ArrowRight, View, Edit, Plus, CopyDocument } from '@element-plus/icons-vue'
 import { documentApi } from '@/api/knowledge'
+import { useUserStore } from '@/stores/user'
+import { usePermissionStore } from '@/stores/permission'
+import { useMySpaceRole } from '@/composables/useMySpaceRole'
 import Pagination from '@/components/common/Pagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import DocumentOriginalPreview from '@/components/knowledge/DocumentOriginalPreview.vue'
 import DocumentCompareView from '@/components/knowledge/DocumentCompareView.vue'
 import { TaskNodeLogTable } from '@/components/knowledge'
-import type { DocumentDetail, Chunk, DocumentTaskItem, VideoNarrativeResponse } from '@/api/types'
+import type { DocumentDetail, Chunk, DocumentTaskItem, VideoNarrativeResponse, DocumentReviewResponse } from '@/api/types'
 import { chunkTypeLabels, getFileTypeStyle, taskStatusMap } from '@/components/knowledge'
 import { formatFileSize, formatDate, formatDuration } from '@/utils/format'
 
@@ -635,6 +684,46 @@ function truncateContent(content: string, maxLen = 80): string {
 }
 
 /** 加载文档详情（含分块总数）并联动首页分块列表；kbId 为 0 时短路不发请求。 */
+// ===== 文档复审（GET/PUT review）：周期展示 + owner/管理员可改 =====
+const userStore = useUserStore()
+const permStore = usePermissionStore()
+const reviewInfo = ref<DocumentReviewResponse | null>(null)
+const reviewEditVisible = ref(false)
+const reviewSaving = ref(false)
+const reviewCycleInput = ref<number | null>(null)
+const { isSpaceAdmin } = useMySpaceRole(spaceId)
+const canReview = computed(
+  () =>
+    document.value != null &&
+    (permStore.isAdmin ||
+      isSpaceAdmin.value ||
+      document.value.uploader_id === userStore.getUserIdFromToken()),
+)
+
+function toggleReviewEdit() {
+  reviewCycleInput.value = reviewInfo.value?.review_cycle_days ?? null
+  reviewEditVisible.value = !reviewEditVisible.value
+}
+
+async function saveReviewCycle() {
+  if (!reviewInfo.value) return
+  reviewSaving.value = true
+  try {
+    reviewInfo.value = await documentApi.updateDocumentReview(
+      spaceId.value,
+      kbId.value,
+      docId.value,
+      reviewCycleInput.value,
+    )
+    reviewEditVisible.value = false
+    ElMessage.success('复审周期已更新')
+  } catch {
+    // 权限不足等由拦截器统一提示
+  } finally {
+    reviewSaving.value = false
+  }
+}
+
 async function fetchDocument() {
   if (kbId.value === 0) return
   loading.value = true
@@ -648,6 +737,11 @@ async function fetchDocument() {
     await fetchNarrative()
     void fetchWikiReferences()
     if (narrative.value?.status === 'running') scheduleNarrativePolling()
+    // 复审状态旁路拉取（失败静默——属性卡显示 '—' 不阻塞主数据）
+    void documentApi
+      .getDocumentReview(spaceId.value, kbId.value, docId.value)
+      .then((r) => (reviewInfo.value = r))
+      .catch(() => {})
   } catch {
     // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
@@ -1210,6 +1304,18 @@ function maybeAutoExpandTimeline() {
   gap: var(--space-3);
   padding: 7px 0;
   border-bottom: 1px dashed var(--color-border-light);
+}
+
+.review-edit-btn {
+  margin-left: var(--space-2);
+  padding: 0 2px;
+}
+
+.review-edit-row {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .sidebar-card .meta-item:last-child {

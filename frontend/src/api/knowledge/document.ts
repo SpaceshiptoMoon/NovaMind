@@ -13,6 +13,7 @@ import type {
   VideoNarrativeResponse,
   VideoNarrativeTriggerResponse,
   DocumentReviewInfo,
+  DocumentReviewResponse,
 } from '../types'
 
 /**
@@ -300,6 +301,26 @@ export const documentApi = {
   confirmDocumentReview(spaceId: number, kbId: number, documentId: number) {
     return request.post<DocumentReviewInfo>(
       `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${documentId}/review/confirm`,
+    )
+  },
+
+  /** 文档复审状态（周期/下次复审时间/空间回退周期；空间成员可读） */
+  getDocumentReview(spaceId: number, kbId: number, docId: number): Promise<DocumentReviewResponse> {
+    return request.get<DocumentReviewResponse>(
+      `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/review`,
+    )
+  },
+
+  /** 设置复审周期（null=回退空间默认；只改周期不顺延到期日——顺延走确认复审）。owner/管理员 */
+  updateDocumentReview(
+    spaceId: number,
+    kbId: number,
+    docId: number,
+    reviewCycleDays: number | null,
+  ): Promise<DocumentReviewResponse> {
+    return request.put<DocumentReviewResponse>(
+      `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/review`,
+      { review_cycle_days: reviewCycleDays },
     )
   },
 

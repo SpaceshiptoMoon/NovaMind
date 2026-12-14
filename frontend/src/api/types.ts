@@ -1553,6 +1553,33 @@ export interface UploadTestSetResponse {
   message: string
 }
 
+/** 用例列表直接建测试集（失败用例沉淀；后端生成 JSON 走同一持久化路径） */
+export interface TestSetCreateResponse {
+  test_set_id: number
+  name: string
+  filename: string
+  file_type: string
+  file_size: number
+  total_cases: number
+  message: string
+}
+
+/** 文档复审状态（周期/下次复审时间/空间回退周期） */
+export interface DocumentReviewResponse {
+  document_id: number
+  /** 文档复审周期（天）；null = 用空间默认 */
+  review_cycle_days: number | null
+  /** 下次复审时间；null = 未排期 */
+  next_review_at: string | null
+  /** 空间默认回退周期（天），配置面 */
+  fallback_cycle_days: number
+}
+
+/** 设置文档复审周期（null = 清除回退空间默认；只改周期不顺延到期日） */
+export interface DocumentReviewSettingsUpdateRequest {
+  review_cycle_days: number | null
+}
+
 export interface EvaluationConfig {
   search_mode?: string
   top_k?: number
