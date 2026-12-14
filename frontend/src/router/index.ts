@@ -113,10 +113,19 @@ const router = createRouter({
           },
         },
         {
-          // 跨空间全局检索（消费侧入口）：门户 Hero 搜索框与顶栏搜索位的落地页
+          // 跨空间全局检索（消费侧入口）：门户 Hero 搜索框与 ⌘K 面板「深度检索」的落地页
           path: 'search',
           name: 'GlobalSearch',
           component: () => import('@/views/search/GlobalSearchView.vue'),
+          meta: { title: '知识检索' },
+        },
+        {
+          // 本库检索的无空间首页（零空间账号/无空间上下文）：与 :id/search 同组件，
+          // 页内引导先建空间；已有空间时由页面自动重定向到最近/首个空间的检索页，
+          // 顶栏「检索」tab 不再兜底到全局检索页（用户纠正：tab 恒为本库检索形态）
+          path: '/home/spaces/search',
+          name: 'SearchHome',
+          component: () => import('@/views/space/SearchView.vue'),
           meta: { title: '知识检索' },
         },
         {

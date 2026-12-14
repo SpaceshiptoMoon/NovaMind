@@ -4,7 +4,7 @@
       <span v-if="it.divider" class="sub-divider" />
       <RouterLink
         v-else
-        :to="it.to"
+        :to="it.to!"
         class="sub-item"
         :class="{ on: it.active, ctx: it.ctx }"
       >
@@ -57,7 +57,7 @@ const ADMIN_NAMES = new Set(['ModelConfig', 'ApiKeyManage', 'UserManage', 'RoleM
 
 const domain = computed<'kb' | 'ops' | 'search' | 'admin' | null>(() => {
   const n = String(route.name || '')
-  if (n === 'GlobalSearch' || n === 'Search') return 'search'
+  if (n === 'GlobalSearch' || n === 'Search' || n === 'SearchHome') return 'search'
   if (OPS_NAMES.has(n)) return 'ops'
   if (ADMIN_NAMES.has(n)) return 'admin'
   if (n === 'KbEvaluation') return 'eval'
@@ -67,7 +67,18 @@ const domain = computed<'kb' | 'ops' | 'search' | 'admin' | null>(() => {
 
 const kbName = computed(() => spaceStore.currentSpaceKbs.find((k) => k.id === routeKbId.value)?.name || '')
 
-const items = computed(() => {
+/** 二级条单项目形：divider 项只有 divider 字段，其余字段可选（联合异形会让模板窄化失败） */
+interface SubNavItem {
+  label?: string
+  to?: string
+  ctx?: boolean
+  active?: boolean
+  divider?: boolean
+  badge?: string | number
+  badgeRed?: boolean
+}
+
+const items = computed<SubNavItem[]>(() => {
   const d = domain.value
   if (!d) return []
   const sid = routeSpaceId.value

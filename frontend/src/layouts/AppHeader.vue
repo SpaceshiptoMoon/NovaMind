@@ -20,7 +20,7 @@
           type="button"
           class="domain-tab"
           :class="{ 'is-active': domain === 'search' }"
-          title="当前知识库内检索；无知识库上下文时为跨空间检索"
+          title="当前知识库内检索；无空间上下文时引导选择或创建空间"
           @click="goSearch"
         >
           检索
@@ -225,7 +225,7 @@ const OPS_NAMES = new Set(['SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'Sp
 /** 当前域：三域 tab 的高亮依据 */
 const domain = computed<'kb' | 'search' | 'eval' | 'ops' | null>(() => {
   const n = String(route.name || '')
-  if (n === 'GlobalSearch' || n === 'Search') return 'search'
+  if (n === 'GlobalSearch' || n === 'Search' || n === 'SearchHome') return 'search'
   if (n === 'KbEvaluation') return 'eval'
   if (OPS_NAMES.has(n)) return 'ops'
   if (KB_NAMES.has(n)) return 'kb'
@@ -242,14 +242,16 @@ function goKb() {
 
 function goSearch() {
   // 检索 tab 绑定本库检索接口（用户指定）：有空间上下文一律进本库检索页，
-  // 无 KB 上下文时页面右栏可选库（自动预选）；无空间上下文兜底全局检索
+  // 无 KB 上下文时页面右栏可选库（自动预选）；无空间上下文进无空间首页
+  // （零空间引导建空间，有空间自动重定向最近/首个）——不兜底全局检索页，
+  // 新账号点检索落在全局页是错误形态（用户纠正）
   const sid = routeSpaceId.value ?? spaceStore.currentSpace?.id ?? null
   if (sid != null) {
     const kbid = routeKbId.value
     void router.push(kbid != null ? `/home/spaces/${sid}/search?kbId=${kbid}` : `/home/spaces/${sid}/search`)
     return
   }
-  void router.push('/home/search')
+  void router.push('/home/spaces/search')
 }
 
 const opsDisabledReason = computed(() =>
