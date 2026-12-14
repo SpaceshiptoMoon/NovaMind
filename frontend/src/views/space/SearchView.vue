@@ -255,26 +255,14 @@
             </el-select>
           </div>
 
-          <!-- 检索模式：默认三档预设（消费侧降复杂度），专家模式恢复 9 模式直选 -->
+          <!-- 检索模式：九种模式全量直选（含关键字/向量/混合 × 内容/问题/全字段），
+               选项附后端描述；模式可用性由 getSearchModes 按 KB 能力裁定，不可用自动降级 -->
           <div class="param-section">
             <label class="param-section-label">检索模式</label>
-            <el-radio-group
-              v-if="!expertMode"
-              v-model="presetKey"
-              size="small"
-              class="preset-group"
-            >
-              <el-radio-button
-                v-for="p in SEARCH_PRESETS"
-                :key="p.key"
-                :value="p.key"
-                :label="p.label"
-              />
-            </el-radio-group>
             <el-select
-              v-else
               v-model="searchForm.search_mode"
-              size="small"
+              filterable
+              placeholder="选择检索模式"
               class="param-full-select"
             >
               <el-option
@@ -282,12 +270,13 @@
                 :key="mode.mode"
                 :label="mode.label"
                 :value="mode.mode"
-              />
+              >
+                <div class="mode-option">
+                  <span class="mode-option-label">{{ mode.label }}</span>
+                  <span class="mode-option-desc">{{ mode.description }}</span>
+                </div>
+              </el-option>
             </el-select>
-            <div class="expert-row">
-              <span class="expert-label">专家模式</span>
-              <el-switch v-model="expertMode" size="small" />
-            </div>
           </div>
 
           <!-- 基础参数 -->
@@ -552,12 +541,13 @@
  * /home/spaces/search（SearchHome，零空间账号引导建空间，有空间自动重定向）。
  *
  * 检索首页范式：未检索时主区是居中大输入 + 贴合检索钮（hero），检索后查询框
- * 降级为顶部命令条，结果流与右侧参数白卡同栅格展开；默认三档预设（语义/混合/
- * AI 问答，消费侧降复杂度），「专家模式」打开后恢复 9 种检索模式直选与高级
- * 参数墙（LLM 采样参数归拢在顶部开关区）。检索范围（空间/库）以路由为唯一
- * 事实源：?kbId= 回写 searchForm.kb_id，切换范围即重置上一轮会话。结果卡片
- * 与 AI 回答面板为共享组件（含关键词高亮）；wiki_page 命中卡片可点击直达
- * 对应 Wiki 页面；支持 ?q= 深链自动检索。
+ * 降级为顶部命令条，结果流与右侧参数白卡同栅格展开；检索模式九种全量直选
+ * （关键字/向量/混合 × 内容/问题/全字段，选项附后端描述，AI 问答 = 混合 +
+ * LLM 回答开关组合），高级参数收在「高级设置」折叠（LLM 采样参数归拢在顶部
+ * 开关区）。检索范围（空间/库）以路由为唯一事实源：?kbId= 回写
+ * searchForm.kb_id，切换范围即重置上一轮会话。结果卡片与 AI 回答面板为共享
+ * 组件（含关键词高亮）；wiki_page 命中卡片可点击直达对应 Wiki 页面；支持
+ * ?q= 深链自动检索。
  */
 
 import { ref, reactive, computed, onMounted, nextTick, watch } from 'vue'
@@ -571,28 +561,11 @@ import { trackCitationClick } from '@/api/knowledge/spaceStats'
 import { SearchAnswerPanel, SearchResultCard } from '@/components/knowledge'
 import type { KnowledgeBase, SearchMode, SearchResultItem, SearchResponse } from '@/api/types'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { SEARCH_PRESETS, getPreset, type SearchPresetKey } from '@/utils/searchModes'
 
 const route = useRoute()
 const router = useRouter()
 
 const spaceId = computed(() => Number(route.params.id))
-// ===== 三档预设与专家模式 =====
-// 默认三档（语义/混合/AI 问答）映射 9 模式；专家模式直选原始模式 + 高级参数墙。
-// 关闭专家模式时按当前预设档回写（显式降级，不保留专家选择的 question_* 等模式）。
-const expertMode = ref(false)
-const presetKey = ref<SearchPresetKey>('hybrid')
-
-function applyPreset(key: SearchPresetKey) {
-  const preset = getPreset(key)
-  searchForm.search_mode = preset.mode
-  searchForm.llm_enabled = preset.llmEnabled
-}
-
-watch(presetKey, (key) => applyPreset(key))
-watch(expertMode, (on) => {
-  if (!on) applyPreset(presetKey.value)
-})
 
 function openWikiResult(result: SearchResultItem) {
   const meta = (result.metadata as Record<string, unknown> | null) ?? {}
@@ -912,8 +885,6 @@ async function fetchSearchModes() {
 function handleReset() {
   const kbId = searchForm.kb_id
   Object.assign(searchForm, { ...defaultSearchForm, kb_id: kbId, query: searchForm.query })
-  // 预设档复位到混合（与 defaultSearchForm 的 content_hybrid + llm off 对齐）
-  presetKey.value = 'hybrid'
 }
 
 /** 会话级重置（空态「重置检索」）：参数复位 + 清查询 + 回检索首页 */
@@ -1580,33 +1551,25 @@ onMounted(async () => {
   }
 }
 
-/* 三档预设按钮组：全宽分段控件 */
-.preset-group {
-  width: 100%;
+/* 检索模式下拉选项：标签 + 后端描述两行（九模式全量直选，描述消歧义） */
+.mode-option {
   display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+  min-width: 0;
 }
 
-.preset-group :deep(.el-radio-button) {
-  flex: 1;
-}
-
-.preset-group :deep(.el-radio-button__inner) {
-  width: 100%;
-  padding: 6px 0;
-  font-size: var(--text-xs);
-}
-
-/* 专家模式行：分段控件/模式下拉与开关同区收尾 */
-.expert-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: var(--space-2);
-}
-
-.expert-label {
+.mode-option-label {
   font-size: var(--text-sm);
-  color: var(--color-text-secondary);
+  line-height: 1.4;
+}
+
+.mode-option-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-text-muted);
+  white-space: normal;
 }
 
 /* AI 回答失败降级提示（生成失败不挡检索结果） */
