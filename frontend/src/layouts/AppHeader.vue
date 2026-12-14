@@ -258,15 +258,34 @@ const opsDisabledReason = computed(() =>
   spaceStore.currentSpace || routeSpaceId.value ? '当前知识库的运营看板' : '先创建或选择一个空间',
 )
 
-function goEval() {
-  // 测评 tab = 当前 KB 的效果评估；无 KB 上下文时回落知识库列表选库
+async function goEval() {
+  // 测评 tab = 当前 KB 的效果评估（KB 颗粒度页面）。上下文不全时显式补齐，
+  // 不再静默回落 KB 列表——同路由重复推导航被吞掉即「点击没反应」（用户反馈）：
+  // 有空间无 KB 上下文 → 取空间登记册第一个活跃库（与检索页首库预选同口径）；
+  // 零活跃库 toast 引导先建库；无空间 → toast 说明原因后落 KB 页建空间引导
   const sid = routeSpaceId.value ?? spaceStore.currentSpace?.id ?? null
-  const kbid = routeKbId.value
-  if (sid != null && kbid != null) {
-    void router.push(`/home/spaces/${sid}/knowledge-bases/${kbid}/evaluation`)
+  if (sid == null) {
+    ElMessage.warning('先创建知识空间与知识库，再进入效果评估')
+    goKb()
     return
   }
-  goKb()
+  const routeKb = routeKbId.value
+  if (routeKb != null) {
+    void router.push(`/home/spaces/${sid}/knowledge-bases/${routeKb}/evaluation`)
+    return
+  }
+  // 登记册未就绪或属于别的空间时先拉一次（评估目标必须真实存在，不猜 id）
+  const kbs =
+    spaceStore.currentSpaceKbs[0]?.space_id === sid
+      ? spaceStore.currentSpaceKbs
+      : await spaceStore.fetchCurrentSpaceKbs(sid).catch(() => [])
+  const kb = kbs[0]
+  if (!kb) {
+    ElMessage.warning('当前空间还没有活跃知识库，先创建一个再测评')
+    void router.push(`/home/spaces/${sid}/knowledge-bases`)
+    return
+  }
+  void router.push(`/home/spaces/${sid}/knowledge-bases/${kb.id}/evaluation`)
 }
 
 function goOps() {
