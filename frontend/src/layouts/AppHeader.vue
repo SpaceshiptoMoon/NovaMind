@@ -167,7 +167,7 @@
  * + 搜索/通知/主题/用户。管理类入口收编进用户菜单——
  * 顶栏不再出现非知识库颗粒度的跳转。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -289,8 +289,9 @@ async function goEval() {
 }
 
 function goOps() {
+  const lastId = userStore.getUserIdFromToken()
   const sid =
-    routeSpaceId.value ?? spaceStore.currentSpace?.id ?? spaceStore.getLastSpaceId(userStore.getUserIdFromToken()) ?? null
+    routeSpaceId.value ?? spaceStore.currentSpace?.id ?? (lastId != null ? spaceStore.getLastSpaceId(lastId) : null) ?? null
   if (sid == null) {
     ElMessage.warning(opsDisabledReason.value)
     return

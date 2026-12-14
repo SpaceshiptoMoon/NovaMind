@@ -116,7 +116,7 @@
       <div class="config-footer">
         <div class="footer-actions">
           <el-button @click="goList">取消</el-button>
-          <el-button type="primary" :loading="saving" @click="onSave">保存配置</el-button>
+          <el-button v-if="canEdit" type="primary" :loading="saving" @click="onSave">保存配置</el-button>
         </div>
       </div>
     </el-card>
@@ -137,6 +137,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/common/PageHeader.vue'
+import { useSpaceAccess } from '@/composables/useSpaceAccess'
 import { knowledgeBaseApi } from '@/api/knowledge'
 import {
   applyTextParsingConfig,
@@ -175,6 +176,8 @@ import type {
 
 const route = useRoute()
 const router = useRouter()
+// 空间访问上下文：保存配置=EDITOR（UI=API 同源）
+const { canEdit } = useSpaceAccess()
 
 const spaceId = computed(() => Number(route.params.id))
 const kbId = computed(() => Number(route.params.kbId))

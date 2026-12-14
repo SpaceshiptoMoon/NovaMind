@@ -163,7 +163,7 @@
                   </template>
 
                   <div class="sidebar-footer">
-                    <el-button size="small" class="new-page-btn" @click="openCreate">
+                    <el-button v-if="canEdit" size="small" class="new-page-btn" @click="openCreate">
                       <el-icon><Plus /></el-icon>
                       新建页面
                     </el-button>
@@ -198,7 +198,7 @@
                           </div>
                         </div>
                         <div class="page-actions">
-                          <el-button size="small" @click="openEditor">编辑</el-button>
+                          <el-button v-if="canEdit" size="small" @click="openEditor">编辑</el-button>
                           <el-button size="small" @click="openHistory">历史</el-button>
                           <el-dropdown trigger="click" @command="onPageCommand">
                             <el-button size="small" text>
@@ -208,7 +208,7 @@
                               <el-dropdown-menu>
                                 <el-dropdown-item command="sources">查看来源</el-dropdown-item>
                                 <el-dropdown-item command="report">报告问题</el-dropdown-item>
-                                <el-dropdown-item command="delete" divided
+                                <el-dropdown-item v-if="canEdit" command="delete" divided
                                   >删除页面</el-dropdown-item
                                 >
                               </el-dropdown-menu>
@@ -397,7 +397,7 @@
                   </el-radio-group>
                   <div class="toolbar-right">
                     <el-button
-                      v-if="lintFixableCount"
+                      v-if="lintFixableCount && canManage"
                       size="small"
                       type="warning"
                       plain
@@ -541,7 +541,7 @@
       </el-form>
       <template #footer>
         <el-button @click="editorVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveEditor">保存</el-button>
+        <el-button v-if="canEdit" type="primary" :loading="saving" @click="saveEditor">保存</el-button>
       </template>
     </el-drawer>
 
@@ -562,6 +562,7 @@
               >对比</el-button
             >
             <el-button
+              v-if="canEdit"
               size="small"
               text
               type="warning"
@@ -708,6 +709,7 @@
 
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
+import { useSpaceAccess } from '@/composables/useSpaceAccess'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -737,6 +739,8 @@ import type {
 
 const route = useRoute()
 const router = useRouter()
+// 空间访问上下文：Wiki 写按钮渲染唯一依据（写操作=EDITOR，自动修复=ADMIN；UI=API 同源）
+const { canEdit, canManage } = useSpaceAccess()
 const spaceId = computed(() => Number(route.params.id))
 // 非法 kbId 兜 0 + 空态，不打 NaN 请求（对齐 DocumentView 模式）
 const kbId = computed(() => Number(route.params.kbId) || 0)

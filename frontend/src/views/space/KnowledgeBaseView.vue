@@ -67,7 +67,7 @@
             </div>
           </el-popover>
           <!-- 空间设置入口贴着空间切换器：设置属于当前选中空间，不再上顶栏 -->
-          <el-tooltip content="空间设置" placement="top">
+          <el-tooltip v-if="canManage" content="空间设置" placement="top">
             <button type="button" class="sw-cfg" aria-label="空间设置" @click="router.push(`/home/spaces/${spaceId}/settings`)">
               <el-icon><Setting /></el-icon>
             </button>
@@ -87,7 +87,7 @@
           :prefix-icon="Search"
           class="header-search"
         />
-        <el-button type="primary" @click="showCreateDialog">
+        <el-button v-if="canEdit" type="primary" @click="showCreateDialog">
           <el-icon><Plus /></el-icon>
           新建知识库
         </el-button>
@@ -176,7 +176,7 @@
 
           <!-- hover 操作（右上角，不与内容挤一行） -->
           <div class="kb-actions" @click.stop>
-            <el-tooltip content="编辑" placement="top">
+            <el-tooltip v-if="canEdit" content="编辑" placement="top">
               <el-button size="small" circle text aria-label="编辑" @click="showEditDialog(kb)">
                 <el-icon><Edit /></el-icon>
               </el-button>
@@ -186,17 +186,17 @@
                 <el-icon><Setting /></el-icon>
               </el-button>
             </el-tooltip>
-            <el-tooltip v-if="kb.status === 1" content="归档" placement="top">
+            <el-tooltip v-if="kb.status === 1 && canEdit" content="归档" placement="top">
               <el-button size="small" circle text aria-label="归档" @click="handleArchive(kb)">
                 <el-icon><FolderOpened /></el-icon>
               </el-button>
             </el-tooltip>
-            <el-tooltip v-else content="激活" placement="top">
+            <el-tooltip v-else-if="canEdit" content="激活" placement="top">
               <el-button size="small" circle text aria-label="激活" @click="handleUnarchive(kb)">
                 <el-icon><FolderAdd /></el-icon>
               </el-button>
             </el-tooltip>
-            <el-tooltip content="删除" placement="top">
+            <el-tooltip v-if="canManage" content="删除" placement="top">
               <el-button
                 size="small"
                 circle
@@ -236,7 +236,7 @@
           headline="暂无知识库"
           description="创建知识库，上传文档，开始构建你的知识体系"
         >
-          <el-button type="primary" @click="showCreateDialog"> 新建知识库 </el-button>
+          <el-button v-if="canEdit" type="primary" @click="showCreateDialog"> 新建知识库 </el-button>
         </EmptyState>
       </div>
     </div>
@@ -297,6 +297,7 @@ import {
 } from '@element-plus/icons-vue'
 import { knowledgeBaseApi } from '@/api/knowledge'
 import { useSpaceStore } from '@/stores/space'
+import { useSpaceAccess } from '@/composables/useSpaceAccess'
 import { useUserStore } from '@/stores/user'
 import type { KnowledgeBase, Space } from '@/api/types'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -305,6 +306,8 @@ import { avatarColor } from '@/components/workbench/avatar'
 
 const route = useRoute()
 const router = useRouter()
+// 空间访问上下文：写按钮渲染唯一依据（UI=API 同源）
+const { canEdit, canManage } = useSpaceAccess()
 const spaceStore = useSpaceStore()
 const userStore = useUserStore()
 

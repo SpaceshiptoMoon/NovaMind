@@ -65,6 +65,27 @@
             </button>
             <div v-if="filteredSpaces.length === 0" class="panel-empty">没有匹配的空间</div>
           </div>
+
+          <!-- 公开空间目录：非成员可进入的公开空间（后端 /spaces/public；
+               已加入的公开空间在上方「全部空间」组，此处去重） -->
+          <template v-if="filteredPublicSpaces.length > 0">
+            <div class="panel-divider" />
+            <div class="panel-group-label">公开空间 {{ filteredPublicSpaces.length }}</div>
+            <div class="panel-list">
+              <button
+                v-for="space in filteredPublicSpaces"
+                :key="`public-${space.id}`"
+                type="button"
+                class="panel-row"
+                :class="{ current: space.id === currentSpaceId }"
+                :title="`${space.name}（公开空间，进入后只读浏览）`"
+                @click="selectSpace(space.id)"
+              >
+                <span class="row-name">{{ space.name }}</span>
+                <span class="row-badge">公开</span>
+              </button>
+            </div>
+          </template>
         </div>
 
         <div class="panel-footer">
@@ -125,7 +146,7 @@
  * 规模伸缩：空间 3 个时面板一屏即全部；50+ 时搜索框常驻起效、列表滚动，
  * 侧栏本体一个像素不变长。最近使用组仅空间 >8 时渲染（与全量重复无意义）。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, Collection, Plus, Search } from '@element-plus/icons-vue'
@@ -166,12 +187,34 @@ const filteredSpaces = computed(() => {
   return list.filter((s) => s.name.toLowerCase().includes(kw))
 })
 
+// 公开空间目录：非成员的公开空间（fetchPublicSpaces 已按成员关系去重），
+// 面板打开时拉取一次；搜索关键字同滤
+const filteredPublicSpaces = computed(() => {
+  const kw = searchText.value.trim().toLowerCase()
+  const list = spaceStore.publicSpaces
+  if (!kw) return list
+  return list.filter((s) => s.name.toLowerCase().includes(kw))
+})
+
+async function loadPublicSpaces() {
+  try {
+    await spaceStore.fetchPublicSpaces()
+  } catch {
+    // 公开目录拉取失败静默（面板主体不受影响）
+  }
+}
+
 /** 选空间：跳该空间 KB 列表（fetchSpace 由路由 watch 链接管） */
 function selectSpace(spaceId: number) {
   panelVisible.value = false
   if (spaceId === currentSpaceId.value) return
   void router.push(`/home/spaces/${spaceId}/knowledge-bases`)
 }
+
+// 面板首开时拉公开目录（会话内已有数据则 store 覆盖刷新，开销一次分页请求）
+watch(panelVisible, async (visible) => {
+  if (visible) await loadPublicSpaces()
+})
 
 function openCreateDialog() {
   panelVisible.value = false
@@ -435,6 +478,17 @@ async function handleBatchDeleteSpaces() {
   font-size: var(--text-xs);
   font-weight: var(--weight-normal);
   color: var(--color-text-faint);
+}
+
+/* 公开徽标：描边式小标签，与「当前」文字标形成主次（公开是属性不是状态） */
+.row-badge {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  padding: 0 4px;
+  line-height: 16px;
 }
 
 .panel-empty {

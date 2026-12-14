@@ -334,8 +334,8 @@ const router = useRouter()
 
 // 状态筛选：''=全部（统计卡点击联动，route ?status= 同步——文档列表「失败 N」
 // 点击直达带预筛选；status_counts 由后端恒返回全量口径做徽标）
-type StatusFilter = '' | 'failed' | 'active' | 'completed'
-const statusFilter = ref<StatusFilter>('')
+type StatusFilter = 'all' | 'failed' | 'active' | 'completed'
+const statusFilter = ref<StatusFilter>('all')
 const statusCounts = ref<{ all: number; active: number; completed: number; failed: number }>({
   all: 0, active: 0, completed: 0, failed: 0,
 })
@@ -386,7 +386,7 @@ async function fetchTasks(silent = false) {
     const data = await documentApi.getDocumentTasksOverview(spaceId.value, kbId.value, {
       skip: (page.value - 1) * pageSize.value,
       limit: pageSize.value,
-      status: statusFilter.value || undefined,
+      status: statusFilter.value === 'all' ? undefined : statusFilter.value,
     })
 
     tasks.value = data.items || []

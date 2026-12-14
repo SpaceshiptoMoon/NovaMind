@@ -501,6 +501,7 @@
                     >{{ t }}</el-tag
                   >
                   <el-button
+                    v-if="canEditTags"
                     text
                     size="small"
                     class="tags-edit-btn"
@@ -511,7 +512,7 @@
                     <el-icon><Edit /></el-icon>
                   </el-button>
                 </template>
-                <el-button v-else text size="small" class="tags-add-btn" @click="startEditTags">
+                <el-button v-else-if="canEditTags" text size="small" class="tags-add-btn" @click="startEditTags">
                   <el-icon><Plus /></el-icon>
                   打标签
                 </el-button>
@@ -599,7 +600,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MarkdownRenderer from '@/components/common/MarkdownRenderer.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
-import { Close, ArrowRight, View, Edit, Plus, CopyDocument, Loading } from '@element-plus/icons-vue'
+import { ArrowRight, View, Edit, Plus, CopyDocument, Loading } from '@element-plus/icons-vue'
 import { documentApi } from '@/api/knowledge'
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permission'
@@ -763,7 +764,11 @@ const reviewInfo = ref<DocumentReviewResponse | null>(null)
 const reviewEditVisible = ref(false)
 const reviewSaving = ref(false)
 const reviewCycleInput = ref<number | null>(null)
-const { isSpaceAdmin } = useMySpaceRole(spaceId)
+const { isSpaceAdmin, role: mySpaceRole } = useMySpaceRole(spaceId)
+// 标签编辑=EDITOR 门（PUT tags 后端 EDITOR）；平台管理员短路
+const canEditTags = computed(
+  () => permStore.isAdmin || (mySpaceRole.value ?? -1) >= 1,
+)
 
 // ===== 视频关键帧（frames 端点）：视频文档旁路拉取，失败静默 =====
 const videoFrames = ref<DocumentFramesResponse | null>(null)

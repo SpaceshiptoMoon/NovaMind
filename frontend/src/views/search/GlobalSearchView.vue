@@ -81,6 +81,7 @@
               @play="playClip"
               @stop-clip="stopClip"
               @open-wiki="openWikiResult"
+              @locate="locateResult"
             />
           </div>
         </template>
@@ -174,7 +175,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Search, Setting } from '@element-plus/icons-vue'
+import { Search } from '@element-plus/icons-vue'
 import { searchApi } from '@/api/knowledge'
 import { SearchAnswerPanel, SearchResultCard } from '@/components/knowledge'
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -375,6 +376,16 @@ function openWikiResult(result: GlobalSearchResultItem) {
     path: `/home/spaces/${result.space_id}/knowledge-bases/${result.kb_id}/wiki`,
     query: { page: String(slug) },
   })
+}
+
+/** 定位原文：跳文档详情并携带 chunk 定位（公开空间非成员经读闸门直达） */
+function locateResult(result: GlobalSearchResultItem) {
+  if (!result.space_id || !result.document_id) return
+  // 命中被点击核验 → 引用点击埋点（旁路记账，失败静默）
+  trackCitationClick(result.space_id, result, query.value)
+  void router.push(
+    `/home/spaces/${result.space_id}/documents/${result.document_id}?kbId=${result.kb_id}&chunk_id=${result.chunk_id ?? ''}`,
+  )
 }
 
 // ===== 深链 ?q= 与同页二次推入（门户/顶栏在已在检索页时改 q） =====

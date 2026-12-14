@@ -15,7 +15,7 @@
               <span class="page-head__desc-text">{{ inheritSummary }}</span>
             </p>
           </div>
-          <el-button type="primary" class="page-head__cta" @click="showUploadDialog">
+          <el-button v-if="canEdit" type="primary" class="page-head__cta" @click="showUploadDialog">
             <el-icon><Upload /></el-icon>
             上传文档
           </el-button>
@@ -72,7 +72,7 @@
             >
               全选本页
             </el-checkbox>
-            <el-button v-if="selectedIds.length > 0" @click="showProcessDialog(selectedIds)">
+            <el-button v-if="selectedIds.length > 0 && canEdit" @click="showProcessDialog(selectedIds)">
               批量处理 ({{ selectedIds.length }})
             </el-button>
             <el-input
@@ -238,16 +238,16 @@
                   @click="handleProcessSingle(doc)"
                 />
               </el-tooltip>
-              <el-tooltip v-if="canCancel(doc)" content="取消" placement="top">
+              <el-tooltip v-if="canCancel(doc) && canEdit" content="取消" placement="top">
                 <el-button :icon="Close" text size="small" @click="handleCancelSingle(doc)" />
               </el-tooltip>
-              <el-tooltip v-if="canRetry(doc)" content="重试" placement="top">
+              <el-tooltip v-if="canRetry(doc) && canEdit" content="重试" placement="top">
                 <el-button :icon="RefreshRight" text size="small" @click="handleRetrySingle(doc)" />
               </el-tooltip>
               <el-tooltip content="详情" placement="top">
                 <el-button :icon="View" text size="small" @click="goToDetail(doc.id)" />
               </el-tooltip>
-              <el-tooltip v-if="canDelete(doc)" content="删除" placement="top">
+              <el-tooltip v-if="canDelete(doc) && canEdit" content="删除" placement="top">
                 <el-button
                   :icon="Delete"
                   text
@@ -401,10 +401,13 @@ import {
 import Pagination from '@/components/common/Pagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
+import { useSpaceAccess } from '@/composables/useSpaceAccess'
 import { formatDuration, formatFileSize, formatShortDate } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
+// 空间访问上下文：上传/处理/删除按钮渲染唯一依据（UI=API 同源）
+const { canEdit } = useSpaceAccess()
 
 /** 失败桶点击：跳任务列表预筛选含失败子项的批次（route query 驱动任务页筛选器） */
 function goFailedTasks() {

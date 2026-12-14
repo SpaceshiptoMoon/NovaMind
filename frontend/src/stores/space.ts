@@ -27,6 +27,9 @@ function patchSpace(space: Space): Space {
 export const useSpaceStore = defineStore('space', () => {
   const spaces = ref<Space[]>([])
   const currentSpace = ref<Space | null>(null)
+  // 公开空间目录（/spaces/public；供切换器「公开空间」分组消费——
+  // 公开语义的曝光面：登录用户可读可检索，但不在成员列表里）
+  const publicSpaces = ref<Space[]>([])
 
   // fetchSpace 同 id 去重（侧栏与 SpaceListView 壳双 watch 路由 :id）
   const spaceFetchingId = ref<number | null>(null)
@@ -41,6 +44,17 @@ export const useSpaceStore = defineStore('space', () => {
     const data = await spaceApi.getSpaces(params)
     spaces.value = (data.items || []).map(patchSpace)
     return spaces.value
+  }
+
+  /**
+   * 拉取公开空间目录（分页），剔除我已加入的空间——
+   * 已加入的公开空间已在 spaces 列表，目录只展示「可进入但未加入」的。
+   */
+  async function fetchPublicSpaces(params?: { skip?: number; limit?: number }) {
+    const data = await spaceApi.getPublicSpaces(params)
+    const memberIds = new Set(spaces.value.map((s) => s.id))
+    publicSpaces.value = (data.items || []).filter((s) => !memberIds.has(s.id))
+    return publicSpaces.value
   }
 
   async function fetchSpace(spaceId: number) {
@@ -190,10 +204,12 @@ export const useSpaceStore = defineStore('space', () => {
 
   return {
     spaces,
+    publicSpaces,
     currentSpace,
     currentSpaceKbs,
     kbLoading,
     fetchSpaces,
+    fetchPublicSpaces,
     fetchSpace,
     fetchCurrentSpaceKbs,
     invalidateCurrentSpaceKbs,
