@@ -21,8 +21,8 @@
 /**
  * 域内二级横向导航条（F 方向：取代常驻左侧栏）。
  *
- * 随当前域变化：知识库域列 KB 子页（文档/Wiki/本库检索/评测/任务/配置）；
- * 运营域列五模块；检索/管理域列各自入口；列表页与用户级页面不渲染本条。
+ * 随当前域变化：知识库域列 KB 子页（文档/Wiki/任务/配置）；
+ * 运营域列五模块；检索/测评/管理域有页内范围选择器或页签自明，二级条不渲染。
  * 同时承接原 WorkbenchSidebar 的路由同步副作用（空间上下文/最近访问/
  * KB 登记册拉取），供级联选择器与空间切换器的「最近使用」消费。
  */
@@ -60,12 +60,9 @@ const domain = computed<'kb' | 'ops' | 'search' | 'admin' | null>(() => {
   if (n === 'GlobalSearch' || n === 'Search' || n === 'SearchHome') return 'search'
   if (OPS_NAMES.has(n)) return 'ops'
   if (ADMIN_NAMES.has(n)) return 'admin'
-  if (n === 'KbEvaluation') return 'eval'
   if (KB_NAMES.has(n) || n === 'KnowledgeBases') return 'kb'
   return null
 })
-
-const kbName = computed(() => spaceStore.currentSpaceKbs.find((k) => k.id === routeKbId.value)?.name || '')
 
 /** 二级条单项目形：divider 项只有 divider 字段，其余字段可选（联合异形会让模板窄化失败） */
 interface SubNavItem {
@@ -126,15 +123,6 @@ const items = computed<SubNavItem[]>(() => {
     // 检索域无子页面切换职责：选库走页内「检索范围」选择器，⌘K 快捷键提示在页头
     // 副标题——二级条整条不渲染（用户确认删除）
     return []
-  }
-  if (d === 'eval' && sid && kbid) {
-    // 测评域：KB 名锚点 + 效果评估 tab（顶栏「测评」域的页内导航）
-    const kbBase = `/home/spaces/${sid}/knowledge-bases`
-    return [
-      { label: kbName.value || '知识库', to: kbBase, ctx: true },
-      { divider: true },
-      { label: '效果评估', to: `${kbBase}/${kbid}/evaluation`, active: route.name === 'KbEvaluation' }
-    ]
   }
   if (d === 'admin') {
     return [
