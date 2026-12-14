@@ -97,13 +97,13 @@ async def _resolve_user_from_token(
         raise AuthenticationError("用户不存在")
 
     # 5. 状态检查（is_active/is_deleted 由 user adapter 按 UserStatus 枚举计算）
-    #    - 已删除：一律拒绝
-    #    - 非活跃：仅系统管理员（role_code == 'admin'）放行
+    #    - 已删除/已禁用：一律拒绝，管理员无豁免（业界共识：禁用是账号级阻断；
+    #      应急通道由不可禁用的 is_super_admin 种子账号承担）
     if user.get("is_deleted"):
         raise AuthorizationError("用户已被删除")
     role_code = user.get("role_code")
     is_admin = role_code == "admin"
-    if not user.get("is_active") and not is_admin:
+    if not user.get("is_active"):
         raise AuthorizationError("用户已被禁用")
 
     # 6. 强制改密门禁：管理员重置过密码的用户，除豁免端点外一律拒绝

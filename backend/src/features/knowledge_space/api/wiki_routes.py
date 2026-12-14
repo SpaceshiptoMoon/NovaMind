@@ -1,6 +1,8 @@
 """Wiki 路由：浏览层（列表/详情/索引/搜索/统计/生成状态/来源证据）、写层（创建/更新乐观锁/软删/版本历史/回滚/存量重建）与图谱/lint 闭环。
 
-读操作走 validate_space_access + validate_kb_access；写操作走 validate_kb_writable（额外拒归档 KB）。
+权限分层（可见性只管读，写永远要显式角色）：读操作走 validate_space_access（成员 ∨ TEAM/PUBLIC）
++ validate_kb_access；写操作（建/改/删页、回滚、重建、issue 状态）走 validate_space_editor +
+validate_kb_writable（额外拒归档 KB）；autofix 属破坏性批量修复，走 validate_space_admin。
 """
 from typing import Annotated
 
@@ -10,7 +12,10 @@ from novamind.features.knowledge_space.api.dependencies import (
     get_current_user_id,
     validate_kb_writable,
     validate_space_access,
+    validate_space_admin,
+    validate_space_editor,
 )
+from novamind.features.knowledge_space.models.space_member import SpaceMember
 from novamind.features.knowledge_space.schemas.wiki_schema import (
     WikiAutoFixResponse,
     WikiGraphResponse,
@@ -183,7 +188,7 @@ async def create_page(
     kb_id: Annotated[int, Path(gt=0)],
     body: WikiPageCreateRequest,
     user_id: int = Depends(get_current_user_id),
-    _access: tuple = Depends(validate_space_access),
+    _editor: SpaceMember = Depends(validate_space_editor),
     _kb=Depends(validate_kb_writable),
     db: AsyncSession = Depends(get_db),
 ):
@@ -203,7 +208,7 @@ async def update_page(
     slug: str,
     body: WikiPageUpdateRequest,
     user_id: int = Depends(get_current_user_id),
-    _access: tuple = Depends(validate_space_access),
+    _editor: SpaceMember = Depends(validate_space_editor),
     _kb=Depends(validate_kb_writable),
     db: AsyncSession = Depends(get_db),
 ):
@@ -224,7 +229,7 @@ async def delete_page(
     kb_id: Annotated[int, Path(gt=0)],
     slug: str,
     user_id: int = Depends(get_current_user_id),
-    _access: tuple = Depends(validate_space_access),
+    _editor: SpaceMember = Depends(validate_space_editor),
     _kb=Depends(validate_kb_writable),
     db: AsyncSession = Depends(get_db),
 ):
@@ -296,7 +301,7 @@ async def revert_page(
     kb_id: Annotated[int, Path(gt=0)],
     body: WikiRevertRequest,
     user_id: int = Depends(get_current_user_id),
-    _access: tuple = Depends(validate_space_access),
+    _editor: SpaceMember = Depends(validate_space_editor),
     _kb=Depends(validate_kb_writable),
     db: AsyncSession = Depends(get_db),
 ):
@@ -318,7 +323,7 @@ async def rebuild_wiki(
     kb_id: Annotated[int, Path(gt=0)],
     body: WikiRebuildRequest,
     user_id: int = Depends(get_current_user_id),
-    _access: tuple = Depends(validate_space_access),
+    _editor: SpaceMember = Depends(validate_space_editor),
     _kb=Depends(validate_kb_writable),
     db: AsyncSession = Depends(get_db),
 ):
@@ -391,6 +396,7 @@ async def auto_fix_wiki(
     space_id: Annotated[int, Path(gt=0)],
     kb_id: Annotated[int, Path(gt=0)],
     _user_id: int = Depends(get_current_user_id),
+    _admin: SpaceMember = Depends(validate_space_admin),
     _writable: tuple = Depends(validate_kb_writable),
     db: AsyncSession = Depends(get_db),
 ):
@@ -440,7 +446,7 @@ async def update_issue_status(
     issue_id: str,
     body: WikiIssueStatusUpdateRequest,
     user_id: int = Depends(get_current_user_id),
-    _access: tuple = Depends(validate_space_access),
+    _editor: SpaceMember = Depends(validate_space_editor),
     _kb=Depends(validate_kb_writable),
     db: AsyncSession = Depends(get_db),
 ):

@@ -322,8 +322,8 @@ class AuthService:
         status = 1
 
         # 验证用户状态
-        # - DELETED 用户：完全拒绝
-        # - INACTIVE/BANNED 用户：管理员可刷新，普通用户拒绝
+        # - DELETED/INACTIVE/BANNED 用户：一律拒绝，管理员无豁免
+        #   （禁用是账号级阻断；应急通道由不可禁用的 is_super_admin 种子账号承担）
         if get_user_func:
             user = await get_user_func(user_id)
             if not user:
@@ -338,7 +338,7 @@ class AuthService:
             if user_status == UserStatus.DELETED:
                 cls._logger.warning("用户已被删除", user_id=user_id)
                 return None
-            if user_status != UserStatus.ACTIVE and not is_admin:
+            if user_status != UserStatus.ACTIVE:
                 cls._logger.warning("用户已被禁用", user_id=user_id)
                 return None
             # 从数据库获取最新的用户信息
