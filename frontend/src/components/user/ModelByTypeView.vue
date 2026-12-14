@@ -75,7 +75,7 @@
         </el-table-column>
         <el-table-column label="操作" width="64" align="center">
           <template #default="{ row }: { row: ModelConfig }">
-            <el-dropdown trigger="click" :teleported="false" @command="(cmd: string) => handleRowCommand(cmd, row)">
+            <el-dropdown trigger="click" @command="(cmd: string) => handleRowCommand(cmd, row)">
               <el-button
                 link
                 type="primary"
