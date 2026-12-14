@@ -214,7 +214,7 @@
                 <span class="hero-tag-count">{{ opt.count }}</span>
               </button>
             </div>
-            <p class="hero-hint">可切换语义 / 混合 / AI 问答模式与高级检索参数</p>
+            <p class="hero-hint">支持关键字 / 语义 / 混合等九种检索模式，可在右侧调整参数</p>
           </div>
         </main>
 
@@ -255,8 +255,8 @@
             </el-select>
           </div>
 
-          <!-- 检索模式：九种模式全量直选（含关键字/向量/混合 × 内容/问题/全字段），
-               选项附后端描述；模式可用性由 getSearchModes 按 KB 能力裁定，不可用自动降级 -->
+          <!-- 检索模式：九种模式分组直选（内容/问题/全字段 × 全文/向量/混合），
+               模式可用性由 getSearchModes 按 KB 能力裁定，不可用自动降级 -->
           <div class="param-section">
             <label class="param-section-label">检索模式</label>
             <el-select
@@ -265,17 +265,15 @@
               placeholder="选择检索模式"
               class="param-full-select"
             >
-              <el-option
-                v-for="mode in searchModes"
-                :key="mode.mode"
-                :label="mode.label"
-                :value="mode.mode"
-              >
-                <div class="mode-option">
-                  <span class="mode-option-label">{{ mode.label }}</span>
-                  <span class="mode-option-desc">{{ mode.description }}</span>
-                </div>
-              </el-option>
+              <el-option-group v-for="g in groupedModes" :key="g.label" :label="g.label">
+                <el-option
+                  v-for="mode in g.modes"
+                  :key="mode.mode"
+                  :label="mode.label"
+                  :value="mode.mode"
+                  :title="mode.description"
+                />
+              </el-option-group>
             </el-select>
           </div>
 
@@ -306,24 +304,23 @@
             </div>
           </div>
 
-          <!-- LLM 开关 + 模型 + 采样参数（归拢一处：开关/模型/温度/Top P 同区，开启才见采样行） -->
+          <!-- LLM 开关 + 模型 + 采样参数（关闭时不露禁用控件，留一行说明） -->
           <div class="param-section">
             <div class="param-row">
               <span class="param-label">LLM 回答</span>
               <el-switch v-model="searchForm.llm_enabled" size="small" />
             </div>
-            <el-select
-              v-model="searchForm.llm_model"
-              :disabled="!searchForm.llm_enabled"
-              placeholder="默认模型"
-              clearable
-              size="small"
-              class="param-full-select"
-              style="margin-top: var(--space-2)"
-            >
-              <el-option v-for="m in availableLlmModels" :key="m" :label="m" :value="m" />
-            </el-select>
             <template v-if="searchForm.llm_enabled">
+              <el-select
+                v-model="searchForm.llm_model"
+                placeholder="默认模型"
+                clearable
+                size="small"
+                class="param-full-select"
+                style="margin-top: var(--space-2)"
+              >
+                <el-option v-for="m in availableLlmModels" :key="m" :label="m" :value="m" />
+              </el-select>
               <div class="adv-row llm-tune-row">
                 <span class="adv-label">温度</span>
                 <el-slider
@@ -347,6 +344,7 @@
                 />
               </div>
             </template>
+            <div v-else class="param-hint">开启后由大模型生成直接回答，可指定模型与采样参数</div>
           </div>
 
           <!-- 高级设置折叠（仅专家模式：权重/Rerank/改写等工程参数不暴露给消费侧） -->
@@ -765,6 +763,24 @@ function toggleHeroTag(tag: string) {
 }
 
 const searchModes = ref<SearchMode[]>([])
+
+/** 九模式按字段维度分组（内容/问题/全字段）：下拉分组展示，行保持单行紧凑 */
+const groupedModes = computed(() => {
+  const prefixLabel: Record<string, string> = {
+    content_: '内容检索',
+    question_: '问题检索',
+    all_: '全字段检索',
+  }
+  const groups = new Map<string, SearchMode[]>()
+  for (const m of searchModes.value) {
+    const key = Object.keys(prefixLabel).find((p) => m.mode.startsWith(p)) ?? ''
+    const label = prefixLabel[key] ?? '其他'
+    if (!groups.has(label)) groups.set(label, [])
+    groups.get(label)!.push(m)
+  }
+  return Array.from(groups.entries()).map(([label, modes]) => ({ label, modes }))
+})
+
 const searchResults = ref<SearchResultItem[]>([])
 
 /** 命中分无区分度（融合归一后全部同顶格）时不展示百分比假信号 */
@@ -1551,25 +1567,20 @@ onMounted(async () => {
   }
 }
 
-/* 检索模式下拉选项：标签 + 后端描述两行（九模式全量直选，描述消歧义） */
-.mode-option {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 2px 0;
-  min-width: 0;
-}
-
-.mode-option-label {
-  font-size: var(--text-sm);
-  line-height: 1.4;
-}
-
-.mode-option-desc {
+/* 检索模式下拉：分组标题小字弱化，行保持单行紧凑（描述走 title 悬停提示） */
+.param-section :deep(.el-select-group__title) {
   font-size: 11px;
-  line-height: 1.4;
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-faint);
+  padding-left: var(--space-3);
+}
+
+/* LLM 关闭时的一行说明（替代禁用态死控件） */
+.param-hint {
+  margin-top: var(--space-2);
+  font-size: 11px;
+  line-height: 1.5;
   color: var(--color-text-muted);
-  white-space: normal;
 }
 
 /* AI 回答失败降级提示（生成失败不挡检索结果） */
