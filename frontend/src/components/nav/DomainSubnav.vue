@@ -22,7 +22,7 @@
  * 域内二级横向导航条（F 方向：取代常驻左侧栏）。
  *
  * 随当前域变化：知识库域列 KB 子页（文档/Wiki/任务/配置）；
- * 运营域列五模块；检索/测评/管理域有页内范围选择器或页签自明，二级条不渲染。
+ * 检索/测评/运营/管理域有页内范围选择器或页签自明，二级条不渲染。
  * 同时承接原 WorkbenchSidebar 的路由同步副作用（空间上下文/最近访问/
  * KB 登记册拉取），供级联选择器与空间切换器的「最近使用」消费。
  */
@@ -52,13 +52,11 @@ const routeKbId = computed(() => {
 })
 
 const KB_NAMES = new Set(['Documents', 'DocumentTasks', 'KbConfig', 'DocumentDetail', 'KbWiki'])
-const OPS_NAMES = new Set(['SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth'])
 const ADMIN_NAMES = new Set(['ModelConfig', 'ApiKeyManage', 'UserManage', 'RoleManage'])
 
-const domain = computed<'kb' | 'ops' | 'search' | 'admin' | null>(() => {
+const domain = computed<'kb' | 'search' | 'admin' | null>(() => {
   const n = String(route.name || '')
   if (n === 'GlobalSearch' || n === 'Search' || n === 'SearchHome') return 'search'
-  if (OPS_NAMES.has(n)) return 'ops'
   if (ADMIN_NAMES.has(n)) return 'admin'
   if (KB_NAMES.has(n) || n === 'KnowledgeBases') return 'kb'
   return null
@@ -100,24 +98,6 @@ const items = computed<SubNavItem[]>(() => {
   if (d === 'kb') {
     // KB 列表页本身：页头左上角已有空间下拉，二级条不再重复渲染（items 为空即不挂载）
     return []
-  }
-  if (d === 'ops' && sid) {
-    // 运营域后端口径是空间级：上下文段如实标注「空间名（空间范围）」，
-    // 当前 KB 有则附效果评估（KB 颗粒度入口）
-    const spaceName =
-      spaceStore.spaces.find((s) => s.id === sid)?.name || spaceStore.currentSpace?.name || ''
-    const base = `/home/spaces/${sid}/ops`
-    return [
-      {
-        label: `${spaceName}（空间范围）`,
-        to: `/home/spaces/${sid}/knowledge-bases`,
-        ctx: true
-      },
-      { label: '统一待办', to: base, active: route.name === 'SpaceOpsInbox' },
-      { label: '缺口治理', to: `${base}/gaps`, active: route.name === 'SpaceOpsGaps' },
-      { label: '建议队列', to: `${base}/queue`, active: route.name === 'SpaceOpsQueue' },
-      { label: '健康报告', to: `${base}/health`, active: route.name === 'SpaceOpsHealth' }
-    ]
   }
   if (d === 'search') {
     // 检索域无子页面切换职责：选库走页内「检索范围」选择器，⌘K 快捷键提示在页头
