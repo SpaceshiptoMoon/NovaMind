@@ -665,8 +665,9 @@ function stopClip() {
 
 const searching = ref(false)
 const hasSearched = ref(false)
-// 高级参数全部平铺可见（走查反馈：配置不应藏在专家模式里）
-const advancedCollapsed = ref<string[]>(['advanced'])
+// 高级参数墙默认收起（用户反馈：整墙平铺太丑）；顶部四组（范围/模式/阈值/LLM）
+// 保持常驻，工程参数点开高级设置再看
+const advancedCollapsed = ref<string[]>([])
 
 // ===== 检索范围：跨空间选库（空间 → 库联动；路由为唯一事实源） =====
 const spaceStore = useSpaceStore()
