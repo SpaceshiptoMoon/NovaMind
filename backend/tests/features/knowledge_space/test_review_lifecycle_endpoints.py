@@ -27,6 +27,8 @@ from novamind.features.knowledge_space.api.dependencies import (
     get_lifecycle_service,
     validate_space_member,
 )
+from novamind.features.knowledge_space.api import document_routes
+from unittest.mock import AsyncMock as _AsyncMock
 from novamind.features.knowledge_space.api.document_routes import router as doc_router
 from novamind.features.knowledge_space.exceptions import (
     DocumentLifecycleTransitionError,
@@ -81,6 +83,12 @@ def _make_app(
 
     app.dependency_overrides[get_current_user_id] = lambda: USER_ID
     app.dependency_overrides[validate_space_member] = lambda: _member(role)
+    # 复审 GET 已换读闸门：覆盖读门与 hidden 清单桩（全可见）
+    from novamind.features.knowledge_space.api.dependencies import validate_space_access
+    app.dependency_overrides[validate_space_access] = lambda: (
+        SimpleNamespace(id=1, visibility=2, status=1, is_deleted=lambda: False),
+        _member(role),
+    )
     app.dependency_overrides[get_document_query_service] = lambda: SimpleNamespace(
         get_document=AsyncMock(return_value=document)
     )
@@ -97,6 +105,7 @@ def _make_app(
         or AsyncMock(return_value=_doc(lifecycle_status="active")),
     )
     app.dependency_overrides[get_lifecycle_service] = lambda: lifecycle_service
+    document_routes.get_hidden_doc_ids_strict = _AsyncMock(return_value=[])
     return app, {
         "review": review_service,
         "lifecycle": lifecycle_service,

@@ -797,12 +797,13 @@ class SearchService:
                 not in (SpaceVisibility.TEAM, SpaceVisibility.PUBLIC)
             ):
                 # PRIVATE 非成员：仅系统管理员兜底放行（路由层读闸门已用同一谓词，
-                # 此处覆盖绕过路由直调服务层的路径）
-                from novamind.features.user.repository.user_repository import (
-                    UserRepository,
-                )
+                # 此处覆盖绕过路由直调服务层的路径）。经 models 公共面直查，
+                # 不引跨 feature repository（架构门禁：repository 不跨 feature）
+                from novamind.features.user.models.user import User
 
-                user = await UserRepository(self.session).get_user_by_id(user_id)
+                user = (await self.session.execute(
+                    select(User).where(User.id == user_id)
+                )).scalar_one_or_none()
                 if user is None or not user.is_admin:
                     raise SpaceAccessDeniedError(kb.space_id, user_id, "无权访问此知识库")
 

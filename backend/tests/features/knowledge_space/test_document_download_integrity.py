@@ -21,6 +21,7 @@ from novamind.core.database.database import get_db
 from novamind.features.knowledge_space.api.dependencies import (
     get_current_user_id,
     get_document_query_service,
+    validate_space_access,
     validate_space_member,
 )
 from novamind.features.knowledge_space.api.document_routes import router
@@ -56,6 +57,14 @@ def _build_app(document, download_bytes=b"file-bytes"):
 
     app.dependency_overrides[get_db] = lambda: _FakeSession()
     app.dependency_overrides[get_current_user_id] = lambda: 1
+    # 下载端点已换读闸门：覆盖读门与 hidden 清单桩（全可见）
+    app.dependency_overrides[validate_space_access] = lambda: (
+        SimpleNamespace(id=1, visibility=2, status=1, is_deleted=lambda: False),
+        SpaceMember(
+            id=1, space_id=1, user_id=1, role=0
+        ),
+    )
+    routes_module.get_hidden_doc_ids_strict = AsyncMock(return_value=[])
     app.dependency_overrides[validate_space_member] = lambda: SpaceMember(
         id=1, space_id=1, user_id=1, role="editor",
     )

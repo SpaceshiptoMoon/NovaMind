@@ -18,6 +18,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 import pytest
+from novamind.features.knowledge_space.api import document_routes as routes_module
 from novamind.features.knowledge_space.api.document_routes import get_document_kb_id
 from novamind.features.knowledge_space.exceptions import DocumentNotFoundError
 
@@ -31,56 +32,76 @@ def _service_returning(document):
     return svc
 
 
-def test_kb_id_route_returns_document_kb():
+def test_kb_id_route_returns_document_kb(monkeypatch):
     """文档存在且属于该空间：返回 {kb_id, document_id}。"""
+    monkeypatch.setattr(
+        routes_module, "get_hidden_doc_ids_strict", AsyncMock(return_value=[])
+    )
     doc = SimpleNamespace(id=576, kb_id=6, space_id=4, deleted_at=None)
     result = asyncio.run(
         get_document_kb_id(
             space_id=4,
             document_id=576,
-            member=SimpleNamespace(),
+            user_id=1,
+            _access=(None, None),
             document_query_service=_service_returning(doc),
+            db=SimpleNamespace(),
         )
     )
     assert result == {"kb_id": 6, "document_id": 576}
 
 
-def test_kb_id_route_rejects_cross_space_document():
+def test_kb_id_route_rejects_cross_space_document(monkeypatch):
     """文档属于其它空间：404（DocumentNotFoundError），防跨空间探测。"""
+    monkeypatch.setattr(
+        routes_module, "get_hidden_doc_ids_strict", AsyncMock(return_value=[])
+    )
     doc = SimpleNamespace(id=576, kb_id=6, space_id=2, deleted_at=None)
     with pytest.raises(DocumentNotFoundError):
         asyncio.run(
             get_document_kb_id(
                 space_id=4,
                 document_id=576,
-                member=SimpleNamespace(),
+                user_id=1,
+                _access=(None, None),
                 document_query_service=_service_returning(doc),
+                db=SimpleNamespace(),
             )
         )
 
 
-def test_kb_id_route_rejects_deleted_document():
+def test_kb_id_route_rejects_deleted_document(monkeypatch):
     """软删除文档：404。"""
+    monkeypatch.setattr(
+        routes_module, "get_hidden_doc_ids_strict", AsyncMock(return_value=[])
+    )
     doc = SimpleNamespace(id=576, kb_id=6, space_id=4, deleted_at="2026-09-24T00:00:00")
     with pytest.raises(DocumentNotFoundError):
         asyncio.run(
             get_document_kb_id(
                 space_id=4,
                 document_id=576,
-                member=SimpleNamespace(),
+                user_id=1,
+                _access=(None, None),
                 document_query_service=_service_returning(doc),
+                db=SimpleNamespace(),
             )
         )
 
 
-def test_kb_id_route_rejects_missing_document():
+def test_kb_id_route_rejects_missing_document(monkeypatch):
     """文档不存在：404。"""
+    monkeypatch.setattr(
+        routes_module, "get_hidden_doc_ids_strict", AsyncMock(return_value=[])
+    )
     with pytest.raises(DocumentNotFoundError):
         asyncio.run(
             get_document_kb_id(
                 space_id=4,
                 document_id=999999,
-                member=SimpleNamespace(),
+                user_id=1,
+                _access=(None, None),
                 document_query_service=_service_returning(None),
+                db=SimpleNamespace(),
             )
         )
