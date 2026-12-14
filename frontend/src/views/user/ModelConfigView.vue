@@ -8,6 +8,7 @@
       </div>
       <div class="header-actions">
         <el-button type="primary" @click="openWizardForType(null)">+ 添加模型</el-button>
+        <el-button @click="instancesVisible = true">实例管理</el-button>
         <el-button @click="fetchAll" :loading="loading">刷新</el-button>
       </div>
     </div>
@@ -34,6 +35,21 @@
 
     <!-- 搜索引擎（原样抽出，行为不变） -->
     <SearchEngineSection v-else />
+
+    <!-- 实例管理：列出模型服务实例（端点），支持删除（其下模型由后端先删/迁移） -->
+    <el-dialog v-model="instancesVisible" title="实例管理" width="600px">
+      <el-empty v-if="!instances.length" description="暂无模型服务实例" :image-size="72" />
+      <div v-for="inst in instances" :key="inst.id" class="inst-row">
+        <div class="inst-info">
+          <span class="inst-name">{{ inst.label || inst.name }}</span>
+          <span class="inst-meta">{{ inst.protocol }} · {{ inst.base_url || '—' }}</span>
+        </div>
+        <el-button size="small" type="danger" plain @click="handleDeleteInstance(inst)">
+          删除
+        </el-button>
+      </div>
+      <p class="inst-tip">删除实例时，其下绑定的模型配置会被一并删除或迁移（后端处理）</p>
+    </el-dialog>
 
     <!-- 模型编辑对话框：模型名 + 端点凭据（Base URL/API Key，留空 = 不修改）+ 扩展配置 -->
     <el-dialog v-model="modelDialogVisible" title="编辑模型" width="520px" destroy-on-close>
@@ -180,6 +196,34 @@ async function fetchAll() {
 const testResult = ref<ModelConfigTestResponse | null>(null)
 const testResultVisible = ref(false)
 
+// ===== 实例管理 =====
+const instancesVisible = ref(false)
+const instanceDeleting = ref<number | null>(null)
+
+/** 删除实例：confirm 后调后端（其下模型先删/迁移），成功后整页刷新 */
+async function handleDeleteInstance(inst: ModelInstance) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除实例「${inst.label || inst.name}」？其下绑定的模型配置将被一并删除或迁移。`,
+      '删除实例',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  instanceDeleting.value = inst.id
+  try {
+    await userApi.deleteModelInstance(inst.id)
+    ElMessage.success('实例已删除')
+    instancesVisible.value = false
+    await fetchAll()
+  } catch {
+    // 失败提示由拦截器统一给出
+  } finally {
+    instanceDeleting.value = null
+  }
+}
+
 /** 行级测试：服务端用已存凭据发起真实请求（前端不持有明文 Key）。 */
 async function handleTestSavedModel(row: ModelConfig) {
   try {
@@ -310,6 +354,41 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.inst-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-3) var(--space-2);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.inst-row:last-of-type {
+  border-bottom: none;
+}
+
+.inst-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.inst-name {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+}
+
+.inst-meta {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.inst-tip {
+  margin: var(--space-3) 0 0;
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
 /* Ant Design 视觉语言（页面作用域；append-to-body=false 的弹层同样继承） */
 .model-config-view {
   width: 100%;

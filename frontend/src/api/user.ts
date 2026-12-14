@@ -13,9 +13,7 @@ import type {
   ModelConfigListResponse,
   AvailableModelsResponse,
   AvailableModelDetail,
-  CreateModelConfigRequest,
   UpdateModelConfigRequest,
-  ModelConfigTestRequest,
   ModelConfigTestResponse,
   ModelProviderListResponse,
   ModelInstance,
@@ -126,9 +124,6 @@ export const userApi = {
     return request.get<ModelConfig>(`/user/model-configs/${configId}`)
   },
   /** 创建模型客户端配置（API Key 后端加密存储） */
-  createModelConfig(data: CreateModelConfigRequest) {
-    return request.post<ModelConfig>('/user/model-configs', data)
-  },
   /** 更新模型客户端配置（密钥字段留空=不修改） */
   updateModelConfig(configId: number, data: UpdateModelConfigRequest) {
     return request.put<ModelConfig>(`/user/model-configs/${configId}`, data)
@@ -138,9 +133,6 @@ export const userApi = {
     return request.delete<{ message: string }>(`/user/model-configs/${configId}`)
   },
   /** 连通性测试：向厂商发一次真实轻量请求验证配置可用 */
-  testModelConfig(data: ModelConfigTestRequest) {
-    return request.post<ModelConfigTestResponse>('/user/model-configs/test', data)
-  },
   /** 测试已保存的模型配置（服务端解析实例凭据，前端无需持有明文 Key） */
   testSavedModelConfig(configId: number) {
     return request.post<ModelConfigTestResponse>(`/user/model-configs/${configId}/test`)

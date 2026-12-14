@@ -302,7 +302,11 @@
       <p class="dialog-tip">
         为用户 <strong>{{ resetPwdUser?.username }}</strong> 设置新密码
       </p>
+      <el-checkbox v-model="resetPwdUseTemp" class="reset-temp-check">
+        生成随机临时密码（下次登录强制修改）
+      </el-checkbox>
       <el-form
+        v-if="!resetPwdUseTemp"
         ref="resetPwdFormRef"
         :model="resetPwdData"
         :rules="resetPwdRules"
@@ -602,6 +606,8 @@ async function handleForceLogout(user: User) {
 
 // ===================== 重置密码 =====================
 const resetPwdVisible = ref(false)
+// 临时密码模式：走后端生成 + 强制改密标志（区别于管理员自设密码路径）
+const resetPwdUseTemp = ref(false)
 const resetPwdLoading = ref(false)
 const resetPwdUser = ref<User | null>(null)
 const resetPwdFormRef = ref<FormInstance>()
@@ -640,6 +646,7 @@ function showResetPasswordDialog(user: User) {
   resetPwdUser.value = user
   resetPwdData.newPassword = ''
   resetPwdData.confirmPassword = ''
+  resetPwdUseTemp.value = false
   resetPwdVisible.value = true
 }
 
@@ -648,8 +655,28 @@ function resetPwdForm() {
 }
 
 async function handleResetPassword() {
-  if (!resetPwdFormRef.value || !resetPwdUser.value) return
+  if (!resetPwdUser.value) return
 
+  // 临时密码模式：后端生成一次性密码并置强制改密标志
+  if (resetPwdUseTemp.value) {
+    resetPwdLoading.value = true
+    try {
+      const res = await userApi.adminResetPassword(resetPwdUser.value.id)
+      await ElMessageBox.alert(
+        `${res.temp_password}`,
+        `临时密码（复制交付 ${resetPwdUser.value.username}，仅显示这一次）`,
+        { confirmButtonText: '我已复制' },
+      )
+      resetPwdVisible.value = false
+    } catch {
+      // 请求失败已由拦截器统一提示
+    } finally {
+      resetPwdLoading.value = false
+    }
+    return
+  }
+
+  if (!resetPwdFormRef.value) return
   await resetPwdFormRef.value.validate(async (valid) => {
     if (!valid) return
 
