@@ -143,6 +143,7 @@
                 @play="playClip"
                 @stop-clip="stopClip"
                 @open-wiki="openWikiResult"
+                @locate="locateResult"
               />
             </div>
           </template>
@@ -564,6 +565,14 @@ const route = useRoute()
 const router = useRouter()
 
 const spaceId = computed(() => Number(route.params.id))
+
+/** 命中定位：跳文档详情带 chunk_id，详情页反查位置并滚动高亮（也是命中核验埋点） */
+function locateResult(result: SearchResultItem) {
+  trackCitationClick(spaceId.value, result, searchForm.query ?? '')
+  void router.push(
+    `/home/spaces/${spaceId.value}/documents/${result.document_id}?kbId=${result.kb_id}&chunk_id=${result.chunk_id}`,
+  )
+}
 
 function openWikiResult(result: SearchResultItem) {
   const meta = (result.metadata as Record<string, unknown> | null) ?? {}

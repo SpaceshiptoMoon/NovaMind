@@ -110,6 +110,14 @@
         <span v-if="strMetaOf(result, 'speaker_id')" class="speaker-tag"
           >说话人 {{ strMetaOf(result, 'speaker_id') }}</span
         >
+        <span
+          class="locate-link"
+          role="button"
+          title="跳到文档详情并定位到该分块"
+          @click.stop="emit('locate', result)"
+        >
+          ⌖ 定位原文
+        </span>
       </template>
     </div>
     <!-- 视频：流式 + #t= 媒体片段（有画面）；音频：服务端切片 blob -->
@@ -188,6 +196,7 @@ const emit = defineEmits<{
   (e: 'play', result: AnyResultItem): void
   (e: 'stop-clip'): void
   (e: 'open-wiki', result: AnyResultItem): void
+  (e: 'locate', result: AnyResultItem): void
 }>()
 
 // wiki 命中判断：chunk_type="wiki_page" 由后端 wiki ES 同步写入，
@@ -477,6 +486,17 @@ watch(() => props.result, measureTruncation)
 }
 
 .clip-play-link:hover {
+  text-decoration: underline;
+}
+
+.locate-link {
+  color: var(--color-primary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.locate-link:hover {
   text-decoration: underline;
 }
 

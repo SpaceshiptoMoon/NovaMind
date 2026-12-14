@@ -1580,6 +1580,13 @@ export interface DocumentReviewSettingsUpdateRequest {
   review_cycle_days: number | null
 }
 
+/** chunk 在 PDF 原文中的位置（引用溯源；无坐标 page=null、bboxes 空） */
+export interface ChunkPositionResponse {
+  page: number | null
+  bboxes: Array<{ page: number; x0: number; x1: number; top: number; bottom: number }>
+  file_type: string
+}
+
 export interface EvaluationConfig {
   search_mode?: string
   top_k?: number

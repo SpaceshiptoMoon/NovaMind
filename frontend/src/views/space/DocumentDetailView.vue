@@ -174,7 +174,11 @@
               v-for="chunk in chunks"
               :key="chunk.chunk_id"
               class="chunk-card"
-              :class="{ 'chunk-expanded': expandedChunks[chunk.chunk_index] }"
+              :class="{
+                'chunk-expanded': expandedChunks[chunk.chunk_index],
+                'chunk-locate-hit': locateHighlightIndex === chunk.chunk_index,
+              }"
+              :data-chunk-locate="chunk.chunk_index"
             >
               <div class="chunk-header" @click="toggleChunk(chunk.chunk_index)">
                 <span class="chunk-index-badge">{{ chunk.chunk_index + 1 }}</span>
@@ -566,7 +570,7 @@
  * kbId 优先取 query，缺失时先反查归属知识库再加载，失败落「文档不存在」空态。
  */
 
-import { ref, computed, onMounted } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MarkdownRenderer from '@/components/common/MarkdownRenderer.vue'
@@ -684,6 +688,50 @@ function truncateContent(content: string, maxLen = 80): string {
 }
 
 /** 加载文档详情（含分块总数）并联动首页分块列表；kbId 为 0 时短路不发请求。 */
+// ===== 检索命中定位（?chunk_id=）：分块翻页展开高亮，PDF 块带出原文页码 =====
+const locateHighlightIndex = ref<number | null>(null)
+let locateHighlightTimer: number | undefined
+
+async function locateChunkFromQuery(): Promise<void> {
+  const raw = route.query.chunk_id
+  const chunkId = Array.isArray(raw) ? raw[0] : raw
+  if (!chunkId || resolvedKbId.value === 0) return
+  const m = String(chunkId).match(/_(\d+)$/)
+  if (!m) return
+  const idx = Number(m[1])
+  // 展开分块区（懒加载）+ 翻到目标块所在页
+  chunksSectionExpanded.value = true
+  if (!chunksLoaded.value) {
+    await fetchChunks()
+    chunksLoaded.value = true
+  }
+  chunkCurrentPage.value = Math.floor(idx / chunkPageSize.value) + 1
+  await fetchChunks()
+  expandedChunks.value[idx] = true
+  locateHighlightIndex.value = idx
+  window.clearTimeout(locateHighlightTimer)
+  locateHighlightTimer = window.setTimeout(() => (locateHighlightIndex.value = null), 6000)
+  await nextTick()
+  // 组件里的 document 是文档数据 ref，全局 DOM 须走 window.document
+  window.document
+    .querySelector(`[data-chunk-locate="${idx}"]`)
+    ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  // PDF 有坐标块带出原文页码（无坐标/旧文档静默，定位本身已完成）
+  try {
+    const pos = await documentApi.getChunkPosition(
+      spaceId.value,
+      kbId.value,
+      docId.value,
+      String(chunkId),
+    )
+    if (pos.page != null) {
+      ElMessage.info(`已定位到第 ${idx + 1} 块 · 原文第 ${pos.page} 页`)
+    }
+  } catch {
+    // 位置查询失败不影响定位本身
+  }
+}
+
 // ===== 文档复审（GET/PUT review）：周期展示 + owner/管理员可改 =====
 const userStore = useUserStore()
 const permStore = usePermissionStore()
@@ -737,6 +785,8 @@ async function fetchDocument() {
     await fetchNarrative()
     void fetchWikiReferences()
     if (narrative.value?.status === 'running') scheduleNarrativePolling()
+    // 检索命中定位：kbId 就绪后再定位（翻页拉取依赖它）
+    await locateChunkFromQuery()
     // 复审状态旁路拉取（失败静默——属性卡显示 '—' 不阻塞主数据）
     void documentApi
       .getDocumentReview(spaceId.value, kbId.value, docId.value)
@@ -1304,6 +1354,22 @@ function maybeAutoExpandTimeline() {
   gap: var(--space-3);
   padding: 7px 0;
   border-bottom: 1px dashed var(--color-border-light);
+}
+
+.chunk-locate-hit {
+  animation: locate-hit 6s ease-out;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary-muted);
+}
+
+@keyframes locate-hit {
+  0%,
+  40% {
+    background: var(--color-primary-muted);
+  }
+  100% {
+    background: transparent;
+  }
 }
 
 .review-edit-btn {

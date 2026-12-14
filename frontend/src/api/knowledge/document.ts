@@ -14,6 +14,7 @@ import type {
   VideoNarrativeTriggerResponse,
   DocumentReviewInfo,
   DocumentReviewResponse,
+  ChunkPositionResponse,
 } from '../types'
 
 /**
@@ -308,6 +309,19 @@ export const documentApi = {
   getDocumentReview(spaceId: number, kbId: number, docId: number): Promise<DocumentReviewResponse> {
     return request.get<DocumentReviewResponse>(
       `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/review`,
+    )
+  },
+
+  /** chunk 在 PDF 原文中的位置（页码+bbox，坐标与 pdf.js scale=1 对齐）；引用溯源定位 */
+  getChunkPosition(
+    spaceId: number,
+    kbId: number,
+    docId: number,
+    chunkId: string,
+  ): Promise<ChunkPositionResponse> {
+    return request.get<ChunkPositionResponse>(
+      `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/chunk-position`,
+      { chunk_id: chunkId },
     )
   },
 
