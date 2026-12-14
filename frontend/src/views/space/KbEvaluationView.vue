@@ -4,6 +4,40 @@
 
       <!-- 右侧内容 -->
       <div class="kb-content">
+        <!-- 评估范围：空间 → 知识库联动（路由驱动，切换即重挂载重拉） -->
+        <div class="eval-scope-bar">
+          <span class="scope-label">评估范围</span>
+          <el-select
+            v-model="scopeSpaceId"
+            filterable
+            placeholder="选择知识空间"
+            class="scope-select"
+            @change="handleScopeSpaceChange"
+          >
+            <el-option
+              v-for="sp in spaceStore.spaces"
+              :key="sp.id"
+              :label="sp.name"
+              :value="sp.id"
+            />
+          </el-select>
+          <el-select
+            v-model="scopeKbId"
+            filterable
+            placeholder="选择知识库"
+            class="scope-select kb"
+            :loading="scopeKbLoading"
+            @change="handleScopeKbChange"
+          >
+            <el-option
+              v-for="kb in scopeKbs"
+              :key="kb.id"
+              :label="kb.name"
+              :value="kb.id"
+            />
+          </el-select>
+        </div>
+
         <!-- Tab 切换 -->
         <el-tabs v-model="activeTab" class="eval-tabs">
           <!-- ============ 测试集管理 ============ -->
@@ -1025,7 +1059,7 @@
  */
 
 import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Upload,
@@ -1040,7 +1074,9 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
 import { evaluationApi } from '@/api/knowledge'
 import { userApi } from '@/api/user'
+import { useSpaceStore } from '@/stores/space'
 import type {
+  KnowledgeBase,
   TestSet,
   TestSetCasesResponse,
   EvaluationTask,
@@ -1051,6 +1087,8 @@ import type {
 import type { FormInstance, FormRules, UploadFile } from 'element-plus'
 
 const route = useRoute()
+const router = useRouter()
+const spaceStore = useSpaceStore()
 const spaceId = computed(() => Number(route.params.id))
 
 const kbId = computed(() => {
@@ -1061,6 +1099,33 @@ const kbId = computed(() => {
 
 
 const activeTab = ref('test-sets')
+
+// ===== 评估范围：空间 → 知识库联动（路由为唯一事实源） =====
+// 切换即 replace 路由；壳层 router-view :key 含 id/kbId，组件重挂载按新范围重拉。
+// 单库空间/多库首库自动选中——与检索页、顶栏 goEval 的首库口径一致
+const scopeSpaceId = ref<number | null>(Number(route.params.id) || null)
+const scopeKbId = ref<number | null>(route.params.kbId ? Number(route.params.kbId) : null)
+const scopeKbs = ref<KnowledgeBase[]>([])
+const scopeKbLoading = ref(false)
+
+/** 切空间：拉该空间活跃库登记册，自动选中第一个库进入其评估 */
+async function handleScopeSpaceChange(sid: number) {
+  if (!sid) return
+  scopeKbId.value = null
+  scopeKbLoading.value = true
+  try {
+    scopeKbs.value = [...((await spaceStore.fetchCurrentSpaceKbs(sid)) || [])]
+  } finally {
+    scopeKbLoading.value = false
+  }
+  if (scopeKbs.value.length) handleScopeKbChange(scopeKbs.value[0]!.id)
+}
+
+/** 选库：replace 路由，由壳层 :key 重挂载完成取数切换 */
+function handleScopeKbChange(kbid: number) {
+  if (!kbid || !scopeSpaceId.value) return
+  void router.replace(`/home/spaces/${scopeSpaceId.value}/knowledge-bases/${kbid}/evaluation`)
+}
 
 // ===================== 状态映射 =====================
 
@@ -1765,6 +1830,14 @@ watch(activeTab, (tab) => {
 onMounted(() => {
   fetchTestSets()
   fetchTasks()
+  // 范围下拉数据源：当前空间库登记册 + 全空间列表（失败仅显示占位）
+  if (!spaceStore.spaces.length) void spaceStore.fetchSpaces().catch(() => {})
+  void spaceStore
+    .fetchCurrentSpaceKbs(scopeSpaceId.value ?? 0)
+    .then((kbs) => {
+      scopeKbs.value = [...(kbs || [])]
+    })
+    .catch(() => {})
 })
 </script>
 
@@ -1790,6 +1863,30 @@ onMounted(() => {
 
 .eval-tabs {
   margin-bottom: var(--space-4);
+}
+
+/* 评估范围条：tabs 上方一行，空间/库两级联动选择（与检索页范围选择器同口径） */
+.eval-scope-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.scope-label {
+  flex: none;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-muted);
+  margin-right: var(--space-1);
+}
+
+.scope-select {
+  width: 180px;
+}
+
+.scope-select.kb {
+  width: 220px;
 }
 
 .tab-toolbar {
