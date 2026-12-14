@@ -1,6 +1,7 @@
 import { request, default as instance } from '@/api'
 import type {
   TestSetListResponse,
+  TestSetCreateResponse,
   UploadTestSetResponse,
   TestSet,
   TestSetUpdateRequest,
@@ -49,6 +50,18 @@ export const evaluationApi = {
     return instance
       .post<UploadTestSetResponse>(`${BASE(spaceId, kbId)}/test-sets`, formData)
       .then((r) => r.data)
+  },
+
+  /** 用例列表直接建测试集（失败用例沉淀；后端生成 JSON 走同一持久化路径） */
+  createTestSetFromCases(
+    spaceId: number,
+    kbId: number,
+    data: { name: string; cases: Array<{ question: string; expected_answer: string }> },
+  ): Promise<TestSetCreateResponse> {
+    return request.post<TestSetCreateResponse>(
+      `${BASE(spaceId, kbId)}/test-sets/from-cases`,
+      data,
+    )
   },
 
   /** 删除测试集（不影响已创建的评测任务） */

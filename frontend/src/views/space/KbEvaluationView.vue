@@ -434,6 +434,43 @@
           </template>
         </el-dialog>
 
+        <!-- ============ 失败用例沉淀对话框 ============ -->
+        <el-dialog v-model="distillVisible" title="沉淀为测试集" width="620px" destroy-on-close>
+          <el-form label-width="90px">
+            <el-form-item label="测试集名称">
+              <el-input v-model="distillName" maxlength="200" placeholder="默认带日期后缀" />
+            </el-form-item>
+          </el-form>
+          <div class="distill-toolbar">
+            <span class="distill-hint">
+              默认勾选带失败归因或正确性低于 0.6 的用例；question/期望答案原样沉淀
+            </span>
+            <el-button size="small" text type="primary" @click="distillSelectAll">全选</el-button>
+          </div>
+          <el-checkbox-group v-model="distillSelected" class="distill-list">
+            <el-checkbox
+              v-for="o in distillOptions"
+              :key="o.index"
+              :value="o.index"
+              class="distill-item"
+            >
+              <span class="distill-q">{{ o.index + 1 }}. {{ o.question }}</span>
+              <el-tag v-if="o.failed" size="small" type="danger" effect="plain">失败</el-tag>
+            </el-checkbox>
+          </el-checkbox-group>
+          <template #footer>
+            <el-button @click="distillVisible = false">取消</el-button>
+            <el-button
+              type="primary"
+              :loading="distillLoading"
+              :disabled="!distillSelected.length || !distillName.trim()"
+              @click="submitDistill"
+            >
+              创建测试集
+            </el-button>
+          </template>
+        </el-dialog>
+
         <!-- ============ 测评报告弹窗 ============ -->
         <el-dialog
           v-model="reportDialogVisible"
@@ -865,6 +902,10 @@
                       <el-icon><Download /></el-icon>
                       导出CSV
                     </el-button>
+                    <el-button size="small" type="primary" plain @click="openDistill">
+                      <el-icon><Collection /></el-icon>
+                      沉淀为测试集
+                    </el-button>
                   </div>
                 </div>
 
@@ -1068,6 +1109,7 @@ import {
   Document,
   CopyDocument,
   RefreshRight,
+  Collection,
 } from '@element-plus/icons-vue'
 
 import EmptyState from '@/components/common/EmptyState.vue'
@@ -1820,6 +1862,57 @@ const failureBreakdown = computed<Record<string, number>>(() => {
   return breakdown
 })
 
+// ===================== 失败用例沉淀（from-cases 飞轮） =====================
+
+const distillVisible = ref(false)
+const distillLoading = ref(false)
+const distillName = ref('')
+const distillSelected = ref<number[]>([])
+
+/** 候选用例：失败 = 带归因结论或生成正确性低于 0.6（可手动增删勾选） */
+const distillOptions = computed(() =>
+  (reportData.value?.details ?? []).map((d) => ({
+    index: d.index,
+    question: d.question,
+    expected: d.expected_answer,
+    failed:
+      d.failure_diagnosis != null ||
+      (d.generation_scores?.correctness != null && d.generation_scores.correctness < 0.6),
+  })),
+)
+
+function openDistill() {
+  distillName.value = `${reportData.value?.name || '报告'}沉淀-${new Date().toISOString().slice(0, 10)}`
+  distillSelected.value = distillOptions.value.filter((o) => o.failed).map((o) => o.index)
+  distillVisible.value = true
+}
+
+function distillSelectAll() {
+  distillSelected.value = distillOptions.value.map((o) => o.index)
+}
+
+async function submitDistill() {
+  const chosen = distillOptions.value.filter((o) => distillSelected.value.includes(o.index))
+  if (!chosen.length || !distillName.value.trim()) {
+    ElMessage.warning('请选择用例并填写测试集名称')
+    return
+  }
+  distillLoading.value = true
+  try {
+    const res = await evaluationApi.createTestSetFromCases(spaceId.value, kbId.value, {
+      name: distillName.value.trim(),
+      cases: chosen.map((c) => ({ question: c.question, expected_answer: c.expected })),
+    })
+    ElMessage.success(`已创建测试集「${res.name}」，共 ${res.total_cases} 条用例`)
+    distillVisible.value = false
+    if (activeTab.value === 'test-sets') fetchTestSets()
+  } catch {
+    // 失败提示由拦截器统一给出
+  } finally {
+    distillLoading.value = false
+  }
+}
+
 // ===================== 初始化 =====================
 
 watch(activeTab, (tab) => {
@@ -2099,6 +2192,40 @@ onMounted(() => {
   font-size: var(--text-sm);
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.distill-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+}
+
+.distill-hint {
+  font-size: 11px;
+  color: var(--color-text-muted);
+}
+
+.distill-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 300px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-3);
+}
+
+.distill-item {
+  display: flex;
+  align-items: flex-start;
+  margin-right: 0;
+}
+
+.distill-q {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  margin-right: var(--space-2);
 }
 
 .recommend-section {
