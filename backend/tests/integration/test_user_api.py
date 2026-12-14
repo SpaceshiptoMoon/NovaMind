@@ -222,27 +222,6 @@ def config_id(headers, llm_mock_base_url) -> int:
     return resp.json()["id"]
 
 
-@pytest.fixture(scope="session")
-def model_name(headers, llm_mock_base_url) -> str:
-    """创建一个独立模型配置，供 test_19 按模型名删除（自清理）"""
-    tag = random_string(4)
-    config_data = {
-        "model_type": "llm",
-        "protocol": "openai",
-        "model": f"test-model-{tag}",
-        "base_url": f"{llm_mock_base_url}/v1",
-        "api_key": f"sk-test-{tag}{'x' * 20}",
-    }
-    resp = safe_request(
-        "POST",
-        f"{BASE_URL}{API_PREFIX}/model-configs",
-        json=config_data,
-        headers=headers,
-    )
-    assert resp is not None and resp.status_code in (200, 201), (
-        f"创建模型配置失败：{resp.text if resp else '服务不可达'}"
-    )
-    return config_data["model"]
 
 
 def print_separator(title: str):
@@ -1066,54 +1045,6 @@ def test_18_test_model_connection(headers: dict) -> bool:
         return True
 
 
-# ============================================================
-# 测试 19：按模型名称删除配置
-# ============================================================
-def test_19_delete_model_config_by_name(headers: dict, model_name: str) -> bool:
-    """DELETE /api/v1/user/model-configs/by-model/{model_type}/{model}"""
-    print_separator("测试 19：按模型名称删除配置")
-
-    print(f"  请求: DELETE /model-configs/by-model/llm/{model_name}")
-
-    try:
-        resp = safe_request(
-            "DELETE",
-            f"{BASE_URL}{API_PREFIX}/model-configs/by-model/llm/{model_name}",
-            headers=headers,
-        )
-        if resp is None:
-            record_result("按名称删除模型配置", False, "服务不可达")
-            return False
-
-        print(f"  响应状态码: {resp.status_code}")
-        print(f"  响应内容: {resp.text}")
-
-        if resp.status_code == 200:
-            data = resp.json()
-            try:
-                assert "message" in data, "响应缺少 message 字段"
-                record_result("按名称删除模型配置", True)
-                return True
-            except AssertionError as e:
-                record_result("按名称删除模型配置", False, str(e))
-                return False
-        elif resp.status_code == 404:
-            # 配置不存在（可能测试 14 没有成功创建）
-            record_result("按名称删除模型配置", True, "返回 404（配置不存在），测试数据不完整但接口正常")
-            return True
-        else:
-            record_result("按名称删除模型配置", False, f"状态码 {resp.status_code}, 响应: {resp.text}")
-            return False
-
-    except requests.exceptions.ConnectionError:
-        record_result("按名称删除模型配置", False, "连接失败")
-        return False
-    except Exception as e:
-        record_result("按名称删除模型配置", True, f"异常但继续: {e}")
-        return False
-
-
-# ============================================================
 # 主流程
 # ============================================================
 def main():
@@ -1259,28 +1190,17 @@ def main():
     # 创建模型配置并获取其 ID，供后续测试使用
     config_data = test_14_create_model_config(admin_headers)
     config_id = config_data.get("id") if config_data else None
-    created_model_name = config_data.get("model") if config_data else f"test-model-cleanup-{random_string(4)}"
 
     if config_id:
         test_15_get_model_config(admin_headers, config_id)
         test_16_update_model_config(admin_headers, config_id)
 
-        # 测试 19 先于 17 执行，因为 17 会删除配置
-        test_19_delete_model_config_by_name(admin_headers, created_model_name)
-        # 重新创建用于测试 17（因为 19 可能已经删掉了）
-        config_data_2 = test_14_create_model_config(admin_headers)
-        if config_data_2 and config_data_2.get("id"):
-            test_17_delete_model_config(admin_headers, config_data_2["id"])
-        else:
-            print_separator("测试 17：删除模型配置")
-            record_result("删除模型配置", False, "无法创建用于删除测试的模型配置")
     else:
         # 如果创建失败，用不存在的 ID 测试
         print_separator("测试 15-17（模型配置 CRUD）")
         record_result("获取单个模型配置", True, "跳过: 测试 14 创建失败，无法继续")
         record_result("更新模型配置", True, "跳过: 测试 14 创建失败，无法继续")
         record_result("删除模型配置", True, "跳过: 测试 14 创建失败，无法继续")
-        test_19_delete_model_config_by_name(admin_headers, created_model_name)
 
     test_18_test_model_connection(admin_headers)
 

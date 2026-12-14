@@ -2403,8 +2403,16 @@
             "title": "Items",
             "type": "array"
           },
+          "status_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "各筛选口径的批次总数（all/active/completed/failed），筛选器徽标用",
+            "title": "Status Counts",
+            "type": "object"
+          },
           "total": {
-            "description": "总数",
+            "description": "当前筛选口径下的批次总数",
             "title": "Total",
             "type": "integer"
           }
@@ -14653,6 +14661,25 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "批次内子项状态筛选：failed=含失败子项 / active=含待处理或处理中子项 / completed=全部完成；缺省=全部",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(failed|active|completed)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "批次内子项状态筛选：failed=含失败子项 / active=含待处理或处理中子项 / completed=全部完成；缺省=全部",
+              "title": "Status"
+            }
           }
         ],
         "responses": {
@@ -21416,69 +21443,6 @@
           }
         ],
         "summary": "获取可用模型详细信息",
-        "tags": [
-          "模型配置"
-        ]
-      }
-    },
-    "/api/v1/user/model-configs/by-model/{model_type}/{model}": {
-      "delete": {
-        "description": "根据模型类型和模型名称删除用户私有配置",
-        "operationId": "delete_model_config_by_name_api_v1_user_model_configs_by_model__model_type___model__delete",
-        "parameters": [
-          {
-            "description": "模型类型: llm/embedding/rerank",
-            "in": "path",
-            "name": "model_type",
-            "required": true,
-            "schema": {
-              "description": "模型类型: llm/embedding/rerank",
-              "minLength": 1,
-              "title": "Model Type",
-              "type": "string"
-            }
-          },
-          {
-            "description": "模型名称",
-            "in": "path",
-            "name": "model",
-            "required": true,
-            "schema": {
-              "description": "模型名称",
-              "minLength": 1,
-              "title": "Model",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserMessageResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "按模型名称删除配置",
         "tags": [
           "模型配置"
         ]

@@ -236,30 +236,6 @@ async def test_saved_model_config(
     return await model_config_service.test_saved_config(user_id, config_id)
 
 
-# ========== 按模型名称删除 ==========
-
-@router.delete(
-    "/model-configs/by-model/{model_type}/{model}",
-    response_model=UserMessageResponse,
-    summary="按模型名称删除配置",
-    description="根据模型类型和模型名称删除用户私有配置",
-)
-async def delete_model_config_by_name(
-    model_type: Annotated[str, Path(min_length=1, description="模型类型: llm/embedding/rerank")],
-    model: Annotated[str, Path(min_length=1, description="模型名称")],
-    current_user: Annotated[dict, Depends(require_active_user)],
-    model_config_service: Annotated[ModelConfigService, Depends(get_model_config_service)],
-):
-    """
-    按模型名称删除用户私有配置
-
-    注意：只能删除用户自己的配置
-    """
-    user_id = current_user["id"]
-    await model_config_service.delete_config_by_model(user_id, model_type, model)
-    return UserMessageResponse(message=f"配置 {model_type}/{model} 已删除")
-
-
 # ========== 默认模型（显式标记优先，回落 created_at 最近一行） ==========
 
 @router.put(

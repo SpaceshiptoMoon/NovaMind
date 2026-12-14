@@ -592,36 +592,6 @@ class ModelConfigService:
         await self.delete_config(user_id, config_id)
         return True, None
 
-    async def delete_config_by_model(
-        self,
-        user_id: int,
-        model_type: str,
-        model: str
-    ) -> None:
-        """根据模型类型和名称删除配置。
-
-        Args:
-            user_id: 归属用户 ID。
-            model_type: 模型类型（llm/embedding 等）。
-            model: 模型名称。
-
-        Raises:
-            ModelConfigNotFoundError: 该类型与模型名的配置不存在。
-        """
-        config = await self.repo.get_by_user_and_model(user_id, model_type, model)
-        if not config:
-            raise ModelConfigNotFoundError(message=f"{model_type}/{model} 不存在")
-
-        await self.repo.delete(config.id)
-        await self._clear_client_cache(user_id, model_type, model)
-
-        logger.info(
-            "用户模型配置已删除",
-            user_id=user_id,
-            model_type=model_type,
-            model=model,
-        )
-
     # ========== 客户端获取（支持凭证查找） ==========
 
     async def _get_client_by_model(
