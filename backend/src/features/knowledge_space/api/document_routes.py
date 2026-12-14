@@ -1000,10 +1000,6 @@ async def stream_document(
     if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
                                                     user_id=current_user_id):
         raise DocumentNotFoundError(document_id)
-    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
-    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id,
-                                                    user_id=user_id):
-        raise DocumentNotFoundError(document_id)
 
     content_type = _VIDEO_MIME_TYPES.get((document.file_type or "").lower())
     if not content_type:
@@ -1682,6 +1678,7 @@ async def get_document_review(
     _access: tuple = Depends(validate_space_access),
     user_id: int = Depends(get_current_user_id),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
+    db: AsyncSession = Depends(get_db),
 ) -> DocumentReviewResponse:
     """查文档复审状态（周期/下次复审/默认周期）。"""
     document = await _get_reviewable_document(document_id, kb_id, space_id, document_query_service)

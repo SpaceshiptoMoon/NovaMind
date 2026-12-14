@@ -3,6 +3,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Path, Query, Request
+from novamind.core.database.database import get_db
 from sqlalchemy.ext.asyncio import AsyncSession
 from novamind.features.knowledge_space.api.dependencies import (
     get_audit_service,
