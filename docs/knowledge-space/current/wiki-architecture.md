@@ -1,6 +1,6 @@
 # Wiki 生成与浏览架构
 
-> 最后更新：2026-11-02。Wiki 机制移植自腾讯 WeKnora；纯函数件（linkify/dedup/handles/slug/taxonomy）已下沉 `engines/wiki/`（通用引擎域），持久化（四表 ORM/仓储）、ES 同步、任务编排、API 留 `features/knowledge_space/`（不建独立 feature）。
+> 最后更新：2026-12-15（图谱 tab 重写为 D1 风格自绘 canvas）。Wiki 机制移植自腾讯 WeKnora；纯函数件（linkify/dedup/handles/slug/taxonomy）已下沉 `engines/wiki/`（通用引擎域），持久化（四表 ORM/仓储）、ES 同步、任务编排、API 留 `features/knowledge_space/`（不建独立 feature）。
 > 端到端实测通过：16 页 / 72 互链 / 0 孤儿，编辑-版本-回滚-Agent 工具全链路可用。
 > 2026-09-22 对齐 WeKnora 补齐 reparse/retract 语义四批（retract worker / reparse scrub / refs 替换 / 清理收敛），见「重解析与删除语义」。
 > 2026-11 阅读页改造与配套后端：导航徽标 / 类型筛选 chips / 可信度条 / 反向链接 / snippet 高亮；文档级 wiki-references 反查端点；synthesis/comparison 入侧栏索引。见「API」「Agent 工具」「前端」。
@@ -103,7 +103,7 @@ Finalize 收尾     in/out_links 双向对齐、死链剔除、revision 两级�
 
 - **`views/space/WikiBrowserView.vue`**：三页签（浏览/图谱/问题）。浏览 = 左列表 + 右 MD 正文 + 来源折叠面板；`[[slug|title]]` 渲染前正则替换为 `<a data-slug>` 再 `renderMarkdownWithToc`；编辑抽屉（乐观锁 409 提示）+ 历史抽屉（行级 diff + 回滚，diff 在 `utils/wikiDiff.ts`）；生成中顶部横幅轮询 `/ingest/status`。2026-11 阅读页改造：侧栏类型筛选 chips（全部/单类型）、搜索 snippet 关键词 `<mark>` 高亮、正文页可信度条（来源数点击展开来源面板）、「引用此页的页面」反向链接折叠面板、右栏本页目录滚动高亮；KbSidebar 的 Wiki 导航项徽标（生成中 `⟳` / 待处理问题数）也由本视图供给。
 - **`views/space/DocumentDetailView.vue`**：文档 meta 区「已纳入 Wiki」反向条——`documentApi.getWikiReferences` 打文档级 wiki-references 端点，点击 slug 直达 wiki 页，无引用不显示。
-- **`components/knowledge/WikiGraphPanel.vue`**：ECharts 力导向图谱（overview / ego 邻域），按 page_type 着色 + 图例过滤、拖拽/缩放、悬停提示、点击跳页面；颜色读 Element Plus CSS 变量适配暗色主题；echarts 按需引入（Graph/Tooltip/Legend），仅随 Wiki 懒加载 chunk 下载。
+- **`components/knowledge/WikiGraphPanel.vue`**（2026-12-15 D1 深空发光风格重写）：自绘 canvas 力导向图，物理引擎下沉 `utils/wikiGraphPhysics.ts`（纯函数，`utils/__tests__/wikiGraphPhysics.test.ts` 单测覆盖斥力/弹簧/向心/缓动/搜索匹配）。辉光盘节点按 link_count 开方加权；悬停邻域聚光 + 玻璃预览卡（摘要取自 listPages 轻量列表）；单击节点右侧抽屉页内读全文（`getPage` 拉正文，[[slug|title]] 内链跳对应节点，「在浏览页打开」上抛 select——**行为变更：单击不再直接切页**）；标题/slug/别名搜索实时高亮 + 下拉 + Enter 直达；图例点击筛选类型层；双击节点 ego 邻域（服务端模式，语义不变）、双击空白复位；拖节点固定（4px 容差区分点击）。light/dark 双主题随 CSS 变量切换（星云晕/辉光强度成对）。停帧策略：布局收敛后 RAF 空转近零 CPU。⚠️ canvas 是 replaced element，absolute+inset:0 不会拉伸，必须显式 width/height:100%。echarts 依赖仅剩知识运营区组件使用。
 - **`components/knowledge/KbWikiSection.vue`**：KB 配置「Wiki 生成」步骤（`kbConfig.ts` 的 `applyWikiConfig` / `buildWikiConfigFromForm` 双向转换）。
 
 ## slug 规范化
