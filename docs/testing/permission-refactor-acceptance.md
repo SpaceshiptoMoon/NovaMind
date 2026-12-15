@@ -88,7 +88,7 @@
 | # | 缺陷 | 严重度 | 状态 |
 |---|---|---|---|
 | GUI-1 | KB 页头内联切换器（`KnowledgeBaseView.vue` sp-panel）**没有公开空间分组**——公开目录只加在了 workbench SpaceSwitcher，主消费入口看不到（GUI 首轮即暴露） | 高（功能入口缺失） | ✅ 已修：sp-panel 增加公开空间分组（与 workbench 同数据源），随本轮提交 |
-| GUI-2 | **[BUG-G1] 登出确认后页面不跳转**：`userStore.logout()` 为 async 且未被 await，`router.replace('/login')` 与登出 API 竞态，守卫以「已登录访问登录页」弹回（间歇性，正常流程探针不受影响） | 中（功能缺陷，main 预存） | ✅ 已修：`await userStore.logout()`（AppHeader.vue 一行） |
+| GUI-2 | **[BUG-G1] 登出确认后页面不跳转**：`userStore.logout()` 为 async 且未被 await，`router.replace('/login')` 与登出 API 竞态，守卫以「已登录访问登录页」弹回（间歇性，正常流程探针不受影响） | 中（功能缺陷，main 预存） | ✅ 已修：`await userStore.logout()`（AppHeader.vue 一行）；**修后复验：登出跳转 3/3 确定性通过、访客公开分组复验通过** |
 
 **环境准备记录**（区分预置与测试产物）：后端 :8010 与前端 :5173 dev server 为本轮启动；公开空间「permtest-gui-公开验收」(id=115) 与访客账号 guitest_a 经 API 预置；KB「gui-kb」+文档经 API 上传。**清理已完成**：空间 115 已删、guitest 账号已停用。基础设施异常记录：docker daemon 曾重启导致 MySQL/Redis/ES/MinIO 全停，验收中段已恢复（`docker start` 四容器）。
 
