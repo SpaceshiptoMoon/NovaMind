@@ -64,6 +64,25 @@
                 <el-icon v-if="sp.id === spaceId" class="sp-check" :size="14"><Check /></el-icon>
               </button>
               <p v-if="filteredSpaces.length === 0" class="sp-empty">没有匹配的空间</p>
+              <template v-if="filteredPublicSpaces.length">
+                <p class="sp-group-title">公开空间 {{ filteredPublicSpaces.length }}</p>
+                <button
+                  v-for="sp in filteredPublicSpaces"
+                  :key="`pub-${sp.id}`"
+                  type="button"
+                  class="sp-item"
+                  :class="{ 'is-current': sp.id === spaceId }"
+                  :title="`${sp.name}（公开空间，进入后只读浏览）`"
+                  @click="pickSpace(sp.id)"
+                >
+                  <span class="sp-opt">
+                    <span class="sp-opt-av" :style="{ background: avatarColor(sp.name) }">{{ sp.name.charAt(0) }}</span>
+                    <span class="sp-opt-nm">{{ sp.name }}</span>
+                    <span class="sp-opt-vis">公开</span>
+                  </span>
+                  <el-icon v-if="sp.id === spaceId" class="sp-check" :size="14"><Check /></el-icon>
+                </button>
+              </template>
             </div>
           </el-popover>
           <!-- 空间设置入口贴着空间切换器：设置属于当前选中空间，不再上顶栏 -->
@@ -344,6 +363,14 @@ const filteredSpaces = computed<Space[]>(() => {
   return spaceStore.spaces.filter((sp) => sp.name.toLowerCase().includes(kw))
 })
 
+/** 公开空间目录：非成员可进入的公开空间（与 workbench 切换器同一数据源） */
+const filteredPublicSpaces = computed<Space[]>(() => {
+  const kw = spKeyword.value.trim().toLowerCase()
+  const list = spaceStore.publicSpaces
+  if (!kw) return list
+  return list.filter((sp) => sp.name.toLowerCase().includes(kw))
+})
+
 function pickSpace(id: number | null | undefined) {
   if (id == null) return
   pickerVisible.value = false
@@ -354,6 +381,8 @@ function pickSpace(id: number | null | undefined) {
 watch(pickerVisible, (open) => {
   if (open) {
     spKeyword.value = ''
+    // 打开目录时刷新公开空间列表（失败静默，不影响主体面板）
+    void spaceStore.fetchPublicSpaces().catch(() => {})
     void nextTick(() => {
       spSearchRef.value?.focus()
       // 当前项滚入视口（当前项可能排在列表下方，✓ 标记不可见等于没有）

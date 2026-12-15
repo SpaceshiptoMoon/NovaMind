@@ -62,20 +62,35 @@
 | 2 | `MemberPermissionsUpdate.custom_permissions` schema 锁死 `dict[str,dict[bool]]`——hidden_doc_ids 清单型根本无法经 API 配置（**main 预存**，功能配置入口死路） | 中（功能不可用） | PUT permissions 传清单 422 | `aa9c160f` schema 放宽 `dict[str,dict[Any]]`，强校验仍在服务层 `SpaceAccessChecker`；openapi 基线同步 `ae9053fa` |
 | 3 | 闸门矩阵/E2E 之外：HEAD 预存前端类型错误 5 处（AppHeader `Ref` 未导入/null 兼容、DocumentTaskBatchView StatusFilter 联合类型矛盾） | 低（构建门禁） | `npm run type-check` | 随重构提交修复（type-check 门禁要求全绿） |
 
-### 4.4 L5 GUI 探索（受限说明与替代验证）
+### 4.4 L5 GUI 探索（已执行，web-gui-tester SOP）
 
-**受限原因**：当前会话无浏览器自动化执行环境（browser-use 技能依赖的 `mcp__node_repl__js` 工具未装配；系统无 playwright/puppeteer/chrome 可执行体）。
+**执行方式**：Playwright（full Chromium headless，本地库补齐 nspr/nss/alsa）驱动 worktree 前端 dev server（:5173 → 后端 :8010），双上下文（admin / 访客 guitest_a）模拟真实用户操作，DOM + 网络 + 截图三类证据，脚本 `gui-test-screenshots/permission-acceptance/run_gui_test.py`。
 
-**替代验证（已执行）**：
-- 门控决策本体单测：`src/composables/__tests__/useSpaceAccess.test.ts` 6 例——EDITOR/ADMIN/VIEWER/非成员访客/access 缺省降级/平台管理员短路，全部通过；该函数是 8 个视图写按钮渲染的唯一依据
-- 生产构建：`npm run build` 通过（所有 `v-if="canEdit/canManage"` 门控在模板层编译有效）
-- 后端 access 下发：E2E A4/B1 已验证响应携带 `{can_read, is_member, effective_role}` 且值正确
+**结果：19/20 PASS（唯一 FAIL 为 console 门禁，定性见下）。**
 
-**人工复验清单（合并后可在浏览器中按此走查，约 10 分钟）**：
-1. admin 登录 → 侧栏切换器应出现「公开空间」分组 → 进入公开空间：上传/新建/设置按钮齐全（对照）
-2. 普通用户经公开目录进入同一空间：KB 页无「新建知识库」、文档页无「上传文档」、无设置齿轮入口、Wiki 无「编辑/新建/删除/自动修复」
-3. 直链打开 `/home/spaces/{id}/settings`：成员 tab 显示「无权查看成员列表」、无邀请/改角色/移除按钮、保存操作 toast 403
-4. VIEWER 用户重复第 2 步（确认与访客一致的只读形态）
+| 测试点 | 结果 | 证据 |
+|---|---|---|
+| T1.0 admin 登录 | PASS | shots/t1_0_admin_home.png |
+| T1.1 全部空间含验收空间（owner 视角；公开分组对自己隐藏=正确） | PASS | t1_1_switcher_panel_admin.png |
+| T1.3/T1.4 admin 见新建 KB 与设置入口（对照） | PASS | t1_5_admin_kb_page.png |
+| **T1.6 [BUG-G1] 登出确认后跳转 /login** | **间歇复现**（本轮 PASS=缺陷未复现；此前两轮复现不跳转） | t1_7_after_logout.png |
+| T2.0/2.2a/2.2b 访客登录 + 公开分组 + 「公开」角标 | PASS | t2_1/t2_3 截图 |
+| T2.4-2.6 访客 KB 页无新建/无设置入口/列表正常 | PASS | t2_7_visitor_kb_final.png |
+| T2.8 访客无上传按钮 | PASS | t2_9_visitor_doc_page.png |
+| T3.1-3.3 访客 Wiki 无新建/编辑/自动修复 | PASS | t3_4_visitor_wiki.png |
+| T4.1 成员 tab「无权查看成员列表」（原静默空表格） | PASS | t4_4_visitor_settings.png |
+| T4.2/T4.3 无邀请/无保存按钮 | PASS | 同上 |
+| T4.5 网络断言 members 接口 404 拒绝 | PASS | members/me 对访客 404 |
+| console 门禁 | FAIL(4) | 全部可归因：T1.6 故意登出后残留轮询 + T4.5 预期拒绝请求；**正常流程探针 0 error**（干净复跑验证） |
+
+**GUI 发现并已修复的缺陷**：
+
+| # | 缺陷 | 严重度 | 状态 |
+|---|---|---|---|
+| GUI-1 | KB 页头内联切换器（`KnowledgeBaseView.vue` sp-panel）**没有公开空间分组**——公开目录只加在了 workbench SpaceSwitcher，主消费入口看不到（GUI 首轮即暴露） | 高（功能入口缺失） | ✅ 已修：sp-panel 增加公开空间分组（与 workbench 同数据源），随本轮提交 |
+| GUI-2 | **[BUG-G1] 登出确认后页面不跳转**：`userStore.logout()` 为 async 且未被 await，`router.replace('/login')` 与登出 API 竞态，守卫以「已登录访问登录页」弹回（间歇性，正常流程探针不受影响） | 中（功能缺陷，main 预存） | ✅ 已修：`await userStore.logout()`（AppHeader.vue 一行） |
+
+**环境准备记录**（区分预置与测试产物）：后端 :8010 与前端 :5173 dev server 为本轮启动；公开空间「permtest-gui-公开验收」(id=115) 与访客账号 guitest_a 经 API 预置；KB「gui-kb」+文档经 API 上传。**清理已完成**：空间 115 已删、guitest 账号已停用。基础设施异常记录：docker daemon 曾重启导致 MySQL/Redis/ES/MinIO 全停，验收中段已恢复（`docker start` 四容器）。
 
 ## 五、合并建议：**GO**
 

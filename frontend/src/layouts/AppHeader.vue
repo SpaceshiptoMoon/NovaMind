@@ -369,7 +369,9 @@ const handleCommand = async (command: string) => {
     } catch {
       return // 用户取消
     }
-    userStore.logout()
+    // 必须 await：登出 API 在途时 token 尚未清除，replace /login 会被路由守卫
+    // 以「已登录访问登录页」弹回 /home（竞态，GUI 验收实测复现）
+    await userStore.logout()
     // push 与确认分离：导航竞争导致的 reject 不能被「用户取消」分支吞掉；
     // replace 兜底硬跳转保底
     try {
