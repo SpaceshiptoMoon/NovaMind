@@ -41,7 +41,7 @@
                 <WikiGraphPanel
                   :space-id="spaceId"
                   :kb-id="kbId"
-                  :initial-center="selectedSlug || undefined"
+                  :initial-center="pageSelectedByUser ? selectedSlug || undefined : undefined"
                   @select="selectPageFromPanel"
                 />
               </div>
@@ -811,6 +811,8 @@ const searchResults = ref<
   Array<{ slug: string; title: string; page_type: string; summary: string; snippet?: string }>
 >([])
 const selectedSlug = ref('')
+/** 页面是否经用户显式选择（深链/点选）：首屏自动选中的首页不算意图，图谱首挂载不进邻域 */
+const pageSelectedByUser = ref(false)
 const currentPage = ref<WikiPage | null>(null)
 const sources = ref<WikiPageSourceDocument[]>([])
 
@@ -1270,8 +1272,9 @@ async function loadIndex() {
 }
 
 /** 加载当前页：清空旧来源与历史抽屉残留，拉正文后异步补来源、同步 URL query。 */
-async function selectPage(slug: string) {
+async function selectPage(slug: string, opts: { auto?: boolean } = {}) {
   if (!slug) return
+  if (!opts.auto) pageSelectedByUser.value = true
   selectedSlug.value = slug
   sources.value = []
   // 切页即失效历史抽屉的旧数据：revisions/diff 属于上一页面，留着会在
@@ -1579,7 +1582,7 @@ onMounted(async () => {
     const firstGroup = indexGroups.value.find((g) => g.items.length > 0)
     const firstItem = firstGroup?.items[0]
     if (firstGroup && firstItem) {
-      await selectPage(firstItem.slug)
+      await selectPage(firstItem.slug, { auto: true })
     }
   }
   // 生成状态：有进行中任务才启动轮询
