@@ -865,9 +865,10 @@ function sourceLabel(source: string): string {
 
 // ============ 模式切换（图谱 / 知识）+ 问题抽屉 ============
 // 双模式：图谱 = 星系图；知识 = 节点正文阅读。G/W 按键直达，替代三层页签嵌套。
-const mode = ref<'graph' | 'knowledge'>('knowledge')
+// 默认停在图谱页：首屏直入星系图；深链 ?page= 与节点点击才进知识模式
+const mode = ref<'graph' | 'knowledge'>('graph')
 // 图谱首入挂载后 v-show 保活：canvas 布局记忆 + 停帧策略使后台开销近零
-const graphMounted = ref(false)
+const graphMounted = ref(mode.value === 'graph')
 const issuesDrawerVisible = ref(false)
 // 问题抽屉首次打开时拉取列表（角标计数依赖 pending 列表）
 let issuesLoaded = false
@@ -1574,9 +1575,10 @@ onMounted(async () => {
   await loadIndex()
   void loadPendingIssueCount()
   void loadWikiEnabled() // 导航徽标数据源（不阻塞首屏）
-  // URL ?page=slug 直达
+  // URL ?page=slug 直达：显式页面意图，落知识模式阅读；图谱保持挂载（保活）不重洗
   const initialSlug = route.query.page as string | undefined
   if (initialSlug) {
+    setMode('knowledge')
     await selectPage(initialSlug)
   } else if (hasAnyPage.value) {
     const firstGroup = indexGroups.value.find((g) => g.items.length > 0)
