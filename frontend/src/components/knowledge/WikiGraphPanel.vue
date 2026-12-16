@@ -63,7 +63,36 @@
         >
           <i :style="{ background: t.color, boxShadow: `0 0 6px ${t.color}` }" />{{ t.label }} {{ t.count }}
         </span>
+        <span
+          v-if="orphanCount > 0"
+          class="lg-chip lg-orphan"
+          :class="{ off: !showOrphans }"
+          role="button"
+          @click="toggleOrphans"
+        >
+          <i class="orphan-dot" />孤儿页 {{ orphanCount }}
+        </span>
         <span v-if="anyTypeOff" class="lg-reset" role="button" @click="resetTypes">重置</span>
+      </div>
+
+      <!-- 截断/邻域状态条：概览截断时提供加载全部，ego 邻域提供返回全图 -->
+      <div v-if="graph && (centerSlug || overviewStatus)" class="graph-status">
+        <template v-if="centerSlug">
+          <span class="st-text">邻域视图</span>
+          <span class="st-act" role="button" @click="backToOverview">返回全图</span>
+        </template>
+        <template v-else-if="overviewStatus">
+          <span class="st-text">已显示 {{ overviewStatus.returned }}/{{ overviewStatus.total }}</span>
+          <span
+            v-if="overviewStatus.canLoadAll"
+            class="st-act"
+            :class="{ busy: loadingAll }"
+            role="button"
+            @click="loadFullGraph"
+          >
+            {{ loadingAll ? '加载中…' : '加载全部' }}
+          </span>
+        </template>
       </div>
 
       <!-- 悬停预览卡：速览层，pointer-events 关闭（点击落到画布节点上） -->
@@ -248,6 +277,11 @@ const visibleTypes = reactive<Record<string, boolean>>({
   comparison: true,
 })
 
+/** 孤儿页显隐开关：概览按连通度排序，零互链页垫底被截断不可见；全量加载后成片出现，可一键显隐 */
+const showOrphans = ref(true)
+/** 全量加载进行中：按钮转 busy，防重复触发 */
+const loadingAll = ref(false)
+
 // 焦点态链：双击聚焦 > 固定（抽屉） > 悬停，取第一个非空者作聚光中心
 const hoverSlug = ref('')
 const pinSlug = ref('')
@@ -307,7 +341,7 @@ const matchNodes = computed(() => {
   return graphNodes.value
     .filter(
       (n) =>
-        visibleTypes[n.page_type] !== false &&
+        !isFiltered(n) &&
         matchQuery({ ...n, aliases: aliasMap.value.get(n.slug) }, q),
     )
     .sort((a, b) => b.link_count - a.link_count)
@@ -325,6 +359,18 @@ const typeChips = computed(() => {
   }))
 })
 const anyTypeOff = computed(() => Object.values(visibleTypes).some((v) => v === false))
+
+/** 孤儿页计数：当前图数据里零互链的页面（截断概览下恒为 0，chip 自动隐藏） */
+const orphanCount = computed(() => graphNodes.value.filter((n) => n.link_count === 0).length)
+
+/** 概览截断态：还有页面未进图。已达图谱单次拉取上限（后端 query 校验 limit ≤ 500）时仅提示不加按钮 */
+const GRAPH_LIMIT_MAX = 500
+const overviewStatus = computed(() => {
+  const meta = graph.value?.meta
+  if (!meta || meta.mode !== 'overview') return null
+  if (!meta.truncated) return null
+  return { returned: meta.returned, total: meta.total, canLoadAll: meta.returned < GRAPH_LIMIT_MAX }
+})
 
 // ============ 主题色板（canvas 每帧取用，theme 变化时整体重读） ============
 
@@ -416,9 +462,15 @@ function actSlug(): string {
   return hoverSlug.value
 }
 
+/** 节点是否被筛选层隐藏（类型层 + 孤儿页层），绘制/命中/搜索共用同一判据 */
+function isFiltered(n: { page_type: string; link_count: number }): boolean {
+  if (visibleTypes[n.page_type] === false) return true
+  return !showOrphans.value && n.link_count === 0
+}
+
 /** 节点目标透明度：搜索态 > 聚光态 > 全亮 */
 function targetAlpha(n: PhysNode): number {
-  if (visibleTypes[n.page_type] === false) return 0
+  if (isFiltered(n)) return 0
   if (searchQuery.value) return matchSet.value.has(n.slug) ? 1 : 0.05
   const h = actSlug()
   if (!h) return 1
@@ -782,6 +834,20 @@ function resetTypes() {
   needsDraw = true
 }
 
+function toggleOrphans() {
+  showOrphans.value = !showOrphans.value
+  // 孤儿页整体隐藏时，固定/聚焦的孤儿节点先收回对应状态
+  if (!showOrphans.value) {
+    const focusN = physNodes.find((n) => n.slug === focusSlug.value)
+    if (focusN && focusN.link_count === 0) focusSlug.value = ''
+    if (pinSlug.value) {
+      const pinN = physNodes.find((n) => n.slug === pinSlug.value)
+      if (pinN && pinN.link_count === 0) closeDrawer()
+    }
+  }
+  needsDraw = true
+}
+
 /** 重置布局：丢弃布局记忆，节点回到初始环排布重跑力导向，视图复位 */
 function resetLayout() {
   if (!graph.value) return
@@ -816,6 +882,31 @@ async function loadGraph() {
   }
 }
 
+/** 截断概览一键加载全量：以 meta.total 为 limit 重拉（上限 500 对齐后端校验），已有节点经布局记忆保持位置 */
+async function loadFullGraph() {
+  if (loadingAll.value || centerSlug.value || !graph.value?.meta.truncated) return
+  loadingAll.value = true
+  hidePreview()
+  try {
+    const total = Math.min(graph.value.meta.total, GRAPH_LIMIT_MAX)
+    const data = await wikiApi.getGraph(props.spaceId, props.kbId, { mode: 'overview', limit: total })
+    graph.value = data
+    rebuildPhys(data, true)
+    rebuildLabels()
+  } catch {
+    // 拉取失败保持截断视图不变
+  } finally {
+    loadingAll.value = false
+  }
+}
+
+/** 退出 ego 邻域回到全库概览；固定/聚焦节点不在概览里时由 loadGraph 收回 */
+function backToOverview() {
+  if (!centerSlug.value) return
+  centerSlug.value = ''
+  void loadGraph()
+}
+
 async function loadAllPages() {
   nodesLoading.value = true
   try {
@@ -848,7 +939,7 @@ watch(theme, () => {
 
 function hitNode(sx: number, sy: number): PhysNode | null {
   for (const n of physNodes) {
-    if (visibleTypes[n.page_type] === false || n.ca < 0.1) continue
+    if (isFiltered(n) || n.ca < 0.1) continue
     const [nx, ny] = toScreen(n.x, n.y)
     if ((sx - nx) ** 2 + (sy - ny) ** 2 < (nodeRadius(n.link_count) * view.k + 7) ** 2) return n
   }
@@ -1209,6 +1300,40 @@ defineExpose({ reload: loadGraph })
 .lg-reset {
   color: var(--color-primary);
   cursor: pointer;
+}
+
+.lg-orphan .orphan-dot {
+  border: 1.5px dashed var(--color-text-muted);
+  background: transparent;
+}
+
+/* ── 截断/邻域状态条 ── */
+.graph-status {
+  position: absolute;
+  bottom: 12px;
+  right: 16px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--color-text-muted);
+}
+
+.st-act {
+  cursor: pointer;
+  color: var(--color-primary);
+  user-select: none;
+  transition: opacity 0.15s;
+}
+
+.st-act:hover {
+  text-decoration: underline;
+}
+
+.st-act.busy {
+  opacity: 0.55;
+  pointer-events: none;
 }
 
 /* ── 悬停预览卡 ── */
