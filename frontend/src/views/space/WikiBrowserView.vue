@@ -217,6 +217,11 @@
                     <template v-if="currentPage">
                       <div class="page-header">
                         <div class="page-header-main">
+                          <div class="page-crumb">
+                            <span class="crumb-type">{{ typeLabel(currentPage.page_type) }}</span>
+                            <span class="crumb-sep">›</span>
+                            <span class="crumb-current">{{ currentPage.title }}</span>
+                          </div>
                           <h2 class="page-title-main">{{ currentPage.title }}</h2>
                           <div class="page-meta">
                             <span class="page-type-badge" :data-type="currentPage.page_type">{{
@@ -265,6 +270,24 @@
                         @click="onContentClick"
                       ></div>
 
+                      <!-- 相关页面：互链 + 反链提升为阅读流内的自助导航（HelpView/Docusaurus 模式） -->
+                      <div v-if="relatedItems.length" class="related-block">
+                        <div class="related-cap">相关页面 · {{ relatedItems.length }}</div>
+                        <div class="related-grid">
+                          <button
+                            v-for="r in relatedItems"
+                            :key="r.slug"
+                            type="button"
+                            class="related-card"
+                            @click="selectPage(r.slug)"
+                          >
+                            <i class="related-dot" :data-type="r.page_type" />
+                            <span class="r-title">{{ r.title }}</span>
+                            <span class="r-kind">{{ typeLabel(r.page_type) }}</span>
+                          </button>
+                        </div>
+                      </div>
+
                       <!-- 来源折叠面板 + 引用此页的页面（反链，窄屏右栏隐藏时仍可达） -->
                       <el-collapse
                         v-if="sources.length || backlinkItems.length"
@@ -291,17 +314,7 @@
                             >
                           </div>
                         </el-collapse-item>
-                        <el-collapse-item
-                          v-if="backlinkItems.length"
-                          :title="`引用此页的页面（${backlinkItems.length}）`"
-                          name="backlinks"
-                        >
-                          <div v-for="b in backlinkItems" :key="b.slug" class="source-row">
-                            <a class="source-link" href="#" @click.prevent="selectPage(b.slug)">
-                              {{ b.title }}
-                            </a>
-                          </div>
-                        </el-collapse-item>
+
                       </el-collapse>
                     </template>
 
@@ -1022,6 +1035,28 @@ const backlinkItems = computed(() => {
     for (const it of g.items) titleMap.set(it.slug, it.title)
   }
   return links.map((slug) => ({ slug, title: titleMap.get(slug) || slug }))
+})
+
+/** 相关页面：出链 + 入链去重（排除自身），带类型供辉光色点；标题映射同上兜底 */
+const relatedItems = computed(() => {
+  const page = currentPage.value
+  if (!page) return []
+  const titleMap = new Map<string, string>()
+  const typeMap = new Map<string, string>()
+  for (const g of indexGroups.value) {
+    for (const it of g.items) {
+      titleMap.set(it.slug, it.title)
+      typeMap.set(it.slug, it.page_type)
+    }
+  }
+  const slugs = [...new Set([...(page.out_links || []), ...(page.in_links || [])])]
+  return slugs
+    .filter((slug) => slug !== page.slug)
+    .map((slug) => ({
+      slug,
+      title: titleMap.get(slug) || slug,
+      page_type: typeMap.get(slug) || 'entity',
+    }))
 })
 
 /** 搜索 snippet 高亮：先 HTML 转义再对关键词包 <mark>（防注入；空格模糊匹配） */
@@ -2712,6 +2747,19 @@ button.type-chip:hover {
 
 /* 折叠件去 EP 盒框：透明底 + 行间 hairline，与去卡化阅读面同语言 */
 .sources-panel :deep(.el-collapse) {
+  border: none;
+}
+
+.sources-panel :deep(.el-collapse-item__header) {
+  background: transparent;
+}
+
+.sources-panel :deep(.el-collapse-item__wrap) {
+  background: transparent;
+}
+
+/* 折叠件去 EP 盒框：透明底 + 行间 hairline，与去卡化阅读面同语言 */
+.sources-panel :deep(.el-collapse) {
   --el-collapse-border-color: var(--color-border-light);
   border: none;
 }
@@ -2790,6 +2838,118 @@ button.type-chip:hover {
 .source-deleted {
   color: var(--color-text-muted);
   text-decoration: line-through;
+}
+
+/* ── 面包屑：类型 › 标题（NN/g：表达层级位置，非浏览历史） ── */
+.page-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: var(--space-2);
+  font-size: var(--text-xs);
+}
+
+.crumb-type {
+  color: var(--color-primary);
+  font-weight: var(--weight-medium);
+}
+
+.crumb-sep {
+  color: var(--color-text-faint);
+}
+
+.crumb-current {
+  color: var(--color-text-muted);
+}
+
+/* ── 相关页面：互链/反链的自助导航区（辉光色点，悬停浮起） ── */
+.related-block {
+  margin-top: var(--space-6);
+}
+
+.related-cap {
+  padding-bottom: var(--space-2);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border-light);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  letter-spacing: 0.05em;
+}
+
+.related-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-2);
+}
+
+.related-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-card-elevated);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  text-align: left;
+  transition:
+    border-color var(--transition-fast),
+    transform var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.related-card:hover {
+  border-color: var(--color-border);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.07);
+}
+
+.related-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--color-text-faint);
+}
+
+.related-dot[data-type='entity'] {
+  background: var(--color-primary);
+  box-shadow: 0 0 6px var(--color-primary);
+}
+
+.related-dot[data-type='concept'] {
+  background: var(--color-success);
+  box-shadow: 0 0 6px var(--color-success);
+}
+
+.related-dot[data-type='summary'] {
+  background: var(--color-warning);
+  box-shadow: 0 0 6px var(--color-warning);
+}
+
+.related-dot[data-type='synthesis'] {
+  background: var(--color-danger);
+  box-shadow: 0 0 6px var(--color-danger);
+}
+
+.related-dot[data-type='comparison'] {
+  background: var(--color-info);
+  box-shadow: 0 0 6px var(--color-info);
+}
+
+.r-title {
+  flex: 1;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.r-kind {
+  flex-shrink: 0;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
 }
 
 .revision-row {
