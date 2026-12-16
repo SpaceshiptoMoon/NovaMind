@@ -52,7 +52,8 @@
         </div>
       </div>
 
-      <!-- 图例即筛选：点击开关类型层，隐藏类型从绘制/命中/搜索中整体剔除 -->
+      <!-- 图例即筛选：点击开关类型层，隐藏类型从绘制/命中/搜索中整体剔除；
+           on 态实心辉光点，off 态空心描边点 + 弱化文字，玻璃底衬保证密集画布上可读 -->
       <div v-if="graph" class="graph-legend">
         <span
           v-for="t in typeChips"
@@ -61,7 +62,12 @@
           :class="{ off: visibleTypes[t.key] === false }"
           @click="toggleType(t.key)"
         >
-          <i :style="{ background: t.color, boxShadow: `0 0 6px ${t.color}` }" />{{ t.label }} {{ t.count }}
+          <i
+            :style="visibleTypes[t.key] === false
+              ? { border: `1.6px solid ${t.color}` }
+              : { background: t.color, boxShadow: `0 0 6px ${t.color}` }"
+          />{{ t.label }}
+          <span class="lg-count">{{ t.count }}</span>
         </span>
         <span
           v-if="orphanCount > 0"
@@ -70,7 +76,8 @@
           role="button"
           @click="toggleOrphans"
         >
-          <i class="orphan-dot" />孤儿页 {{ orphanCount }}
+          <i class="orphan-dot" />孤儿页
+          <span class="lg-count">{{ orphanCount }}</span>
         </span>
         <span v-if="anyTypeOff" class="lg-reset" role="button" @click="resetTypes">重置</span>
       </div>
@@ -1264,16 +1271,26 @@ defineExpose({ reload: loadGraph })
   color: var(--color-text-muted);
 }
 
-/* ── 图例筛选 ── */
+/* ── 图例筛选：玻璃底衬胶囊，密集画布上保持可读（与搜索框同一表面语言） ── */
 .graph-legend {
   position: absolute;
   bottom: 12px;
   left: 16px;
   z-index: 3;
   display: flex;
-  gap: 14px;
-  font-size: 11.5px;
-  color: var(--color-text-muted);
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  max-width: calc(100% - 232px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-bg-card-elevated) 88%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.08);
+  font-size: 12px;
+  color: var(--color-text);
 }
 
 .lg-chip {
@@ -1281,20 +1298,37 @@ defineExpose({ reload: loadGraph })
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  transition: opacity 0.15s;
+  font-weight: 500;
+  transition: opacity 0.15s, color 0.15s;
   user-select: none;
 }
 
-.lg-chip i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  display: inline-block;
+.lg-chip:hover {
+  opacity: 0.82;
 }
 
+.lg-chip i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+.lg-count {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+/* off 态：空心描边点（模板换 inline style）+ 弱化文字，与实心辉光形成明确对照 */
 .lg-chip.off {
-  opacity: 0.35;
-  filter: grayscale(1);
+  color: var(--color-text-muted);
+  font-weight: 400;
+}
+
+.lg-chip.off .lg-count {
+  opacity: 0.72;
 }
 
 .lg-reset {
@@ -1307,7 +1341,7 @@ defineExpose({ reload: loadGraph })
   background: transparent;
 }
 
-/* ── 截断/邻域状态条 ── */
+/* ── 截断/邻域状态条：与图例同款玻璃胶囊 ── */
 .graph-status {
   position: absolute;
   bottom: 12px;
@@ -1316,8 +1350,15 @@ defineExpose({ reload: loadGraph })
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 11.5px;
-  color: var(--color-text-muted);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-bg-card-elevated) 88%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.08);
+  font-size: 12px;
+  color: var(--color-text);
 }
 
 .st-act {
