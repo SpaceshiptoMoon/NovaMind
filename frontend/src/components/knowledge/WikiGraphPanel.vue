@@ -1,47 +1,5 @@
 <template>
   <div class="wiki-graph-panel">
-    <div class="graph-toolbar">
-      <el-select
-        ref="centerSelectRef"
-        v-model="centerSlug"
-        size="small"
-        filterable
-        clearable
-        :loading="nodesLoading"
-        :placeholder="
-          nodesLoading ? '加载页面列表…' : allPages.length ? '搜索页面，仅显示与其相连的节点' : '暂无页面可作中心'
-        "
-        class="center-select"
-        popper-class="center-select-popper"
-        @change="onCenterChange"
-        @visible-change="onSelectVisibleChange"
-      >
-        <el-option
-          v-for="node in allPages"
-          :key="node.slug"
-          :label="node.title"
-          :value="node.slug"
-        />
-      </el-select>
-      <span class="graph-count">
-        {{ graphCountText }}
-      </span>
-      <span class="toolbar-space" />
-      <span v-if="graph" class="zoom-indicator" :class="{ 'is-zoomed': zoomPercent !== 100 }">
-        {{ zoomPercent }}%
-      </span>
-      <el-tooltip content="放大" placement="top">
-        <el-button text size="small" :icon="ZoomIn" :disabled="!graph" @click="zoomBy(1.25)" />
-      </el-tooltip>
-      <el-tooltip content="缩小" placement="top">
-        <el-button text size="small" :icon="ZoomOut" :disabled="!graph" @click="zoomBy(0.8)" />
-      </el-tooltip>
-      <el-tooltip content="重置布局" placement="top">
-        <el-button text size="small" :icon="Refresh" :disabled="!graph" @click="resetLayout" />
-      </el-tooltip>
-      <span class="graph-hint">拖空白平移 · 滚轮缩放 · 悬停预览 · 点击节点读全文 · 双击节点聚焦邻域 · 双击空白复位</span>
-    </div>
-
     <div class="graph-canvas-holder" :class="holderClass">
       <canvas
         ref="canvasRef"
@@ -194,7 +152,7 @@
  * 行为变更：单击节点从「上抛 select 切页」改为「页内抽屉读全文」。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Loading, Refresh, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
+import { Loading } from '@element-plus/icons-vue'
 import { wikiApi } from '@/api/knowledge'
 import { useTheme } from '@/composables/useTheme'
 import { renderMarkdown } from '@/utils/markdown'
@@ -293,8 +251,6 @@ const drawerPage = ref<WikiPage | null>(null)
 const drawerHtml = ref('')
 const pageCache = new Map<string, WikiPage>()
 
-const zoomPercent = ref(100)
-
 /** 画布容器状态类：加载/空态覆盖层 + 暗色主题（星云晕与辉光强度切换） */
 const holderClass = computed(() => ({
   'is-loading': loading.value,
@@ -305,12 +261,6 @@ const holderClass = computed(() => ({
 // ============ 派生数据 ============
 
 const graphNodes = computed(() => graph.value?.nodes ?? [])
-const graphCountText = computed(() => {
-  if (!graph.value) return ''
-  const { meta } = graph.value
-  const base = meta.truncated ? `已显示 ${meta.returned}/${meta.total} 节点` : `${meta.returned} 节点`
-  return centerSlug.value ? base : `${base} · ${graph.value.edges.length} 链接`
-})
 
 /** slug → 标题（图节点优先，回退全量列表，再回退 slug 本身） */
 const titleMap = computed(() => {
@@ -432,11 +382,6 @@ function centerOn(slug: string) {
 
 function setZoom(k: number) {
   view.k = Math.min(2.6, Math.max(0.45, k))
-  zoomPercent.value = Math.round(view.k * 100)
-}
-
-function zoomBy(factor: number) {
-  setZoom(view.k * factor)
 }
 
 // ============ 交互状态机 ============
@@ -812,21 +757,6 @@ function resetTypes() {
   needsDraw = true
 }
 
-// ============ 工具栏（ego 中心 / 缩放 / 重置） ============
-
-const centerSelectRef = ref<{ blur: () => void } | null>(null)
-
-// EP filterable select 在 tab-pane/teleported popper 场景下选中后不收起的
-// 老问题（element-plus#5394）：选中后主动 blur 兜底收起
-function onCenterChange() {
-  centerSelectRef.value?.blur()
-  void loadGraph()
-}
-
-function onSelectVisibleChange(visible: boolean) {
-  if (visible && !allPages.value.length) void loadAllPages()
-}
-
 /** 重置布局：丢弃布局记忆，节点回到初始环排布重跑力导向，视图复位 */
 function resetLayout() {
   if (!graph.value) return
@@ -1056,54 +986,6 @@ defineExpose({ reload: loadGraph })
   gap: 12px;
   min-height: 0;
   flex: 1;
-}
-
-.graph-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
-}
-
-.center-select {
-  width: 280px;
-}
-
-.graph-count {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-
-.toolbar-space {
-  flex: 1;
-}
-
-.zoom-indicator {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  flex-shrink: 0;
-  min-width: 38px;
-  text-align: right;
-}
-
-.zoom-indicator.is-zoomed {
-  color: var(--color-text-secondary);
-  font-weight: 600;
-}
-
-.graph-hint {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
-
-@media (max-width: 900px) {
-  .graph-hint {
-    display: none;
-  }
 }
 
 .graph-canvas-holder {
@@ -1558,8 +1440,4 @@ defineExpose({ reload: loadGraph })
 <style>
 /* 中心下拉的 teleported popper 挂在 body 下，scoped 样式够不到，须用全局块。
    EP 默认 .el-select-dropdown__wrap 固定 max-height:274px，矮视口（如 F12 停靠后）
-   flip 四个候选位置都放不下时会选「溢出最小」处顶出屏幕；改视口扣减让弹层始终放得下 */
-.center-select-popper .el-select-dropdown__wrap {
-  max-height: min(274px, 45vh);
-}
-</style>
+   flip 四个候选位置都放不下时会选「溢出最小」处顶出屏幕；改视口扣减让弹层始终放得下 */</style>

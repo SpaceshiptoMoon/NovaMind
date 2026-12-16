@@ -7,49 +7,6 @@
              banner/tabs 包进 v-else，避免空态下渲染空壳 tabs -->
         <el-empty v-if="kbInvalid" description="知识库不存在或链接无效，请从知识库列表重新进入" />
         <template v-else>
-          <!-- 顶部状态条 -->
-          <div v-if="ingestActive" class="ingest-banner">
-            <el-icon class="is-loading"><Loading /></el-icon>
-            <span
-              >Wiki 生成中（{{ ingestStatusText }}）{{
-                ingestStatus?.defer_wait ? `，最新文档${ingestStatus.defer_wait}` : ''
-              }}，页面可能不完整…</span
-            >
-          </div>
-          <div v-else-if="ingestStatus?.status === 'failed'" class="ingest-banner is-failed">
-            <el-icon><WarningFilled /></el-icon>
-            <div class="banner-body">
-              <span class="banner-summary">最近一次 Wiki 生成失败：{{ ingestErrorSummary }}</span>
-              <button
-                type="button"
-                class="banner-detail-toggle"
-                @click="errorDetailExpanded = !errorDetailExpanded"
-              >
-                {{ errorDetailExpanded ? '收起详情' : '展开详情' }}
-                <el-icon class="detail-caret" :class="{ 'is-open': errorDetailExpanded }">
-                  <ArrowRight />
-                </el-icon>
-              </button>
-              <!-- 完整原始报错（含服务商 JSON 报文），默认折叠不平铺 -->
-              <pre v-if="errorDetailExpanded" class="banner-error-detail">{{
-                ingestStatus.error_message || '未知原因'
-              }}</pre>
-            </div>
-            <el-button
-              class="banner-retry-btn"
-              size="small"
-              :loading="rebuildRunning"
-              @click="retryWikiRebuild"
-            >
-              重试生成
-            </el-button>
-          </div>
-
-          <!-- 视图切换：浏览 / 图谱 / 问题。三个视图的内容直接放进对应 tab-pane，
-             显隐完全交给 el-tabs 内部管理（图谱 pane 用 lazy 惰性挂载）。不要改回
-             「tabs + 兄弟容器 v-show」写法——兄弟容器处于父级 dynamicChildren，
-             实测反复触发 comment 占位符锚点失配（insertBefore(null)），patch 中断
-             后 vdom 与 DOM 永久失同步：点左侧页面列表无反应、多视图同时可见 -->
           <!-- 模式切换：D1 分段开关（图谱 / 知识）+ 问题抽屉入口；G/W 按键直达 -->
           <div class="mode-bar">
             <div class="mode-switch" role="tablist" aria-label="视图模式">
@@ -879,21 +836,6 @@ const ingestStatusText = computed(() => {
   }
   return '处理中'
 })
-// 失败横幅：摘要取第一句（完整原始报文含服务商 JSON，默认折叠不平铺）
-const errorDetailExpanded = ref(false)
-const ingestErrorSummary = computed(() => {
-  const raw = ingestStatus.value?.error_message || '未知原因'
-  const firstSentence = raw.split('。')[0]
-  // 无句号的报错按 120 字符截断兜底
-  const summary = firstSentence === raw ? raw.slice(0, 120) : `${firstSentence}。`
-  return summary.length > 120 ? `${summary.slice(0, 120)}…` : summary
-})
-watch(
-  () => ingestStatus.value?.status,
-  () => {
-    errorDetailExpanded.value = false
-  },
-)
 /** ingest 状态轮询：生成中每 5s 拉状态，到终态刷新索引并自动停止。 */
 const ingestPolling = useActivityPolling({
   task: async () => {
@@ -913,35 +855,6 @@ function startPolling() {
 
 function stopPolling() {
   ingestPolling.stop()
-}
-
-// ============ 失败重试（增量补算入队） ============
-const rebuildRunning = ref(false)
-
-/** 失败横幅重试：修复配置（如模型配额/欠费）后只补失败与未跑过的文档，已成功不重跑。 */
-async function retryWikiRebuild() {
-  try {
-    await ElMessageBox.confirm(
-      '将重新入队上次失败或未生成过的文档（已成功的页面不重跑、生成内容会合并更新）。确认继续？',
-      '重试 Wiki 生成',
-      { confirmButtonText: '重试', cancelButtonText: '取消', type: 'warning' },
-    )
-  } catch {
-    return
-  }
-  rebuildRunning.value = true
-  try {
-    const result = await wikiApi.rebuild(spaceId.value, kbId.value)
-    ElMessage.success(
-      `已入队 ${result.enqueued} 个文档的 Wiki 生成（本次跳过已成功的 ${result.candidates - result.enqueued} 个）`,
-    )
-    ingestStatus.value = await wikiApi.getIngestStatus(spaceId.value, kbId.value)
-    if (ingestActive.value) startPolling()
-  } catch {
-    // 请求失败已由拦截器统一提示（唯一 toast 点）
-  } finally {
-    rebuildRunning.value = false
-  }
 }
 
 // ============ 类型标签 ============
@@ -1844,82 +1757,6 @@ onBeforeUnmount(() => {
   color: var(--color-text);
   font-size: var(--text-base);
   font-weight: var(--weight-semibold);
-}
-
-.ingest-banner {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 16px;
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-xl);
-  /* 生成中：info 语义（带进行感），原写法变量恒存在导致 fallback 死代码 */
-  background: var(--color-info-subtle);
-  color: var(--color-info);
-  font-size: var(--text-sm);
-}
-
-.ingest-banner.is-failed {
-  color: var(--color-danger);
-  background: var(--color-danger-subtle);
-  border-color: var(--color-danger-subtle);
-}
-
-/* 失败横幅正文：摘要行 + 可折叠完整报错；摘要允许换行不截断 */
-.banner-body {
-  flex: 1;
-  min-width: 0;
-}
-
-.banner-summary {
-  word-break: break-word;
-}
-
-.banner-detail-toggle {
-  display: inline-flex;
-  gap: 2px;
-  align-items: center;
-  padding: 0;
-  margin-left: 8px;
-  border: none;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font-size: var(--text-xs);
-}
-
-.banner-detail-toggle:hover {
-  text-decoration: underline;
-}
-
-.detail-caret {
-  font-size: 12px;
-  transition: transform var(--transition-fast);
-}
-
-.detail-caret.is-open {
-  transform: rotate(90deg);
-}
-
-/* 完整报错块：白卡内嵌 + 等宽字体，限高内部滚动 */
-.banner-error-detail {
-  margin: 8px 0 0;
-  padding: var(--space-2) var(--space-3);
-  max-height: 180px;
-  overflow: auto;
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-md);
-  background: var(--color-bg-card);
-  color: var(--color-text);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.banner-retry-btn {
-  flex-shrink: 0;
 }
 
 .wiki-layout {
