@@ -99,31 +99,45 @@
           <template v-else-if="drawerPage">
             <div v-if="drawerPage.summary" class="dsum">{{ drawerPage.summary }}</div>
             <!-- 正文：[[slug|title]] 预处理为站内链接后渲染，点击代理跳对应节点 -->
-            <div class="dcontent" v-html="drawerHtml" @click="onDrawerContentClick" />
+            <div class="dcontent markdown-body" v-html="drawerHtml" @click="onDrawerContentClick" />
             <div class="pb-cap">互链页面 · {{ drawerPage.out_links.length + drawerPage.in_links.length }}</div>
-            <div class="pb-rels">
-              <a
-                v-for="slug in drawerPage.out_links"
-                :key="`out-${slug}`"
-                class="pb-chip"
-                role="button"
-                @click.stop="jumpToSlug(slug)"
-              >{{ slugTitle(slug) }} →</a>
-              <a
-                v-for="slug in drawerPage.in_links"
-                :key="`in-${slug}`"
-                class="pb-chip is-in"
-                role="button"
-                @click.stop="jumpToSlug(slug)"
-              >{{ slugTitle(slug) }} ←</a>
-              <span
-                v-if="!drawerPage.out_links.length && !drawerPage.in_links.length"
-                class="pb-empty"
-              >暂无互链页面</span>
+            <template v-if="drawerPage.out_links.length">
+              <div class="pb-subcap">引用了（出链 {{ drawerPage.out_links.length }}）</div>
+              <div class="pb-rels">
+                <a
+                  v-for="slug in drawerPage.out_links"
+                  :key="`out-${slug}`"
+                  class="pb-chip"
+                  role="button"
+                  @click.stop="jumpToSlug(slug)"
+                >{{ slugTitle(slug) }}</a>
+              </div>
+            </template>
+            <template v-if="drawerPage.in_links.length">
+              <div class="pb-subcap">被引用（入链 {{ drawerPage.in_links.length }}）</div>
+              <div class="pb-rels">
+                <a
+                  v-for="slug in drawerPage.in_links"
+                  :key="`in-${slug}`"
+                  class="pb-chip is-in"
+                  role="button"
+                  @click.stop="jumpToSlug(slug)"
+                >{{ slugTitle(slug) }}</a>
+              </div>
+            </template>
+            <span
+              v-if="!drawerPage.out_links.length && !drawerPage.in_links.length"
+              class="pb-empty"
+            >暂无互链页面</span>
+            <div class="pb-cap">来源溯源 · {{ drawerSources.length }} 个文档</div>
+            <div v-for="srcDoc in drawerSources" :key="srcDoc.id" class="pb-src-row">
+              <el-icon class="pb-src-icon"><Document /></el-icon>
+              <RouterLink
+                :to="`/home/spaces/${spaceId}/documents/${srcDoc.id}?kbId=${kbId}`"
+                class="pb-src-link"
+              >{{ srcDoc.label }}</RouterLink>
             </div>
-            <div class="pb-cap">来源溯源 · {{ drawerPage.source_refs.length }} 个文档</div>
-            <div v-for="refItem in drawerPage.source_refs" :key="refItem" class="pb-src">{{ refItem }}</div>
-            <div v-if="!drawerPage.source_refs.length" class="pb-empty">暂无来源引用</div>
+            <div v-if="!drawerSources.length" class="pb-empty">暂无来源引用</div>
           </template>
         </div>
       </aside>
@@ -152,7 +166,7 @@
  * 行为变更：单击节点从「上抛 select 切页」改为「页内抽屉读全文」。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Loading } from '@element-plus/icons-vue'
+import { Document, Loading } from '@element-plus/icons-vue'
 import { wikiApi } from '@/api/knowledge'
 import { useTheme } from '@/composables/useTheme'
 import { renderMarkdown } from '@/utils/markdown'
@@ -345,7 +359,7 @@ let H = 0
 let DPR = 1
 const view = { x: 0, y: 0, k: 1 }
 let panTween: { x: number; y: number } | null = null
-const DRAWER_W = 400
+const DRAWER_W = 480
 
 function resizeCanvas() {
   const el = canvasRef.value
@@ -624,6 +638,17 @@ const drawerTitle = computed(() =>
   drawerPage.value ? drawerPage.value.title : slugTitle(drawerSlug.value),
 )
 const drawerColor = computed(() => (drawerPage.value ? typeColor(drawerPage.value.page_type) : ''))
+/** source_refs（"id|filename"）解析为可跳转的来源文档；文件名缺失时兜底显示文档号 */
+const drawerSources = computed(() => {
+  const refs = drawerPage.value?.source_refs ?? []
+  return refs.map((raw) => {
+    const sep = raw.indexOf('|')
+    const id = sep >= 0 ? raw.slice(0, sep) : raw
+    const name = sep >= 0 ? raw.slice(sep + 1) : ''
+    return { id, name, label: name || `文档 ${id}` }
+  })
+})
+
 const drawerMeta = computed(() => {
   const p = drawerPage.value
   if (!p) return ''
@@ -1251,7 +1276,7 @@ defineExpose({ reload: loadGraph })
   top: 0;
   right: 0;
   bottom: 0;
-  width: 400px;
+  width: 480px;
   background: var(--color-bg-card-elevated);
   border-left: 1px solid var(--color-border);
   box-shadow: -24px 0 60px rgba(0, 0, 0, 0.14);
@@ -1403,12 +1428,138 @@ defineExpose({ reload: loadGraph })
   color: var(--color-text-faint);
 }
 
-.pb-src {
-  font-size: 11.5px;
-  color: var(--color-text-secondary);
+.pb-subcap {
+  margin: 10px 0 6px;
+  color: var(--color-text-faint);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+}
+
+.pb-src-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 5px 0;
-  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   border-bottom: 1px dashed var(--color-border-light);
+}
+
+.pb-src-icon {
+  color: var(--color-text-faint);
+  font-size: 13px;
+}
+
+.pb-src-link {
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pb-src-link:hover {
+  color: var(--color-primary);
+}
+
+/* ── 抽屉正文排版：markdown-body 全局基座 + 窄列（480px）适配 ── */
+.dcontent :deep(h1) {
+  margin: 4px 0 10px;
+  font-size: 19px;
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-tight);
+}
+
+.dcontent :deep(h2) {
+  margin: 16px 0 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-border-light);
+  font-size: 15.5px;
+  font-weight: var(--weight-semibold);
+}
+
+.dcontent :deep(h3) {
+  margin: 12px 0 6px;
+  font-size: 13.5px;
+  font-weight: var(--weight-semibold);
+}
+
+.dcontent :deep(p) {
+  margin: 0 0 9px;
+}
+
+.dcontent :deep(ul),
+.dcontent :deep(ol) {
+  margin: 0 0 9px;
+  padding-left: 18px;
+}
+
+.dcontent :deep(li) {
+  margin: 2px 0;
+}
+
+.dcontent :deep(strong) {
+  color: var(--color-text);
+}
+
+/* 行内代码：窄列内紧凑 mono */
+.dcontent :deep(code:not(.hljs)) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+/* 代码块：窄列下横向滚动 + 限高 */
+.dcontent :deep(.code-block) {
+  margin: 10px 0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.dcontent :deep(.code-block pre) {
+  max-height: 340px;
+  margin: 0;
+  overflow: auto;
+}
+
+.dcontent :deep(.code-block pre code) {
+  display: block;
+  overflow-x: auto;
+  font-size: 11.5px;
+  line-height: 1.65;
+  white-space: pre;
+}
+
+/* 表格：窄列下整块横向滚动，紧凑单元格 */
+.dcontent :deep(table) {
+  display: block;
+  width: 100%;
+  margin: 10px 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+
+.dcontent :deep(th),
+.dcontent :deep(td) {
+  padding: 5px 9px;
+  border: 1px solid var(--color-border-light);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.dcontent :deep(th) {
+  background: var(--color-bg-hover);
+  font-weight: var(--weight-semibold);
+}
+
+.dcontent :deep(hr) {
+  margin: 14px 0;
+  border: none;
+  border-top: 1px solid var(--color-border-light);
 }
 
 /* 空态/加载覆盖层：常驻 DOM，visibility 切换（不增删节点，规避 patch 冲突） */
