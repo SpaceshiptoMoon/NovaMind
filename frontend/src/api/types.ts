@@ -1909,6 +1909,8 @@ export interface WikiPage {
   last_edit_source: string // pipeline/user/agent/revert
   created_at: string
   updated_at: string
+  // F2 新鲜度信号：来源文档最近更新时间（晚于 updated_at 即页面可能过期）；无来源为 null
+  sources_last_updated?: string | null
 }
 
 /** Wiki 页面列表项（轻量，无正文） */

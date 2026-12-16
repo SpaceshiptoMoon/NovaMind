@@ -198,6 +198,10 @@
                               sourceLabel(currentPage.last_edit_source)
                             }}</span>
                             <span class="meta-item">{{ formatDate(currentPage.updated_at) }}</span>
+                            <!-- F2 新鲜度：来源文档晚于页面时提示可能过期 -->
+                            <span v-if="pageStale" class="meta-item stale-hint">
+                              来源文档已更新 · 页面可能过期
+                            </span>
                           </div>
                         </div>
                         <div class="page-actions">
@@ -926,6 +930,13 @@ function expandSources() {
   openCollapse.value = ['sources']
 }
 
+/** F2 新鲜度：来源文档最近更新晚于页面更新 → 提示可能过期（sources_last_updated 由后端计算） */
+const pageStale = computed(() => {
+  const page = currentPage.value
+  if (!page?.sources_last_updated || !page.updated_at) return false
+  return new Date(page.sources_last_updated).getTime() > new Date(page.updated_at).getTime()
+})
+
 /** 反链标题映射：indexGroups 建 slug→title 兜底，缺失显示 slug */
 const backlinkItems = computed(() => {
   const links = currentPage.value?.in_links || []
@@ -1011,6 +1022,23 @@ const LINT_TYPE_LABELS: Record<string, string> = {
   missing_cross_ref: '缺交叉引用',
   empty_content: '空页面',
   duplicate_slug: '重复 slug',
+  // lint v2（docs/knowledge-space/current/wiki-quality-checklist.md）
+  content_dead_link: '正文死链',
+  unidirectional_link: '单向引用',
+  alias_conflict: '别名歧义',
+  stale_content: '页面过期',
+  coverage_gap: '覆盖空洞',
+  hub_overload: '枢纽过载',
+  aggregation_missing: '聚合缺位',
+  failed_ingest: '生成失败残留',
+  manual_edit_consumed: '人工修订被合并',
+  stale_issue: '台账积压',
+  hot_stale: '高频页过期',
+  // 语义质检（/lint/semantic）
+  semantic_drift: '语义漂移',
+  weak_grounding: '接地存疑',
+  fact_conflict: '事实冲突',
+  type_mismatch: '分类存疑',
 }
 function lintTypeLabel(type: string): string {
   return LINT_TYPE_LABELS[type] ?? type
@@ -2497,6 +2525,11 @@ button.type-chip:hover {
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   white-space: nowrap;
+}
+
+/* F2 新鲜度告警：来源文档已晚于页面更新 */
+.meta-item.stale-hint {
+  color: var(--color-warning, #b45309);
 }
 
 /* meta 项之间的点分隔（首个徽标后，视觉分组） */
