@@ -2082,13 +2082,20 @@ export interface WikiGraphResponse {
 
 export interface WikiLintIssue {
   slug: string
-  // 对齐后端六类：orphan_page / broken_link / stale_ref / missing_cross_ref /
-  // empty_content / duplicate_slug
+  // 机械 lint（/wiki/lint）+ 语义质检（/wiki/lint/semantic）检出的问题类型，
+  // 全集见 docs/knowledge-space/current/wiki-quality-checklist.md
   issue_type: string
   severity: string // info / warning / error
   description: string
   target_slug: string // broken_link 目标页 / stale_ref 文档标识
   auto_fixable: boolean
+}
+
+/** 语义质检响应（抽样 LLM 判定，无健康分概念） */
+export interface WikiSemanticLintResponse {
+  issues: WikiLintIssue[]
+  sampled: number
+  summary: string
 }
 
 export interface WikiLintResponse {

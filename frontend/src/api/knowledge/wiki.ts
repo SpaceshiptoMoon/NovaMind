@@ -13,6 +13,7 @@ import type {
   WikiPageCreateRequest,
   WikiRevertResponse,
   WikiGraphResponse,
+  WikiSemanticLintResponse,
   WikiLintResponse,
   WikiAutoFixResponse,
   WikiIssue,
@@ -159,6 +160,14 @@ export const wikiApi = {
   /** 触发 Wiki 质量体检（死链/孤儿页/冲突别名等，返回健康分） */
   lint(spaceId: number, kbId: number) {
     return request.get<WikiLintResponse>(`/spaces/${spaceId}/knowledge-bases/${kbId}/wiki/lint`)
+  },
+
+  /** 语义质检（抽样 LLM 判定：语义漂移/接地/事实冲突/分类漂移） */
+  semanticLint(spaceId: number, kbId: number, params?: { sample_limit?: number }) {
+    return request.get<WikiSemanticLintResponse>(
+      `/spaces/${spaceId}/knowledge-bases/${kbId}/wiki/lint/semantic`,
+      params,
+    )
   },
 
   /** 一键自动修复可修复的 lint 问题，返回修复明细 */

@@ -406,6 +406,15 @@
                   </el-radio-group>
                   <div class="toolbar-right">
                     <el-button
+                      size="small"
+                      text
+                      :loading="semanticRunning"
+                      :disabled="issuesLoading"
+                      @click="runSemanticLint"
+                    >
+                      语义质检
+                    </el-button>
+                    <el-button
                       v-if="lintFixableCount"
                       size="small"
                       type="warning"
@@ -427,7 +436,8 @@
                   </div>
                 </div>
 
-                <!-- lint 检出问题（派生，非持久化）+ 持久化问题列表 -->
+                <!-- lint 检出问题（派生，非持久化）：按类型分组折叠——大库 1500+ 条平铺不可读，
+                     组头 = 严重度色点 + 类型 + 数量（+可自动修复数），组内行化，展开封顶 200 条 -->
                 <div class="issues-list">
                   <div v-if="lintIssues.length" class="issues-card">
                     <div class="issues-heading-row">
@@ -442,18 +452,38 @@
                       </h4>
                       <el-button text size="small" @click="clearLint">清除</el-button>
                     </div>
-                    <div v-for="(issue, index) in lintIssues" :key="`l${index}`" class="issue-card">
-                      <span class="issue-severity" :data-severity="issue.severity">{{
-                        severityLabel(issue.severity)
-                      }}</span>
-                      <span class="issue-badge" data-status="pending">
-                        {{ lintTypeLabel(issue.issue_type) }}
-                      </span>
-                      <span class="issue-slug" @click="selectPageFromPanel(issue.slug)">{{
-                        issue.slug
-                      }}</span>
-                      <span class="issue-desc">{{ issue.description }}</span>
-                      <span v-if="issue.auto_fixable" class="fixable-tag">可自动修复</span>
+                    <div v-if="semanticSummary" class="semantic-note">{{ semanticSummary }}</div>
+                    <div v-for="g in lintGroups" :key="g.type" class="lint-group">
+                      <button
+                        type="button"
+                        class="lint-group-head"
+                        @click="toggleLintGroup(g.type)"
+                      >
+                        <i class="sev-dot" :data-severity="g.severity" />
+                        <span class="lg-name">{{ lintTypeLabel(g.type) }}</span>
+                        <span class="lg-count">{{ g.items.length }}</span>
+                        <span v-if="g.fixable" class="lg-fixable">可自动修复 {{ g.fixable }}</span>
+                        <el-icon class="lg-caret" :class="{ open: isLintGroupOpen(g.type) }"
+                          ><ArrowDown
+                        /></el-icon>
+                      </button>
+                      <div v-if="isLintGroupOpen(g.type)" class="lint-rows">
+                        <div
+                          v-for="(issue, idx) in lintGroupVisible(g)"
+                          :key="`g${g.type}-${idx}`"
+                          class="issue-row"
+                        >
+                          <span
+                            class="issue-slug"
+                            @click="issue.slug && selectPageFromPanel(issue.slug)"
+                            >{{ issue.slug || '（库级）' }}</span
+                          >
+                          <span class="issue-desc">{{ issue.description }}</span>
+                        </div>
+                        <div v-if="g.items.length > g.visible" class="lint-more">
+                          仅显示前 {{ g.visible }} 条（共 {{ g.items.length }} 条）
+                        </div>
+                      </div>
                     </div>
                   </div>
 
@@ -724,6 +754,7 @@ import { useTheme } from '@/composables/useTheme'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  ArrowDown,
   ArrowRight,
   Document,
   MoreFilled,
@@ -1044,15 +1075,6 @@ function lintTypeLabel(type: string): string {
   return LINT_TYPE_LABELS[type] ?? type
 }
 
-const SEVERITY_LABELS: Record<string, string> = {
-  info: '提示',
-  warning: '警告',
-  error: '错误',
-}
-function severityLabel(severity: string): string {
-  return SEVERITY_LABELS[severity] ?? severity
-}
-
 /** 仅拉 pending 计数供导航徽标（浏览 tab 默认不加载问题列表） */
 async function loadPendingIssueCount() {
   try {
@@ -1128,6 +1150,83 @@ const healthGrade = computed(() => {
 function clearLint() {
   lintIssues.value = []
   lintHealth.value = null
+  semanticSummary.value = ''
+}
+
+// ---- lint 结果分组：按类型聚合折叠（大库 1500+ 条平铺不可读）----
+// 组头 = 严重度色点 + 类型 + 数量；≤5 项或总量 ≤20 自动展开，展开渲染封顶 200 条
+const LINT_GROUP_AUTO_OPEN = 5
+const LINT_GROUP_TOTAL_AUTO_OPEN = 20
+const LINT_GROUP_PREVIEW_CAP = 200
+const openLintGroups = ref<Set<string>>(new Set())
+
+const lintGroups = computed(() => {
+  const rank: Record<string, number> = { error: 0, warning: 1, info: 2 }
+  const map = new Map<string, { type: string; items: WikiLintIssue[]; severity: string; fixable: number }>()
+  for (const issue of lintIssues.value) {
+    let group = map.get(issue.issue_type)
+    if (!group) {
+      group = { type: issue.issue_type, items: [], severity: 'info', fixable: 0 }
+      map.set(issue.issue_type, group)
+    }
+    group.items.push(issue)
+    if (issue.auto_fixable) group.fixable += 1
+    if ((rank[issue.severity] ?? 2) < (rank[group.severity] ?? 2)) group.severity = issue.severity
+  }
+  return [...map.values()]
+    .sort((a, b) => {
+      const bySeverity = (rank[a.severity] ?? 2) - (rank[b.severity] ?? 2)
+      return bySeverity !== 0 ? bySeverity : b.items.length - a.items.length
+    })
+    .map((group) => ({ ...group, visible: LINT_GROUP_PREVIEW_CAP }))
+})
+
+// lint 结果变化（运行/清除/语义追加）时重算默认展开：小组与全部少量时展开
+watch(lintIssues, (list) => {
+  const counts = new Map<string, number>()
+  for (const issue of list) counts.set(issue.issue_type, (counts.get(issue.issue_type) ?? 0) + 1)
+  const next = new Set<string>()
+  if (list.length <= LINT_GROUP_TOTAL_AUTO_OPEN) {
+    for (const type of counts.keys()) next.add(type)
+  } else {
+    for (const [type, count] of counts) if (count <= LINT_GROUP_AUTO_OPEN) next.add(type)
+  }
+  openLintGroups.value = next
+})
+
+function isLintGroupOpen(type: string) {
+  return openLintGroups.value.has(type)
+}
+
+function toggleLintGroup(type: string) {
+  const next = new Set(openLintGroups.value)
+  if (next.has(type)) next.delete(type)
+  else next.add(type)
+  openLintGroups.value = next
+}
+
+function lintGroupVisible(group: { type: string; items: WikiLintIssue[] }) {
+  return isLintGroupOpen(group.type) ? group.items.slice(0, LINT_GROUP_PREVIEW_CAP) : []
+}
+
+// ---- 语义质检（/lint/semantic，抽样 LLM 判定）----
+const semanticRunning = ref(false)
+const semanticSummary = ref('')
+
+async function runSemanticLint() {
+  if (semanticRunning.value) return
+  semanticRunning.value = true
+  try {
+    const data = await wikiApi.semanticLint(spaceId.value, kbId.value, { sample_limit: 8 })
+    semanticSummary.value = data.summary
+    // 语义结论并入分组列表（与机械 lint 同一展示语言，类型标签已映射）
+    lintIssues.value = [...data.issues, ...lintIssues.value]
+    ElMessage.success(data.summary)
+  } catch {
+    ElMessage.error('语义质检失败')
+  } finally {
+    semanticRunning.value = false
+  }
 }
 
 async function runLint() {
@@ -2064,6 +2163,124 @@ onBeforeUnmount(() => {
   justify-content: center;
 }
 
+/* ---- lint 分组（v2）：组头 = 严重度色点 + 类型 + 数量，组内行化（发丝虚线分隔） ---- */
+.lint-group {
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.lint-group:last-child {
+  border-bottom: none;
+}
+
+.lint-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 6px;
+  background: none;
+  border: none;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.lint-group-head:hover .lg-name {
+  color: var(--color-primary);
+}
+
+.sev-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.sev-dot[data-severity='error'] {
+  background: var(--color-danger);
+  box-shadow: 0 0 6px var(--color-danger);
+}
+
+.sev-dot[data-severity='warning'] {
+  background: var(--color-warning);
+  box-shadow: 0 0 6px var(--color-warning);
+}
+
+.sev-dot[data-severity='info'] {
+  background: var(--color-info);
+  opacity: 0.65;
+}
+
+.lg-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--transition-fast);
+}
+
+.lg-count {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.lg-fixable {
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--color-warning-subtle, rgba(245, 158, 11, 0.12));
+  color: var(--color-warning);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.lg-caret {
+  color: var(--color-text-faint);
+  transition: transform var(--transition-fast);
+}
+
+.lg-caret.open {
+  transform: rotate(180deg);
+}
+
+.lint-rows {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 6px 12px 26px;
+}
+
+.issue-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--color-border-light);
+}
+
+.issue-row:last-child {
+  border-bottom: none;
+}
+
+.issue-row .issue-desc {
+  font-size: var(--text-xs);
+  -webkit-line-clamp: 1;
+}
+
+.lint-more {
+  padding: 8px 0 2px;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+}
+
+.semantic-note {
+  margin-bottom: var(--space-2);
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+}
+
 /* 问题视图工具栏：radio 组与按钮垂直居中，检查/修复按钮靠右（玻璃条） */
 .issues-toolbar {
   display: flex;
@@ -2107,36 +2324,6 @@ onBeforeUnmount(() => {
   background: var(--color-danger-subtle, rgba(239, 68, 68, 0.12));
 }
 
-/* 严重度标签：lint 六类问题分级（info/warning/error） */
-.issue-severity {
-  flex-shrink: 0;
-  padding: 1px 8px;
-  border-radius: var(--radius-full);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-}
-
-.issue-severity[data-severity='info'] {
-  color: var(--color-info);
-  background: var(--color-info-subtle, rgba(59, 130, 246, 0.12));
-}
-
-.issue-severity[data-severity='warning'] {
-  color: var(--color-warning);
-  background: var(--color-warning-subtle, rgba(245, 158, 11, 0.12));
-}
-
-.issue-severity[data-severity='error'] {
-  color: var(--color-danger);
-  background: var(--color-danger-subtle, rgba(239, 68, 68, 0.12));
-}
-
-.fixable-tag {
-  flex-shrink: 0;
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  white-space: nowrap;
-}
 
 .report-slug {
   font-family: var(--font-mono, monospace);
