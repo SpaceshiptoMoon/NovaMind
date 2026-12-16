@@ -567,7 +567,34 @@ class WikiPageRepository:
             page.category_path = category_path
         page.last_edit_source = edit_source
         page.last_editor_id = editor_id
+        # 人工编辑可能增删 [[链接]]：重解析 out_links 并双向对齐 in_links。
+        # 此前只改正文不维护链接簿记，链接图与正文脱同步（图谱/反链/lint 全部失真）。
+        if content is not None:
+            await self._realign_page_links(page)
         await self.session.flush()
+
+    async def _realign_page_links(self, page: WikiPage) -> None:
+        """从正文重解析 out_links 并对目标页 in_links 做差量对齐（update_page_with_lock 用）。
+
+        与 update_auto_linked_content 同一套对齐语义；flush-only，事务边界归调用方。
+        """
+        parsed = self._parse_out_links(page.content or "", page.slug)
+        live = await self.all_live_pages(page.kb_id)
+        live_slugs = {p.slug for p in live}
+        new_out = [s for s in parsed if s in live_slugs and s != page.slug]
+
+        removed = set(page.out_links or []) - set(new_out)
+        added = set(new_out) - set(page.out_links or [])
+        page.out_links = new_out
+        slug_map = {p.slug: p for p in live}
+        for slug in removed:
+            target = slug_map.get(slug)
+            if target and page.slug in (target.in_links or []):
+                target.in_links = [s for s in target.in_links if s != page.slug]
+        for slug in added:
+            target = slug_map.get(slug)
+            if target is not None and page.slug not in (target.in_links or []):
+                target.in_links = sorted(set(target.in_links or []) | {page.slug})
 
     async def revert_page(
         self,
@@ -678,6 +705,25 @@ class WikiPageRepository:
             )
         )
         return result.scalar_one_or_none()
+
+    async def max_manual_revision_versions(self, kb_id: int) -> dict[str, int]:
+        """KB 内每个页面最新人工/Agent 修订的版本号（E1 检测用）。
+
+        Returns:
+            {page_id: 该页人工/Agent 修订的最大版本号}；无人工修订的页面不在结果中。
+        """
+        from sqlalchemy import func
+
+        result = await self.session.execute(
+            select(
+                WikiPageRevision.page_id,
+                func.max(WikiPageRevision.version),
+            ).where(
+                WikiPageRevision.kb_id == kb_id,
+                WikiPageRevision.edit_source.in_(["user", "agent"]),
+            ).group_by(WikiPageRevision.page_id)
+        )
+        return {row[0]: int(row[1]) for row in result.all()}
 
     async def soft_delete_page(self, page: WikiPage) -> None:
         """软删页面（deleted_flag 写时间戳让出唯一占位）。

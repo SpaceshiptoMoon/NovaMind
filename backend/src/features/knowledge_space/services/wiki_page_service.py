@@ -85,6 +85,11 @@ class WikiPageService:
         existing = await self.repo.get_by_slug(kb_id, slug)
         if existing:
             raise InvalidParameterError(f"slug {slug} 已存在", field="slug")
+        # 新建页正文可能带 [[链接]]：解析入簿记，否则链接图与正文脱同步
+        # （图谱/反链/lint 读列不读正文）。管道写页同理由 link_slugs 传入。
+        from novamind.engines.wiki.slug import extract_wiki_link_slugs
+
+        content_links = extract_wiki_link_slugs(content or "")
         page, _created = await self.repo.upsert_with_snapshot(
             kb_id, slug,
             space_id=space_id,
@@ -98,7 +103,7 @@ class WikiPageService:
             chunk_refs=[],
             edit_source=WikiEditSource.USER,
             editor_id=user_id,
-            link_slugs=[],
+            link_slugs=content_links,
         )
         await self.db.commit()
         return page

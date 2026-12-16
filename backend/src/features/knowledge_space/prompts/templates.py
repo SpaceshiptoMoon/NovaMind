@@ -581,4 +581,78 @@ TEMPLATES = {
         "</instructions>\n\n"
         "Output the SUMMARY line first, then the updated introduction. No other preamble."
     ),
+
+    # ---- 语义质检（wiki_semantic_lint.py，问题清单 A3/B4/D2/D4）----
+
+    # A3 链接语义漂移：入链引用句 vs 目标页当前内容
+    "wiki_semantic_drift_user": (
+        "You are a wiki consistency auditor. Below are a target wiki page's current "
+        "content and several excerpts from OTHER pages that cite it via a wiki link.\n\n"
+        "<target_page title=\"{target_title}\">\n{target_content}\n</target_page>\n\n"
+        "<citations>\n{citations_xml}\n</citations>\n\n"
+        "<instructions>\n"
+        "For EACH citation, decide whether its description of the target topic is still "
+        "consistent with the target page's CURRENT content. Mark drifted=true only when "
+        "the citation asserts something the current page contradicts or no longer covers "
+        "(stylistic differences do NOT count). Be conservative: uncertain cases are "
+        "drifted=false.\n\n"
+        "Output ONLY valid JSON: {{\"verdicts\": [{{\"source\": \"<citation source slug>\", "
+        "\"drifted\": true|false, \"reason\": \"<short reason>\"}}]}}. Do NOT use literal "
+        "newlines inside JSON string values.\n"
+        "</instructions>\n\n"
+        "Output ONLY valid JSON."
+    ),
+
+    # D2 接地复核：页面声明是否超出引用材料支撑
+    "wiki_semantic_grounding_user": (
+        "You are a wiki grounding auditor. Below is a wiki page's content and the list "
+        "of source documents it cites.\n\n"
+        "<page title=\"{page_title}\">\n{page_content}\n</page>\n\n"
+        "<sources>{source_refs}</sources>\n\n"
+        "<instructions>\n"
+        "Judge whether the page's key factual claims are the kind of content that its "
+        "cited sources would plausibly support (a wiki page synthesized from cited "
+        "documents). Mark grounded=false ONLY if the page contains specific factual "
+        "claims that are clearly unrelated to any cited source's plausible scope "
+        "(fabricated specifics, invented numbers/configs, unrelated topics). General "
+        "connective prose does NOT count. Be conservative.\n\n"
+        "Output ONLY valid JSON: {{\"grounded\": true|false, \"uncovered_claims\": [\"<claim>\"]}}. "
+        "uncovered_claims lists at most 3 offending claims; empty when grounded. Do NOT "
+        "use literal newlines inside JSON string values.\n"
+        "</instructions>\n\n"
+        "Output ONLY valid JSON."
+    ),
+
+    # B4 跨页事实冲突：共享实体页面的取值比对
+    "wiki_semantic_facts_user": (
+        "You are a wiki fact auditor. Two wiki pages describe the same entity \"{entity}\".\n\n"
+        "<page_a title=\"{page_a_title}\">\n{page_a_content}\n</page_a>\n\n"
+        "<page_b title=\"{page_b_title}\">\n{page_b_content}\n</page_b>\n\n"
+        "<instructions>\n"
+        "Compare the two pages for FACTUAL conflicts about the entity: contradictory "
+        "values (versions, owners, statuses, counts, dates, capabilities). Different "
+        "level of detail or focus does NOT count as conflict. Be conservative: only "
+        "report clear contradictions.\n\n"
+        "Output ONLY valid JSON: {{\"conflict\": true|false, \"claim\": \"<the conflicting "
+        "claim, short>\"}}. Do NOT use literal newlines inside JSON string values.\n"
+        "</instructions>\n\n"
+        "Output ONLY valid JSON."
+    ),
+
+    # D4 分类一致性：page_type 与内容特征
+    "wiki_semantic_type_user": (
+        "You are a wiki taxonomy auditor. A page is labeled with page_type \"{page_type}\".\n\n"
+        "<page title=\"{page_title}\">\n{page_content}\n</page>\n\n"
+        "<instructions>\n"
+        "Type semantics: entity = a concrete named thing (product/system/person/org); "
+        "concept = an abstract topic/technique/idea; summary = digest of one source "
+        "document. Judge whether the content matches the labeled type. Mark matches=false "
+        "ONLY when the mismatch is clear (e.g., an abstract technique labeled entity). "
+        "Be conservative.\n\n"
+        "Output ONLY valid JSON: {{\"matches\": true|false, \"suggested_type\": \"<entity|"
+        "concept|summary>\", \"reason\": \"<short reason>\"}}. Do NOT use literal newlines "
+        "inside JSON string values.\n"
+        "</instructions>\n\n"
+        "Output ONLY valid JSON."
+    ),
 }

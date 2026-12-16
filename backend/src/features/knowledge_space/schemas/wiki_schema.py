@@ -31,6 +31,9 @@ class WikiPageResponse(BaseModel):
     last_edit_source: str = ""
     created_at: datetime
     updated_at: datetime
+    # F2 新鲜度信号（详情路由计算填充；无来源文档时为 None）：
+    # 来源文档最近一次更新时间——晚于 updated_at 即提示读者「页面可能过期」
+    sources_last_updated: datetime | None = None
 
 
 class WikiPageListItem(BaseModel):
@@ -219,9 +222,11 @@ class WikiLintIssueItem(BaseModel):
     """lint 检出的问题"""
 
     slug: str
-    # 对齐 WeKnora 六类：orphan_page / broken_link / stale_ref /
-    # missing_cross_ref / empty_content / duplicate_slug（末者 MySQL 唯一
-    # 约束下不可达，保留常量壳）
+    # WeKnora 六类 + v2 扩展（见 docs/knowledge-space/current/wiki-quality-checklist.md）：
+    # content_dead_link / unidirectional_link / alias_conflict / stale_content /
+    # coverage_gap / hub_overload / aggregation_missing / failed_ingest /
+    # manual_edit_consumed / stale_issue / hot_stale；语义类（/lint/semantic）：
+    # semantic_drift / weak_grounding / fact_conflict / type_mismatch
     issue_type: str
     severity: str = "warning"  # info / warning / error
     description: str
@@ -236,6 +241,13 @@ class WikiLintResponse(BaseModel):
     checked_pages: int
     # 0-100 健康分（对齐 WeKnora HealthScore）
     health_score: int = 100
+    summary: str = ""
+
+
+class WikiSemanticLintResponse(BaseModel):
+    """语义巡检响应（抽样 LLM 判定，无健康分概念）。"""
+    issues: list[WikiLintIssueItem]
+    sampled: int = 0
     summary: str = ""
 
 

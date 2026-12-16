@@ -4,9 +4,11 @@ import pytest_asyncio
 from novamind.core.database.base import Base
 from novamind.features.knowledge_space.models.document import Document
 from novamind.features.knowledge_space.models.knowledge_base import KnowledgeBase
+from novamind.features.knowledge_space.models.document_task import DocumentTask
 from novamind.features.knowledge_space.models.wiki import (
     WikiIngestRecord,
     WikiPage,
+    WikiPageIssue,
     WikiPageRevision,
 )
 from novamind.features.knowledge_space.services.wiki_lint_service import (
@@ -32,10 +34,12 @@ def _bi(type_, compiler, **kw):
 async def db():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
+        # v2 lint 新检测（E3 台账积压/D1 失败履历）需要 issue 与 ingest 履历表
         await conn.run_sync(Base.metadata.create_all, tables=[
             WikiPage.__table__, WikiPageRevision.__table__,
             WikiIngestRecord.__table__, KnowledgeBase.__table__,
-            Document.__table__,
+            Document.__table__, WikiPageIssue.__table__,
+            DocumentTask.__table__,
         ])
     S = async_sessionmaker(engine, expire_on_commit=False)
     async with S() as session:

@@ -134,6 +134,20 @@ class WikiQueryService:
             raise WikiPageNotFoundError(slug)
         return page
 
+    async def get_page_freshness(self, page: WikiPage) -> "datetime | None":
+        """F2 新鲜度信号：来源文档最近一次更新时间（无存活来源文档返回 None）。
+
+        晚于 page.updated_at 即「页面可能过期」，展示层据此提示。
+        """
+        from datetime import datetime  # noqa: F401  (类型标注用)
+
+        doc_ids = [int(d) for d in page.source_document_ids() if str(d).isdigit()]
+        if not doc_ids:
+            return None
+        docs = await DocumentRepository(self.db).get_by_ids(doc_ids)
+        stamps = [d.updated_at for d in docs if d is not None and d.updated_at is not None]
+        return max(stamps) if stamps else None
+
     async def search_pages(self, *, kb_id: int, q: str, limit: int):
         """按关键词搜索页面（标题/slug/摘要/正文加权排序）。
 

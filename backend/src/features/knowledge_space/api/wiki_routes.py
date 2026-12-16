@@ -28,6 +28,7 @@ from novamind.features.knowledge_space.schemas.wiki_schema import (
     WikiPageUpdateRequest,
     WikiRebuildRequest,
     WikiRevertRequest,
+    WikiSemanticLintResponse,
     WikiRevertResponse,
     WikiSearchResponse,
     WikiStatsResponse,
@@ -96,7 +97,14 @@ async def get_page(
     db: AsyncSession = Depends(get_db),
 ):
     await get_kb_or_fail(db, kb_id, space_id)
-    return await WikiQueryService(db).get_page(kb_id=kb_id, slug=slug)
+    page = await WikiQueryService(db).get_page(kb_id=kb_id, slug=slug)
+    # F1 热度埋点 + F2 新鲜度信号：best-effort，失败不影响阅读路径
+    from novamind.features.knowledge_space.services.wiki_heat import record_page_view
+
+    await record_page_view(kb_id, slug)
+    resp = WikiPageResponse.model_validate(page)
+    resp.sources_last_updated = await WikiQueryService(db).get_page_freshness(page)
+    return resp
 
 
 @router.get("/index", response_model=WikiIndexResponse, summary="Wiki 索引（按类型分组）")
@@ -367,10 +375,14 @@ async def lint_wiki(
     db: AsyncSession = Depends(get_db),
 ):
     from novamind.features.knowledge_space.schemas.wiki_schema import WikiLintIssueItem
+    from novamind.features.knowledge_space.services.wiki_heat import top_viewed_slugs
     from novamind.features.knowledge_space.services.wiki_lint_service import WikiLintService
 
     await get_kb_or_fail(db, kb_id, space_id)
-    report = await WikiLintService(db, kb_id=kb_id, space_id=space_id).run_lint()
+    report = await WikiLintService(
+        db, kb_id=kb_id, space_id=space_id,
+        heat_top=lambda limit: top_viewed_slugs(kb_id, limit),
+    ).run_lint()
     return WikiLintResponse(
         issues=[WikiLintIssueItem(
             slug=i.slug,
@@ -399,6 +411,43 @@ async def auto_fix_wiki(
     await get_kb_or_fail(db, kb_id, space_id)
     result = await WikiLintService(db, kb_id=kb_id, space_id=space_id).auto_fix()
     return WikiAutoFixResponse(fixed=result["fixed"], details=result["details"])
+
+
+@router.get("/lint/semantic", response_model=WikiSemanticLintResponse, summary="语义质检（抽样 LLM 判定：语义漂移/接地/事实冲突/分类漂移）")
+async def lint_wiki_semantic(
+    space_id: Annotated[int, Path(gt=0)],
+    kb_id: Annotated[int, Path(gt=0)],
+    sample_limit: int = Query(8, ge=1, le=20, description="按互链热度抽样的页面数"),
+    _user_id: int = Depends(get_current_user_id),
+    _access: tuple = Depends(validate_space_access),
+    db: AsyncSession = Depends(get_db),
+):
+    from novamind.features.knowledge_space.schemas.wiki_schema import WikiLintIssueItem
+    from novamind.features.knowledge_space.services.wiki_semantic_lint import (
+        WikiSemanticLintService,
+    )
+    from novamind.features.user.services.model_config_service import ModelConfigService
+    from novamind.features.knowledge_space.tasks.wiki_tasks import _resolve_llm_client
+
+    kb = await get_kb_or_fail(db, kb_id, space_id)
+    wiki_config = (kb.get_config() or {}).get("wiki") or {}
+    try:
+        llm_client = await _resolve_llm_client(
+            ModelConfigService(db), wiki_config, kb.creator_id
+        )
+    except Exception as e:  # LLM 不可用：语义检测显式跳过，不伪装成健康
+        from novamind.core.middleware.structured_logging import get_logger
+
+        get_logger(__name__).warning("语义质检 LLM 解析失败", kb_id=kb_id, error=str(e))
+        llm_client = None
+    report = await WikiSemanticLintService(
+        db, kb_id=kb_id, space_id=space_id, llm_client=llm_client, sample_limit=sample_limit,
+    ).run()
+    return WikiSemanticLintResponse(
+        issues=[WikiLintIssueItem(**i) for i in report["issues"]],
+        sampled=report["sampled"],
+        summary=report["summary"],
+    )
 
 
 @router.get("/issues", response_model=list[WikiIssueResponse], summary="问题列表")
