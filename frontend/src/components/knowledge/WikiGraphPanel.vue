@@ -129,8 +129,8 @@
           </span>
           <h3>{{ drawerTitle }}</h3>
           <div class="dmeta">{{ drawerMeta }}</div>
-          <el-button class="open-browse" size="small" text type="primary" @click="openInBrowse">
-            在浏览页打开 →
+          <el-button class="open-browse" size="small" text type="primary" @click="openInKnowledge">
+            在知识模式打开 →
           </el-button>
           <span class="close" role="button" aria-label="关闭抽屉" @click="closeDrawer">✕</span>
         </div>
@@ -745,8 +745,8 @@ function jumpToSlug(slug: string) {
   centerOn(slug)
 }
 
-/** 抽屉 → 浏览页（保持原 echarts 版单击节点的对外行为） */
-function openInBrowse() {
+/** 抽屉 → 知识模式（上抛 select，父组件切模式并定位页面） */
+function openInKnowledge() {
   if (drawerSlug.value) emit('select', drawerSlug.value)
 }
 

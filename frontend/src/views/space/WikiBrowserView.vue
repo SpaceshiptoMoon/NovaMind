@@ -50,9 +50,48 @@
              「tabs + 兄弟容器 v-show」写法——兄弟容器处于父级 dynamicChildren，
              实测反复触发 comment 占位符锚点失配（insertBefore(null)），patch 中断
              后 vdom 与 DOM 永久失同步：点左侧页面列表无反应、多视图同时可见 -->
-          <el-tabs v-model="activeView" class="wiki-view-tabs" @tab-change="onActiveViewChange">
-            <el-tab-pane label="浏览" name="browse">
-              <!-- 浏览视图（原有布局） -->
+          <!-- 模式切换：D1 分段开关（图谱 / 知识）+ 问题抽屉入口；G/W 按键直达 -->
+          <div class="mode-bar">
+            <div class="mode-switch" role="tablist" aria-label="视图模式">
+              <button
+                type="button"
+                class="mode-btn"
+                :class="{ 'is-active': mode === 'graph' }"
+                @click="setMode('graph')"
+              >
+                图谱
+              </button>
+              <button
+                type="button"
+                class="mode-btn"
+                :class="{ 'is-active': mode === 'knowledge' }"
+                @click="setMode('knowledge')"
+              >
+                知识
+              </button>
+            </div>
+            <span class="mode-hint">按 G / W 切换模式</span>
+            <span class="mode-space" />
+            <button type="button" class="issues-entry" @click="openIssuesDrawer">
+              问题<span v-if="pendingIssueCount" class="issues-badge">{{ pendingIssueCount }}</span>
+            </button>
+          </div>
+
+          <div class="mode-stage">
+            <!-- 图谱模式：首入挂载，之后 v-show 保活（canvas 布局记忆 + 停帧近零开销） -->
+            <div v-if="graphMounted" v-show="mode === 'graph'" class="mode-pane">
+              <div class="graph-wrap">
+                <WikiGraphPanel
+                  :space-id="spaceId"
+                  :kb-id="kbId"
+                  :initial-center="selectedSlug || undefined"
+                  @select="selectPageFromPanel"
+                />
+              </div>
+            </div>
+
+            <!-- 知识模式：节点正文阅读（原浏览视图；缩进沿用避免整块重排 diff） -->
+            <div v-show="mode === 'knowledge'" class="mode-pane">
               <div class="wiki-layout">
                 <!-- 左侧：页面列表 -->
                 <aside class="wiki-sidebar">
@@ -328,31 +367,25 @@
                     <button
                       type="button"
                       class="toc-item toc-issue-link"
-                      @click="activeView = 'issues'"
+                      @click="openIssuesDrawer"
                     >
                       {{ pendingIssueCount }} 个待处理问题 →
                     </button>
                   </template>
                 </aside>
               </div>
-            </el-tab-pane>
+            </div>
+          </div>
 
-            <el-tab-pane label="图谱" name="graph" lazy>
-              <div class="graph-wrap">
-                <WikiGraphPanel
-                  :space-id="spaceId"
-                  :kb-id="kbId"
-                  :initial-center="selectedSlug || undefined"
-                  @select="selectPageFromPanel"
-                />
+          <!-- 问题抽屉：质量闭环收纳（统计条 + lint + 登记列表）——双模式下不再单独占页签 -->
+          <el-drawer v-model="issuesDrawerVisible" size="46%" class="issues-drawer">
+            <template #header>
+              <div class="issues-drawer-header">
+                质量与问题
+                <span v-if="pendingIssueCount" class="issues-badge">{{ pendingIssueCount }}</span>
               </div>
-            </el-tab-pane>
-
-            <el-tab-pane
-              :label="`问题${pendingIssueCount ? `（${pendingIssueCount}）` : ''}`"
-              name="issues"
-            >
-              <div class="issues-wrap">
+            </template>
+            <div class="issues-wrap">
                 <!-- 统计条：页面/链接/孤儿 + 五类型分布（lint 后同步刷新） -->
                 <div v-if="wikiStats" class="wiki-stats">
                   <div class="stats-item">
@@ -520,8 +553,7 @@
                   </div>
                 </div>
               </div>
-            </el-tab-pane>
-          </el-tabs>
+          </el-drawer>
         </template>
       </div>
     </div>
@@ -702,13 +734,14 @@
 
 <script setup lang="ts">
 /**
- * Wiki 词条浏览器：浏览 / 图谱 / 问题三个视图（el-tabs 内直排 pane）。
+ * Wiki 双模式浏览器：图谱模式（星系图）/ 知识模式（节点正文阅读），G/W 按键
+ * 或分段开关切换；问题闭环（统计 + lint + 登记）收纳进侧抽屉，不再单独占页签。
  *
  * 对应路由 /home/spaces/:id/knowledge-bases/:kbId/wiki（KbWiki），承载
  * 「页面索引与检索 → 正文渲染（[[slug|title]] 站内链接 + TOC scroll-spy）
  * → 编辑/历史/回滚 → 问题登记与 lint 自动修复」全流程。
- * 关键交互：Wiki 生成期间 5s 轮询 ingest 状态展示进度条；图谱/问题视图
- * 点 slug 跳回浏览视图定位页面；URL ?page=slug 直达并同步。
+ * 关键交互：Wiki 生成期间 5s 轮询 ingest 状态展示进度条；图谱/问题抽屉
+ * 点 slug 切到知识模式定位页面；URL ?page=slug 直达并同步。
  */
 
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -919,28 +952,45 @@ function sourceLabel(source: string): string {
   return SOURCE_LABELS[source] ?? '自动生成'
 }
 
-// ============ 视图切换（浏览/图谱/问题） ============
-const activeView = ref<'browse' | 'graph' | 'issues'>('browse')
+// ============ 模式切换（图谱 / 知识）+ 问题抽屉 ============
+// 双模式：图谱 = 星系图；知识 = 节点正文阅读。G/W 按键直达，替代三层页签嵌套。
+const mode = ref<'graph' | 'knowledge'>('knowledge')
+// 图谱首入挂载后 v-show 保活：canvas 布局记忆 + 停帧策略使后台开销近零
+const graphMounted = ref(false)
+const issuesDrawerVisible = ref(false)
+// 问题抽屉首次打开时拉取列表（角标计数依赖 pending 列表）
+let issuesLoaded = false
 // D1 主题联动：根节点 is-dark 驱动星云晕/玻璃面成对切换
 const { theme } = useTheme()
 
-// 问题页签首次切入时拉取列表（角标计数依赖 pending 列表）
-let issuesLoaded = false
-
-function onActiveViewChange(view: string | number) {
-  if (view === 'issues') {
-    if (!issuesLoaded) {
-      issuesLoaded = true
-      void loadIssues()
-    }
-    if (!wikiStats.value) void loadWikiStats()
-  }
-  respyOnBrowse()
+function setMode(next: 'graph' | 'knowledge') {
+  mode.value = next
+  if (next === 'graph' && !graphMounted.value) graphMounted.value = true
 }
 
-// 图谱/问题视图里点 slug → 切回浏览视图并定位页面
+function openIssuesDrawer() {
+  issuesDrawerVisible.value = true
+  if (!issuesLoaded) {
+    issuesLoaded = true
+    void loadIssues()
+  }
+  if (!wikiStats.value) void loadWikiStats()
+}
+
+/** G/W 按键切换模式；输入态（搜索框/编辑器）忽略，避免打字误触 */
+function onModeKeydown(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  const k = e.key.toLowerCase()
+  if (k === 'g') setMode('graph')
+  else if (k === 'w' || k === 'k') setMode('knowledge')
+}
+
+// 图谱抽屉 CTA / 问题抽屉点 slug → 切到知识模式定位页面
 function selectPageFromPanel(slug: string) {
-  activeView.value = 'browse'
+  issuesDrawerVisible.value = false
+  mode.value = 'knowledge'
   void selectPage(slug)
 }
 
@@ -1086,7 +1136,7 @@ async function setIssueStatus(issue: WikiIssue, status: 'resolved' | 'ignored' |
       ElMessage.success('已重新打开')
     } else {
       ElMessage.success(
-        status === 'resolved' ? '已解决，可在「已解决」页签查看' : '已忽略，可在「已忽略」页签查看',
+        status === 'resolved' ? '已解决，可在「已解决」视图查看' : '已忽略，可在「已忽略」视图查看',
       )
     }
     await loadIssues()
@@ -1255,10 +1305,10 @@ function scrollToHeading(id: string) {
   }, 800)
 }
 
-// 图谱/问题页签切回浏览时 DOM 从 display:none 恢复，需重验可见性
-function respyOnBrowse() {
-  if (activeView.value === 'browse') void nextTick(setupTocSpy)
-}
+// 模式切回知识时 DOM 从 display:none 恢复，需重验可见性（scroll-spy）
+watch(mode, (m) => {
+  if (m === 'knowledge') void nextTick(setupTocSpy)
+})
 
 /** 正文点击代理：拦截标题锚点与 [[slug]] 站内链接的默认跳转，改为页内滚动/切页。 */
 function onContentClick(event: MouseEvent) {
@@ -1545,7 +1595,7 @@ async function submitReport() {
       issue_type: reportForm.issue_type,
       description: reportForm.description.trim(),
     })
-    ElMessage.success('已登记，可在「问题」页签查看')
+    ElMessage.success('已登记，可在「问题」抽屉查看')
     reportVisible.value = false
     // 待处理计数 +1（问题页签可能未加载过，标记需重拉）
     pendingIssueCount.value += 1
@@ -1610,10 +1660,13 @@ onMounted(async () => {
   }
 })
 
+addEventListener('keydown', onModeKeydown)
+
 onBeforeUnmount(() => {
   stopPolling()
   spy?.disconnect()
   if (suppressTimer !== null) window.clearTimeout(suppressTimer)
+  removeEventListener('keydown', onModeKeydown)
 })
 </script>
 
@@ -1653,86 +1706,121 @@ onBeforeUnmount(() => {
 }
 
 /* 高度传递链：kb-content(flex col, overflow hidden)
-   → tabs(flex:1, min-height:0, flex col)
-   → header(flex-shrink:0) + content(flex:1, min-height:0)
-   → pane(height:100%) → 各视图容器(height:100%)。
+   → mode-stage(flex:1, min-height:0) → mode-pane(height:100%) → 各视图容器(height:100%)。
    任何一层漏掉 min-height:0 / height 链即塌陷回整页滚动 */
-.wiki-view-tabs {
+.mode-stage {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-height: 0;
 }
 
-.wiki-view-tabs :deep(.el-tabs__header) {
-  flex-shrink: 0;
-  margin: 0 0 var(--space-4);
+.mode-pane {
+  height: 100%;
 }
 
-/* 胶囊分段控件（segmented control）：模式切换观感强于下划线 tab */
-.wiki-view-tabs :deep(.el-tabs__nav-wrap) {
+/* 模式条：D1 玻璃分段开关 + 问题抽屉入口 */
+.mode-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+}
+
+.mode-switch {
+  display: flex;
+  gap: 2px;
   padding: 3px;
   background: var(--color-bg-hover);
   border-radius: var(--radius-lg);
 }
 
-.wiki-view-tabs :deep(.el-tabs__nav-wrap::after) {
-  display: none; /* EP 默认灰色底线，胶囊形态不需要 */
-}
-
-.wiki-view-tabs :deep(.el-tabs__nav) {
-  display: flex;
-  gap: 2px;
-  width: auto !important;
-  transform: none !important;
-}
-
-.wiki-view-tabs :deep(.el-tabs__item) {
-  height: auto;
-  padding: 6px 22px;
+.mode-btn {
+  padding: 5px 20px;
+  border: none;
   border-radius: calc(var(--radius-lg) - 3px);
+  background: transparent;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   line-height: 1.4;
+  cursor: pointer;
   transition:
     color var(--transition-fast),
     background var(--transition-fast);
 }
 
-/* EP 全局按「下划线 tab 相邻贴边」惯例把 nth-child(2) 的 padding-left 与
-   :last-child 的 padding-right 清零；而胶囊形态里 nav 的第一个子元素是
-   active-bar，「浏览」恰好落在 nth-child(2)——首尾两个 tab 文字单侧贴边
-   （观感即「字没居中/穿模」）。此处按同等结构显式恢复对称 padding。 */
-.wiki-view-tabs :deep(.el-tabs__item:first-child),
-.wiki-view-tabs :deep(.el-tabs__item:nth-child(2)),
-.wiki-view-tabs :deep(.el-tabs__item:last-child) {
-  padding: 6px 22px;
-}
-
-.wiki-view-tabs :deep(.el-tabs__item:hover) {
+.mode-btn:hover {
   color: var(--color-text);
 }
 
-.wiki-view-tabs :deep(.el-tabs__item.is-active) {
-  background: var(--color-bg-card);
+.mode-btn.is-active {
+  background: var(--color-bg-card-elevated);
   color: var(--color-text);
   font-weight: var(--weight-semibold);
-  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
 }
 
-.wiki-view-tabs :deep(.el-tabs__active-bar) {
-  display: none; /* 胶囊选中态用底色表达 */
+.mode-hint {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
 }
 
-.wiki-view-tabs :deep(.el-tabs__content) {
+.mode-space {
   flex: 1;
-  min-height: 0;
-  overflow: hidden;
 }
 
-.wiki-view-tabs :deep(.el-tab-pane) {
-  height: 100%;
+.issues-entry {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--color-border-light);
+  border-radius: 999px;
+  background: var(--color-bg-card-elevated);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.issues-entry:hover {
+  color: var(--color-text);
+  border-color: var(--color-border);
+}
+
+.issues-badge {
+  display: inline-grid;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-warning);
+  color: #fff;
+  font-size: 11px;
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  place-items: center;
+}
+
+/* 问题抽屉：body 直排 flex 列，issues-list 自滚 */
+.wiki-browser :deep(.issues-drawer .el-drawer__body) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--space-4);
+}
+
+.issues-drawer-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
 }
 
 .ingest-banner {
