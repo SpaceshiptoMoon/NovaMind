@@ -1764,25 +1764,19 @@ onBeforeUnmount(() => {
 
 .mode-switch {
   display: flex;
-  gap: 2px;
-  padding: 3px;
-  background: var(--color-bg-hover);
-  border-radius: var(--radius-lg);
+  gap: 4px;
 }
 
 .mode-btn {
-  padding: 5px 20px;
+  padding: 5px 14px;
   border: none;
-  border-radius: calc(var(--radius-lg) - 3px);
   background: transparent;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   line-height: 1.4;
   cursor: pointer;
-  transition:
-    color var(--transition-fast),
-    background var(--transition-fast);
+  transition: color var(--transition-fast);
 }
 
 .mode-btn:hover {
@@ -1790,10 +1784,8 @@ onBeforeUnmount(() => {
 }
 
 .mode-btn.is-active {
-  background: var(--color-bg-card-elevated);
-  color: var(--color-text);
+  color: var(--color-primary);
   font-weight: var(--weight-semibold);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
 }
 
 .mode-hint {
@@ -1810,21 +1802,17 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 14px;
-  border: 1px solid var(--color-border-light);
-  border-radius: 999px;
-  background: var(--color-bg-card-elevated);
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   cursor: pointer;
-  transition:
-    color var(--transition-fast),
-    border-color var(--transition-fast);
+  transition: color var(--transition-fast);
 }
 
 .issues-entry:hover {
   color: var(--color-text);
-  border-color: var(--color-border);
 }
 
 .issues-badge {
@@ -2019,18 +2007,15 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 12px;
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-full);
-  background: var(--color-bg-card-elevated);
+  padding: 3px 8px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
   color: var(--color-text-secondary);
   /* 与左侧数值同为 --text-base，单行内所有文字共享一条视觉主线 */
   font-size: var(--text-base);
   white-space: nowrap;
-  transition:
-    color var(--transition-fast),
-    border-color var(--transition-fast),
-    background var(--transition-fast);
+  transition: color var(--transition-fast);
 }
 
 .type-dot,
@@ -2332,9 +2317,9 @@ onBeforeUnmount(() => {
 
 /* 搜索胶囊：D1 搜索同语言（全圆角 + 玻璃底） */
 .sidebar-search :deep(.el-input__wrapper) {
-  border-radius: 999px;
-  background: var(--color-bg-card-elevated);
-  box-shadow: 0 0 0 1px var(--color-border-light) inset;
+  border-radius: var(--radius-md);
+  background: var(--color-bg-hover);
+  box-shadow: none;
 }
 
 .type-filter {
@@ -2344,20 +2329,17 @@ onBeforeUnmount(() => {
   padding: var(--space-1) 0 var(--space-2);
 }
 
-/* 浏览侧筛选 chip：D1 图例同语言（色点自带类型辉光，选中提亮而非换色） */
+/* 浏览侧筛选 chip：色点 + 文字，激活 = 主色（无框无底） */
 button.type-chip {
   cursor: pointer;
 }
 
 button.type-chip:hover {
   color: var(--color-text);
-  border-color: var(--color-border);
 }
 
 .type-chip.is-active {
-  color: var(--color-text);
-  border-color: var(--color-border);
-  background: var(--color-primary-subtle);
+  color: var(--color-primary);
   font-weight: var(--weight-medium);
 }
 
@@ -2369,7 +2351,6 @@ button.type-chip:hover {
 .sidebar-footer {
   margin-top: auto;
   padding-top: var(--space-3);
-  border-top: 1px solid var(--color-border-light);
 }
 
 .new-page-btn {
@@ -2519,37 +2500,37 @@ button.type-chip:hover {
 
 .page-type-badge {
   flex-shrink: 0;
-  padding: 1px 8px;
-  border-radius: 999px;
+  padding: 0;
+  border-radius: 0;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-  background: var(--color-bg-hover);
+  background: transparent;
 }
 
 /* 五种页面类型徽章（与 WikiGraphPanel 节点色系一致，light/dark 成对） */
 .page-type-badge[data-type='entity'] {
   color: var(--color-primary);
-  background: var(--color-primary-subtle);
+  background: transparent;
 }
 
 .page-type-badge[data-type='concept'] {
   color: var(--color-success);
-  background: var(--color-success-subtle);
+  background: transparent;
 }
 
 .page-type-badge[data-type='summary'] {
   color: var(--color-warning);
-  background: var(--color-warning-subtle);
+  background: transparent;
 }
 
 .page-type-badge[data-type='synthesis'] {
   color: var(--color-danger);
-  background: var(--color-danger-subtle);
+  background: transparent;
 }
 
 .page-type-badge[data-type='comparison'] {
   color: var(--color-info);
-  background: var(--color-info-subtle);
+  background: transparent;
 }
 
 .empty-hint {
@@ -2886,23 +2867,19 @@ button.type-chip:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-light);
+  padding: var(--space-2) var(--space-2);
+  border: none;
   border-radius: var(--radius-md);
-  background: var(--color-bg-card-elevated);
+  background: transparent;
   color: var(--color-text-secondary);
   cursor: pointer;
   text-align: left;
-  transition:
-    border-color var(--transition-fast),
-    transform var(--transition-fast),
-    box-shadow var(--transition-fast);
+  transition: color var(--transition-fast), background var(--transition-fast);
 }
 
 .related-card:hover {
-  border-color: var(--color-border);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.07);
+  background: var(--color-bg-hover);
+  color: var(--color-text);
 }
 
 .related-dot {
