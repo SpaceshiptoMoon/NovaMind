@@ -996,10 +996,7 @@ defineExpose({ reload: loadGraph })
   border-radius: var(--radius-2xl);
   overflow: hidden;
   /* D1 环境：两角极淡星云晕，环境光不与节点争辉 */
-  background:
-    radial-gradient(ellipse 70% 55% at 20% 16%, rgba(96, 140, 255, 0.08), transparent 62%),
-    radial-gradient(ellipse 62% 52% at 84% 88%, rgba(150, 110, 255, 0.06), transparent 64%),
-    var(--color-bg-card);
+  background: var(--color-bg-card);
   transition: opacity var(--transition-base);
 }
 

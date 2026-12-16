@@ -1604,16 +1604,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .wiki-browser {
   height: 100%;
-  /* D1 环境光：两角星云晕，环境层不与内容争辉（light/dark 成对，随根 is-dark 切换） */
-  background:
-    radial-gradient(ellipse 55% 38% at 10% 6%, rgba(96, 140, 255, 0.11), transparent 60%),
-    radial-gradient(ellipse 50% 40% at 90% 94%, rgba(150, 110, 255, 0.08), transparent 62%);
-}
-
-.wiki-browser.is-dark {
-  background:
-    radial-gradient(ellipse 55% 38% at 10% 6%, rgba(76, 96, 255, 0.09), transparent 60%),
-    radial-gradient(ellipse 50% 40% at 90% 94%, rgba(148, 88, 255, 0.06), transparent 62%);
+  background: var(--color-bg);
 }
 
 /* 与 DocumentView/SearchView 等 KB 子页面一致的侧栏 + 内容布局 */
@@ -2161,41 +2152,35 @@ button.type-chip:hover {
   background: var(--color-bg-hover);
 }
 
+/* 激活 = 实心类型色块 + 白字（唯一的强色块，选中态无歧义） */
 .type-chip.is-active {
-  color: var(--color-text);
-  font-weight: var(--weight-semibold);
-  background: var(--color-bg-hover);
+  color: #fff;
+  background: var(--color-primary);
 }
 
 .type-chip[data-type='entity'].is-active {
-  color: var(--color-primary);
-  background: var(--color-primary-subtle);
+  background: var(--color-primary);
 }
 
 .type-chip[data-type='concept'].is-active {
-  color: var(--color-success);
-  background: var(--color-success-subtle);
+  background: var(--color-success);
 }
 
 .type-chip[data-type='summary'].is-active {
-  color: var(--color-warning);
-  background: var(--color-warning-subtle);
+  background: var(--color-warning);
 }
 
 .type-chip[data-type='synthesis'].is-active {
-  color: var(--color-danger);
-  background: var(--color-danger-subtle);
+  background: var(--color-danger);
 }
 
 .type-chip[data-type='comparison'].is-active {
-  color: var(--color-info);
-  background: var(--color-info-subtle);
+  background: var(--color-info);
 }
 
-/* 激活 chip 的色点恢复满辉光——颜色即状态 */
 .type-chip.is-active .chip-dot {
+  background: #fff;
   opacity: 1;
-  box-shadow: 0 0 6px currentColor;
 }
 
 .sidebar-group {
