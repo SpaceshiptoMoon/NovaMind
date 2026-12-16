@@ -360,50 +360,40 @@
               </div>
             </template>
             <div class="issues-wrap">
-                <!-- 统计条：页面/链接/孤儿 + 五类型分布（lint 后同步刷新） -->
-                <div v-if="wikiStats" class="wiki-stats">
-                  <div class="stats-item">
-                    <span class="stats-label">页面</span>
-                    <strong class="stats-value">{{ wikiStats.total_pages }}</strong>
-                  </div>
-                  <div class="stats-item">
-                    <span class="stats-label">链接</span>
-                    <strong class="stats-value">{{ wikiStats.total_links }}</strong>
-                  </div>
-                  <div class="stats-item">
-                    <span class="stats-label">孤儿页</span>
-                    <strong
-                      class="stats-value"
-                      :class="{ 'is-warning': wikiStats.orphan_count > 0 }"
-                      >{{ wikiStats.orphan_count }}</strong
-                    >
-                  </div>
-                  <template v-if="statsTypeEntries.length">
-                    <div class="stats-divider" />
-                    <div class="stats-types">
-                      <span
-                        v-for="t in statsTypeEntries"
-                        :key="t.type"
-                        class="type-chip"
-                        :data-type="t.type"
-                      >
-                        <i class="type-dot" />{{ typeLabel(t.type) }} {{ t.count }}
-                      </span>
-                    </div>
-                  </template>
+                <!-- 概览：单行读数（去盒化）——页面/互链/孤儿 + 类型色点，muted 文字语言 -->
+                <div v-if="wikiStats" class="issues-stats-line">
+                  <span><span class="st-strong">{{ wikiStats.total_pages }}</span> 页</span>
+                  <span class="st-sep">·</span>
+                  <span><span class="st-strong">{{ wikiStats.total_links }}</span> 互链</span>
+                  <span class="st-sep">·</span>
+                  <span :class="{ 'st-warn': wikiStats.orphan_count > 0 }">
+                    孤儿 <span class="st-strong">{{ wikiStats.orphan_count }}</span>
+                  </span>
+                  <span class="st-gap" />
+                  <span
+                    v-for="t in statsTypeEntries"
+                    :key="t.type"
+                    class="type-chip"
+                    :data-type="t.type"
+                  >
+                    <i class="type-dot" />{{ typeLabel(t.type) }} {{ t.count }}
+                  </span>
                 </div>
 
                 <div class="issues-toolbar">
-                  <el-radio-group
-                    v-model="issueFilter"
-                    size="small"
-                    :disabled="issuesLoading"
-                    @change="loadIssues"
-                  >
-                    <el-radio-button value="pending">待处理</el-radio-button>
-                    <el-radio-button value="resolved">已解决</el-radio-button>
-                    <el-radio-button value="ignored">已忽略</el-radio-button>
-                  </el-radio-group>
+                  <div class="issues-tabs">
+                    <button
+                      v-for="opt in issueFilterOptions"
+                      :key="opt.value"
+                      type="button"
+                      class="issues-tab"
+                      :class="{ 'is-active': issueFilter === opt.value }"
+                      :disabled="issuesLoading"
+                      @click="setIssueFilter(opt.value)"
+                    >
+                      {{ opt.label }}
+                    </button>
+                  </div>
                   <div class="toolbar-right">
                     <el-button
                       size="small"
@@ -487,7 +477,7 @@
                     </div>
                   </div>
 
-                  <!-- 持久化问题列表 -->
+                  <!-- 持久化问题列表：两行拍平（首行=状态点+类型+slug+操作，次行=描述+来源），无框 -->
                   <div v-if="issues.length" class="issues-card">
                     <h4 class="issues-heading">问题登记（{{ issues.length }} 项）</h4>
                     <div
@@ -499,54 +489,54 @@
                         'is-pending': issue.status === 'pending',
                       }"
                     >
-                      <span class="issue-badge" :data-status="issue.status">
-                        {{ issueTypeLabel(issue.issue_type) }}
-                        <template v-if="issue.status === 'resolved'">· 已解决</template>
-                        <template v-else-if="issue.status === 'ignored'">· 已忽略</template>
-                      </span>
-                      <span class="issue-slug" @click="selectPageFromPanel(issue.slug)">{{
-                        issue.slug
-                      }}</span>
-                      <span class="issue-desc">
-                        {{ issue.description }}
-                      </span>
-                      <span class="issue-meta"
-                        >{{ issue.reported_by
-                        }}<template v-if="issue.created_at">
-                          · {{ formatDate(issue.created_at) }}</template
-                        ></span
-                      >
-                      <div class="issue-actions">
-                        <template v-if="issue.status === 'pending'">
-                          <el-button
-                            size="small"
-                            text
-                            type="success"
-                            :loading="updatingIssueId === issue.id"
-                            @click="setIssueStatus(issue, 'resolved')"
-                          >
-                            解决
-                          </el-button>
-                          <el-button
-                            size="small"
-                            text
-                            :loading="updatingIssueId === issue.id"
-                            @click="setIssueStatus(issue, 'ignored')"
-                          >
-                            忽略
-                          </el-button>
-                        </template>
-                        <el-button
-                          v-else
-                          size="small"
-                          text
-                          type="primary"
-                          :loading="updatingIssueId === issue.id"
-                          @click="setIssueStatus(issue, 'pending')"
+                      <div class="reg-line">
+                        <span class="issue-badge" :data-status="issue.status">
+                          {{ issueTypeLabel(issue.issue_type) }}
+                          <template v-if="issue.status === 'resolved'">· 已解决</template>
+                          <template v-else-if="issue.status === 'ignored'">· 已忽略</template>
+                        </span>
+                        <span class="issue-slug" @click="selectPageFromPanel(issue.slug)">{{
+                          issue.slug
+                        }}</span>
+                        <span class="issue-meta"
+                          >{{ issue.reported_by
+                          }}<template v-if="issue.created_at">
+                            · {{ formatDate(issue.created_at) }}</template
+                          ></span
                         >
-                          重新打开
-                        </el-button>
+                        <span class="issue-actions">
+                          <template v-if="issue.status === 'pending'">
+                            <el-button
+                              size="small"
+                              text
+                              type="success"
+                              :loading="updatingIssueId === issue.id"
+                              @click="setIssueStatus(issue, 'resolved')"
+                            >
+                              解决
+                            </el-button>
+                            <el-button
+                              size="small"
+                              text
+                              :loading="updatingIssueId === issue.id"
+                              @click="setIssueStatus(issue, 'ignored')"
+                            >
+                              忽略
+                            </el-button>
+                          </template>
+                          <el-button
+                            v-else
+                            size="small"
+                            text
+                            type="primary"
+                            :loading="updatingIssueId === issue.id"
+                            @click="setIssueStatus(issue, 'pending')"
+                          >
+                            重新打开
+                          </el-button>
+                        </span>
                       </div>
+                      <div class="issue-desc">{{ issue.description }}</div>
                     </div>
                   </div>
                   <div v-if="!issues.length && !lintIssues.length" class="issues-card issues-empty">
@@ -947,6 +937,19 @@ const issues = ref<WikiIssue[]>([])
 const issuesLoading = ref(false)
 let issuesLoadSeq = 0
 const issueFilter = ref('pending')
+
+/** 登记状态筛选选项（文字 tab，替代 el-radio-button 盒状组） */
+const issueFilterOptions = [
+  { value: 'pending', label: '待处理' },
+  { value: 'resolved', label: '已解决' },
+  { value: 'ignored', label: '已忽略' },
+] as const
+
+function setIssueFilter(value: (typeof issueFilterOptions)[number]['value']) {
+  if (issuesLoading.value || issueFilter.value === value) return
+  issueFilter.value = value
+  void loadIssues()
+}
 // tab 角标计数：不能用 computed(issues)——issues 只含当前过滤结果，
 // 切"已解决"页签后角标会失真；在 loadIssues 拉 pending 列表时回写
 const pendingIssueCount = ref(0)
@@ -1893,56 +1896,39 @@ onBeforeUnmount(() => {
   gap: var(--space-3);
 }
 
-/* 统计条：D1 读数条（玻璃底 + 等宽大数字，HUD 读数语言） */
-.wiki-stats {
+/* 概览单行读数（去盒化）：muted 文字 + 强调数字，类型 chip 同行随排 */
+.issues-stats-line {
   display: flex;
   flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-5);
-  padding: var(--space-3) var(--space-5);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-card-elevated);
-}
-
-/* 单行基线对齐：label 与数值同行，与右侧类型 chip 共用一条中轴，
-   不再是「标签在上数值在下」的双层结构（与 chip 混排时错位） */
-.stats-item {
-  display: flex;
-  align-items: baseline;
   gap: 6px;
-}
-
-.stats-label {
+  padding: 2px 6px;
   color: var(--color-text-muted);
   font-size: var(--text-xs);
 }
 
-.stats-value {
-  font-family: var(--font-display);
-  font-size: var(--text-xl);
+.issues-stats-line .st-strong {
+  color: var(--color-text);
   font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-tight);
-  line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 
-.stats-value.is-warning {
+.issues-stats-line .st-sep {
+  color: var(--color-text-faint);
+}
+
+.issues-stats-line .st-warn .st-strong {
   color: var(--color-warning);
 }
 
-.stats-divider {
-  align-self: stretch;
-  width: 1px;
-  background: var(--color-border-light);
+.issues-stats-line .st-gap {
+  flex: 1;
 }
 
-.stats-types {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
+.issues-stats-line .type-chip {
+  padding: 0;
+  font-size: var(--text-xs);
 }
 
 /* 类型分布 chip：dot 色复用浏览页徽章五组语义色（light/dark 成对） */
@@ -2001,12 +1987,9 @@ onBeforeUnmount(() => {
   opacity: 0.45;
 }
 
-/* 问题分组卡：D1 玻璃卡（与侧栏/统计条同语言） */
+/* 分区容器（去盒化）：无框无底，micro 标题承担分区语义 */
 .issues-card {
-  padding: var(--space-4) var(--space-5);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-2xl);
-  background: var(--color-bg-card-elevated);
+  padding: 0 6px;
 }
 
 .issues-heading {
@@ -2034,29 +2017,43 @@ onBeforeUnmount(() => {
   margin-top: 0; /* 间距由 issues-list gap 提供 */
 }
 
-/* 单条问题：卡片行——待处理带琥珀强调条（D1 指示条语言），悬停微浮起 */
+/* 登记单条：两行拍平（首行=状态/类型/slug/操作，次行=描述），无框 */
 .issue-card {
   position: relative;
   display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-lg);
-  transition:
-    border-color var(--transition-fast),
-    transform var(--transition-fast),
-    box-shadow var(--transition-fast);
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
+  border-bottom: 1px dashed var(--color-border-light);
+  transition: background var(--transition-fast);
 }
 
 .issue-card + .issue-card {
-  margin-top: var(--space-2);
+  margin-top: 0;
 }
 
 .issue-card:hover {
-  border-color: var(--color-border);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.07);
+  background: var(--color-bg-hover);
+}
+
+.reg-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.reg-line .issue-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.issue-card .issue-desc {
+  padding-left: 2px;
 }
 
 .issue-card::before {
@@ -2086,9 +2083,6 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   align-items: center;
   gap: 6px;
-  padding: 2px 10px;
-  border-radius: var(--radius-full);
-  background: var(--color-bg-hover);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   white-space: nowrap;
@@ -2281,23 +2275,55 @@ onBeforeUnmount(() => {
   font-size: var(--text-xs);
 }
 
-/* 问题视图工具栏：radio 组与按钮垂直居中，检查/修复按钮靠右（玻璃条） */
+/* 问题视图工具栏（去盒化）：文字 tab + 文字按钮，底部发丝线分区 */
 .issues-toolbar {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-xl);
-  background: var(--color-bg-card-elevated);
+  padding: 0 6px var(--space-3);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.issues-tabs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.issues-tab {
+  padding: 4px 2px;
+  border: none;
+  background: transparent;
+  border-bottom: 2px solid transparent;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.issues-tab:hover {
+  color: var(--color-text);
+}
+
+.issues-tab.is-active {
+  color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
+  font-weight: var(--weight-medium);
+}
+
+.issues-tab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .toolbar-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 
 /* 健康分徽章：三档语义色（良好/一般/较差） */
