@@ -2278,24 +2278,17 @@ onBeforeUnmount(() => {
   color: var(--color-text-secondary);
 }
 
-/* 左侧页面树：D1 玻璃栏（毛玻璃贴在星云晕上），自身独立滚动 = 天然 sticky */
+/* 左侧页面树：去卡化——单一底色 + 右缘竖 hairline 分列（标杆 Vite/Obsidian 式），
+   自身独立滚动 = 天然 sticky */
 .wiki-sidebar {
   display: flex;
-  width: 256px;
+  width: 264px;
   flex-shrink: 0;
   flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--space-3) var(--space-2) var(--space-2);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-xl);
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
-.wiki-browser.is-dark .wiki-sidebar {
-  background: rgba(16, 20, 38, 0.6);
+  padding: var(--space-3) var(--space-3) var(--space-2) var(--space-2);
+  border-right: 1px solid var(--color-border-light);
 }
 
 .sidebar-search {
@@ -2530,7 +2523,7 @@ button.type-chip:hover {
   font-size: var(--text-sm);
 }
 
-/* 中列：唯一滚动容器（正文独立滚动，左右两列因此天然固定） */
+/* 中列：唯一滚动容器（去卡化——与两列共用同一底色，靠留白与 hairline 分列） */
 .wiki-content {
   display: flex;
   flex: 1;
@@ -2538,55 +2531,43 @@ button.type-chip:hover {
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-2xl);
-  background: var(--color-bg-card);
   scroll-behavior: smooth;
 }
 
-/* 限宽阅读列：宽屏居中留白，长行可读性（GitBook/Notion 惯例 ~760px） */
+/* 限宽阅读列：宽屏居中留白，长行可读性（GitBook/Notion 惯例 ~720px） */
 .article-column {
   width: 100%;
-  max-width: 760px;
+  max-width: 720px;
   margin: 0 auto;
-  padding: var(--space-6) var(--space-10) var(--space-8);
+  padding: var(--space-7) var(--space-8) var(--space-10);
 }
 
-/* 右侧本页目录：与页面树同款玻璃栏语言 */
+/* 右侧本页目录：去卡化——左缘竖 hairline 分列，纯排版（标杆 Vite outline 式） */
 .wiki-toc {
   display: flex;
-  width: 224px;
+  width: 232px;
   flex-shrink: 0;
   flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--space-3) var(--space-2) var(--space-2);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-xl);
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-}
-
-.wiki-browser.is-dark .wiki-toc {
-  background: rgba(16, 20, 38, 0.6);
+  padding: var(--space-3) 0 var(--space-2) var(--space-4);
+  border-left: 1px solid var(--color-border-light);
 }
 
 .toc-header {
-  margin-bottom: var(--space-2);
-  padding: var(--space-1) var(--space-2) var(--space-2);
-  border-bottom: 1px solid var(--color-border-light);
-  color: var(--color-text-muted);
+  margin-bottom: var(--space-3);
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text-faint);
   font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.08em;
 }
 
 .toc-item {
   position: relative;
   padding: var(--space-1) var(--space-2);
   border: none;
-  border-radius: var(--radius-md);
   background: transparent;
   color: var(--color-text-muted);
   cursor: pointer;
@@ -2595,9 +2576,7 @@ button.type-chip:hover {
   text-align: left;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition:
-    color var(--transition-fast),
-    background var(--transition-fast);
+  transition: color var(--transition-fast);
 }
 
 .toc-item.is-l3 {
@@ -2605,26 +2584,16 @@ button.type-chip:hover {
 }
 
 .toc-item:hover {
-  background: var(--color-bg-hover);
   color: var(--color-text);
 }
 
 .toc-item.is-active {
-  background: var(--color-bg-hover);
-  color: var(--color-text);
+  color: var(--color-primary);
   font-weight: var(--weight-medium);
 }
 
-.toc-item.is-active::before {
-  content: '';
-  position: absolute;
-  top: 20%;
-  bottom: 20%;
-  left: 0;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--color-btn-primary);
-  box-shadow: 0 0 8px var(--color-btn-primary);
+.toc-item.is-l3 {
+  padding-left: var(--space-6);
 }
 
 .wiki-empty {
@@ -2647,9 +2616,11 @@ button.type-chip:hover {
 }
 
 .page-title-main {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-3xl);
+  margin: 0 0 var(--space-3);
+  font-size: 34px;
+  font-weight: var(--weight-bold);
   letter-spacing: var(--tracking-tight);
+  line-height: 1.25;
   text-wrap: balance;
 }
 
@@ -2737,6 +2708,22 @@ button.type-chip:hover {
 
 .sources-panel {
   margin-top: var(--space-6);
+}
+
+/* 折叠件去 EP 盒框：透明底 + 行间 hairline，与去卡化阅读面同语言 */
+.sources-panel :deep(.el-collapse) {
+  --el-collapse-border-color: var(--color-border-light);
+  border: none;
+}
+
+.sources-panel :deep(.el-collapse-item__header) {
+  background: transparent;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.sources-panel :deep(.el-collapse-item__wrap) {
+  background: transparent;
+  border-bottom: 1px solid var(--color-border-light);
 }
 
 .source-row {
