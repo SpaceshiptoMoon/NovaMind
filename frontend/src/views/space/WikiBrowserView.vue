@@ -722,12 +722,10 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   ArrowRight,
   Document,
-  Loading,
   MoreFilled,
   Plus,
   Refresh,
   Search,
-  WarningFilled,
 } from '@element-plus/icons-vue'
 import { knowledgeBaseApi, wikiApi } from '@/api/knowledge'
 import { renderMarkdownWithToc } from '@/utils/markdown'
@@ -821,21 +819,6 @@ const ingestStatus = ref<WikiIngestStatusResponse | null>(null)
 const ingestActive = computed(
   () => ingestStatus.value?.status === 'pending' || ingestStatus.value?.status === 'running',
 )
-const ingestStatusText = computed(() => {
-  const progress = ingestStatus.value?.step_progress
-  if (!progress) return '准备中'
-  const steps = ['extract', 'cite', 'reduce', 'finalize']
-  const labels: Record<string, string> = {
-    extract: '候选抽取',
-    cite: '引文标注',
-    reduce: '页面生成',
-    finalize: '收尾',
-  }
-  for (const step of steps) {
-    if (progress[step]?.status === 'running') return labels[step]
-  }
-  return '处理中'
-})
 /** ingest 状态轮询：生成中每 5s 拉状态，到终态刷新索引并自动停止。 */
 const ingestPolling = useActivityPolling({
   task: async () => {
@@ -1844,15 +1827,17 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 8px;
+  padding: 3px 10px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
   /* 与左侧数值同为 --text-base，单行内所有文字共享一条视觉主线 */
   font-size: var(--text-base);
   white-space: nowrap;
-  transition: color var(--transition-fast);
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast);
 }
 
 .type-dot,
@@ -1866,31 +1851,31 @@ onBeforeUnmount(() => {
 .type-chip[data-type='entity'] .type-dot,
 .type-chip[data-type='entity'] .chip-dot {
   background: var(--color-primary);
-  box-shadow: 0 0 6px var(--color-primary);
+  opacity: 0.45;
 }
 
 .type-chip[data-type='concept'] .type-dot,
 .type-chip[data-type='concept'] .chip-dot {
   background: var(--color-success);
-  box-shadow: 0 0 6px var(--color-success);
+  opacity: 0.45;
 }
 
 .type-chip[data-type='summary'] .type-dot,
 .type-chip[data-type='summary'] .chip-dot {
   background: var(--color-warning);
-  box-shadow: 0 0 6px var(--color-warning);
+  opacity: 0.45;
 }
 
 .type-chip[data-type='synthesis'] .type-dot,
 .type-chip[data-type='synthesis'] .chip-dot {
   background: var(--color-danger);
-  box-shadow: 0 0 6px var(--color-danger);
+  opacity: 0.45;
 }
 
 .type-chip[data-type='comparison'] .type-dot,
 .type-chip[data-type='comparison'] .chip-dot {
   background: var(--color-info);
-  box-shadow: 0 0 6px var(--color-info);
+  opacity: 0.45;
 }
 
 /* 问题分组卡：D1 玻璃卡（与侧栏/统计条同语言） */
@@ -2173,11 +2158,44 @@ button.type-chip {
 
 button.type-chip:hover {
   color: var(--color-text);
+  background: var(--color-bg-hover);
 }
 
 .type-chip.is-active {
+  color: var(--color-text);
+  font-weight: var(--weight-semibold);
+  background: var(--color-bg-hover);
+}
+
+.type-chip[data-type='entity'].is-active {
   color: var(--color-primary);
-  font-weight: var(--weight-medium);
+  background: var(--color-primary-subtle);
+}
+
+.type-chip[data-type='concept'].is-active {
+  color: var(--color-success);
+  background: var(--color-success-subtle);
+}
+
+.type-chip[data-type='summary'].is-active {
+  color: var(--color-warning);
+  background: var(--color-warning-subtle);
+}
+
+.type-chip[data-type='synthesis'].is-active {
+  color: var(--color-danger);
+  background: var(--color-danger-subtle);
+}
+
+.type-chip[data-type='comparison'].is-active {
+  color: var(--color-info);
+  background: var(--color-info-subtle);
+}
+
+/* 激活 chip 的色点恢复满辉光——颜色即状态 */
+.type-chip.is-active .chip-dot {
+  opacity: 1;
+  box-shadow: 0 0 6px currentColor;
 }
 
 .sidebar-group {
