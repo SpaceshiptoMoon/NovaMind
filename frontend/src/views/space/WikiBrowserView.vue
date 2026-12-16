@@ -1,5 +1,5 @@
 <template>
-  <div class="wiki-browser">
+  <div class="wiki-browser" :class="{ 'is-dark': theme === 'dark' }">
     <div class="kb-layout">
 
       <div class="kb-content">
@@ -72,9 +72,11 @@
                       :key="chip.value"
                       type="button"
                       class="type-chip"
+                      :data-type="chip.value"
                       :class="{ 'is-active': typeFilter === chip.value }"
                       @click="typeFilter = chip.value"
                     >
+                      <i class="chip-dot" aria-hidden="true" />
                       {{ chip.label }}
                     </button>
                   </div>
@@ -455,7 +457,10 @@
                       v-for="issue in issues"
                       :key="issue.id"
                       class="issue-card"
-                      :class="{ 'is-inactive': issue.status !== 'pending' }"
+                      :class="{
+                        'is-inactive': issue.status !== 'pending',
+                        'is-pending': issue.status === 'pending',
+                      }"
                     >
                       <span class="issue-badge" :data-status="issue.status">
                         {{ issueTypeLabel(issue.issue_type) }}
@@ -708,6 +713,7 @@
 
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
+import { useTheme } from '@/composables/useTheme'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -915,6 +921,8 @@ function sourceLabel(source: string): string {
 
 // ============ 视图切换（浏览/图谱/问题） ============
 const activeView = ref<'browse' | 'graph' | 'issues'>('browse')
+// D1 主题联动：根节点 is-dark 驱动星云晕/玻璃面成对切换
+const { theme } = useTheme()
 
 // 问题页签首次切入时拉取列表（角标计数依赖 pending 列表）
 let issuesLoaded = false
@@ -1612,6 +1620,16 @@ onBeforeUnmount(() => {
 <style scoped>
 .wiki-browser {
   height: 100%;
+  /* D1 环境光：两角星云晕，环境层不与内容争辉（light/dark 成对，随根 is-dark 切换） */
+  background:
+    radial-gradient(ellipse 55% 38% at 10% 6%, rgba(96, 140, 255, 0.11), transparent 60%),
+    radial-gradient(ellipse 50% 40% at 90% 94%, rgba(150, 110, 255, 0.08), transparent 62%);
+}
+
+.wiki-browser.is-dark {
+  background:
+    radial-gradient(ellipse 55% 38% at 10% 6%, rgba(76, 96, 255, 0.09), transparent 60%),
+    radial-gradient(ellipse 50% 40% at 90% 94%, rgba(148, 88, 255, 0.06), transparent 62%);
 }
 
 /* 与 DocumentView/SearchView 等 KB 子页面一致的侧栏 + 内容布局 */
@@ -1821,7 +1839,7 @@ onBeforeUnmount(() => {
   gap: var(--space-3);
 }
 
-/* 统计条：DocumentView kb-stat-card 的迷你版（发丝线 + 白底） */
+/* 统计条：D1 读数条（玻璃底 + 等宽大数字，HUD 读数语言） */
 .wiki-stats {
   display: flex;
   flex-shrink: 0;
@@ -1831,7 +1849,7 @@ onBeforeUnmount(() => {
   padding: var(--space-3) var(--space-5);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-xl);
-  background: var(--color-bg-card);
+  background: var(--color-bg-card-elevated);
 }
 
 /* 单行基线对齐：label 与数值同行，与右侧类型 chip 共用一条中轴，
@@ -1853,6 +1871,7 @@ onBeforeUnmount(() => {
   font-weight: var(--weight-semibold);
   letter-spacing: var(--tracking-tight);
   line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 
 .stats-value.is-warning {
@@ -1877,48 +1896,64 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 10px;
+  padding: 3px 12px;
+  border: 1px solid var(--color-border-light);
   border-radius: var(--radius-full);
-  background: var(--color-bg-hover);
+  background: var(--color-bg-card-elevated);
   color: var(--color-text-secondary);
   /* 与左侧数值同为 --text-base，单行内所有文字共享一条视觉主线 */
   font-size: var(--text-base);
   white-space: nowrap;
+  transition:
+    color var(--transition-fast),
+    border-color var(--transition-fast),
+    background var(--transition-fast);
 }
 
-.type-dot {
-  width: 6px;
-  height: 6px;
+.type-dot,
+.chip-dot {
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--color-text-faint);
 }
 
-.type-chip[data-type='entity'] .type-dot {
+.type-chip[data-type='entity'] .type-dot,
+.type-chip[data-type='entity'] .chip-dot {
   background: var(--color-primary);
+  box-shadow: 0 0 6px var(--color-primary);
 }
 
-.type-chip[data-type='concept'] .type-dot {
+.type-chip[data-type='concept'] .type-dot,
+.type-chip[data-type='concept'] .chip-dot {
   background: var(--color-success);
+  box-shadow: 0 0 6px var(--color-success);
 }
 
-.type-chip[data-type='summary'] .type-dot {
+.type-chip[data-type='summary'] .type-dot,
+.type-chip[data-type='summary'] .chip-dot {
   background: var(--color-warning);
+  box-shadow: 0 0 6px var(--color-warning);
 }
 
-.type-chip[data-type='synthesis'] .type-dot {
+.type-chip[data-type='synthesis'] .type-dot,
+.type-chip[data-type='synthesis'] .chip-dot {
   background: var(--color-danger);
+  box-shadow: 0 0 6px var(--color-danger);
 }
 
-.type-chip[data-type='comparison'] .type-dot {
+.type-chip[data-type='comparison'] .type-dot,
+.type-chip[data-type='comparison'] .chip-dot {
   background: var(--color-info);
+  box-shadow: 0 0 6px var(--color-info);
 }
 
-/* 问题分组卡：与浏览页正文卡同质感（发丝线 + 白底 + 大圆角） */
+/* 问题分组卡：D1 玻璃卡（与侧栏/统计条同语言） */
 .issues-card {
   padding: var(--space-4) var(--space-5);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-2xl);
-  background: var(--color-bg-card);
+  background: var(--color-bg-card-elevated);
 }
 
 .issues-heading {
@@ -1946,15 +1981,19 @@ onBeforeUnmount(() => {
   margin-top: 0; /* 间距由 issues-list gap 提供 */
 }
 
-/* 单条问题：卡片行——状态 tag + slug chip + 描述 + 来源 + 行内操作 */
+/* 单条问题：卡片行——待处理带琥珀强调条（D1 指示条语言），悬停微浮起 */
 .issue-card {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-lg);
-  transition: border-color var(--transition-fast);
+  transition:
+    border-color var(--transition-fast),
+    transform var(--transition-fast),
+    box-shadow var(--transition-fast);
 }
 
 .issue-card + .issue-card {
@@ -1963,6 +2002,24 @@ onBeforeUnmount(() => {
 
 .issue-card:hover {
   border-color: var(--color-border);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.07);
+}
+
+.issue-card::before {
+  content: '';
+  position: absolute;
+  top: 20%;
+  bottom: 20%;
+  left: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+}
+
+.issue-card.is-pending::before {
+  background: var(--color-warning);
+  box-shadow: 0 0 6px var(--color-warning);
 }
 
 /* 非 pending 行整行降权（替代描述文字删除线，保留可读性） */
@@ -2053,7 +2110,7 @@ onBeforeUnmount(() => {
   justify-content: center;
 }
 
-/* 问题视图工具栏：radio 组与按钮垂直居中，检查/修复按钮靠右 */
+/* 问题视图工具栏：radio 组与按钮垂直居中，检查/修复按钮靠右（玻璃条） */
 .issues-toolbar {
   display: flex;
   flex-shrink: 0;
@@ -2063,7 +2120,7 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius-xl);
-  background: var(--color-bg-card);
+  background: var(--color-bg-card-elevated);
 }
 
 .toolbar-right {
@@ -2133,7 +2190,7 @@ onBeforeUnmount(() => {
   color: var(--color-text-secondary);
 }
 
-/* 左侧页面树：扁平 Linear 风（去卡壳），自身独立滚动 = 天然 sticky */
+/* 左侧页面树：D1 玻璃栏（毛玻璃贴在星云晕上），自身独立滚动 = 天然 sticky */
 .wiki-sidebar {
   display: flex;
   width: 256px;
@@ -2141,11 +2198,27 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--space-2);
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-xl);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.wiki-browser.is-dark .wiki-sidebar {
+  background: rgba(16, 20, 38, 0.6);
 }
 
 .sidebar-search {
   padding: 0 var(--space-2) var(--space-3);
+}
+
+/* 搜索胶囊：D1 搜索同语言（全圆角 + 玻璃底） */
+.sidebar-search :deep(.el-input__wrapper) {
+  border-radius: 999px;
+  background: var(--color-bg-card-elevated);
+  box-shadow: 0 0 0 1px var(--color-border-light) inset;
 }
 
 .type-filter {
@@ -2155,29 +2228,21 @@ onBeforeUnmount(() => {
   padding: var(--space-1) 0 var(--space-2);
 }
 
-.type-chip {
-  border: 1px solid var(--color-border-light);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  padding: 2px 10px;
+/* 浏览侧筛选 chip：D1 图例同语言（色点自带类型辉光，选中提亮而非换色） */
+button.type-chip {
   cursor: pointer;
-  transition:
-    color var(--transition-fast),
-    border-color var(--transition-fast),
-    background var(--transition-fast);
 }
 
-.type-chip:hover {
+button.type-chip:hover {
   color: var(--color-text);
   border-color: var(--color-border);
 }
 
 .type-chip.is-active {
-  color: var(--color-primary);
-  border-color: var(--color-primary);
+  color: var(--color-text);
+  border-color: var(--color-border);
   background: var(--color-primary-subtle);
+  font-weight: var(--weight-medium);
 }
 
 .sidebar-group {
@@ -2326,6 +2391,7 @@ onBeforeUnmount(() => {
 
 .page-item.is-active::before {
   opacity: 1;
+  box-shadow: 0 0 8px var(--color-btn-primary);
 }
 
 .page-title {
@@ -2398,7 +2464,7 @@ onBeforeUnmount(() => {
   padding: var(--space-6) var(--space-10) var(--space-8);
 }
 
-/* 右侧本页目录：与页面树同款扁平语言 */
+/* 右侧本页目录：与页面树同款玻璃栏语言 */
 .wiki-toc {
   display: flex;
   width: 224px;
@@ -2406,11 +2472,22 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--space-2);
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-xl);
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.wiki-browser.is-dark .wiki-toc {
+  background: rgba(16, 20, 38, 0.6);
 }
 
 .toc-header {
-  padding: var(--space-1) var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-2);
+  border-bottom: 1px solid var(--color-border-light);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   text-transform: uppercase;
@@ -2459,6 +2536,7 @@ onBeforeUnmount(() => {
   width: 2px;
   border-radius: 1px;
   background: var(--color-btn-primary);
+  box-shadow: 0 0 8px var(--color-btn-primary);
 }
 
 .wiki-empty {
@@ -2522,6 +2600,16 @@ onBeforeUnmount(() => {
 
 .page-body :deep(p) {
   margin: 0 0 0.85em;
+}
+
+/* 章节分隔：h2 底部发丝线，制造清晰的段落地标（wiki 阅读惯例） */
+.page-body :deep(h2) {
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.page-body :deep(blockquote) {
+  border-left-color: var(--color-primary);
 }
 
 /* 标题锚点：hover 标题时显示 # 链接 + 跳转不贴顶 */
