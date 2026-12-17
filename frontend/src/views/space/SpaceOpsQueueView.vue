@@ -47,8 +47,8 @@
         :image-size="72"
       />
       <div v-else class="queue-list">
-        <div v-for="item in filteredSuggestions" :key="item.id" class="queue-card">
-          <div class="queue-main">
+        <div v-for="item in filteredSuggestions" :key="item.id" class="queue-item">
+          <div class="queue-row">
             <el-checkbox
               :model-value="selectedIds.includes(item.id)"
               @change="toggleSelect(item.id)"
@@ -60,7 +60,7 @@
             >
               {{ item.suggestion_type === 'new_version' ? '疑似新旧版本' : '内容矛盾' }}
             </el-tag>
-            <span class="queue-docs">
+            <span class="queue-docs" :title="`${docName(item.old_doc_id)} / ${docName(item.new_doc_id)}`">
               <template v-if="item.suggestion_type === 'new_version'">
                 {{ docName(item.old_doc_id) }} → {{ docName(item.new_doc_id) }}
               </template>
@@ -72,14 +72,14 @@
               formatScore(item.score)
             }}</span>
             <span class="queue-time">{{ shortTime(item.created_at) }}</span>
+            <div class="queue-actions">
+              <el-button size="small" text type="primary" @click="accept(item)">
+                {{ item.suggestion_type === 'new_version' ? '采纳并替换' : '确认矛盾' }}
+              </el-button>
+              <el-button size="small" text @click="dismiss(item)">忽略</el-button>
+            </div>
           </div>
           <p v-if="item.reason" class="queue-reason">{{ item.reason }}</p>
-          <div class="queue-actions">
-            <el-button size="small" type="primary" plain @click="accept(item)">
-              {{ item.suggestion_type === 'new_version' ? '采纳并替换' : '确认矛盾' }}
-            </el-button>
-            <el-button size="small" @click="dismiss(item)">忽略</el-button>
-          </div>
         </div>
       </div>
     </div>
@@ -391,31 +391,32 @@ onMounted(async () => {
   margin-left: auto;
 }
 
+/* 建议行列表：分隔线行 + hover 高亮（Linear 式密度），动作文字钮右置 */
 .queue-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  margin: 0 -10px;
 }
 
-.queue-card {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: 10px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  transition: border-color 0.15s;
+.queue-item {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--color-border-light);
+  border-radius: var(--radius-sm);
+  transition: background 0.15s;
 }
 
-.queue-card:hover {
-  border-color: var(--color-border-focus);
+.queue-item:hover {
+  background: var(--color-bg-hover);
 }
 
-.queue-main {
+.queue-item:last-child {
+  border-bottom: none;
+}
+
+.queue-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  flex-wrap: wrap;
   min-width: 0;
 }
 
@@ -445,19 +446,16 @@ onMounted(async () => {
 }
 
 .queue-reason {
-  margin: 0;
+  margin: 4px 0 0 34px;
   font-size: 12px;
   color: var(--color-text-secondary);
   line-height: 1.55;
-  background: var(--color-bg-stripe);
-  border-radius: 6px;
-  padding: 6px 10px;
 }
 
 .queue-actions {
   display: flex;
-  gap: 8px;
-  justify-content: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .due-list {

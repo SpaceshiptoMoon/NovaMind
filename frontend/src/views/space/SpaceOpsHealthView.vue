@@ -33,7 +33,9 @@
       <div class="panel-head">
         <div class="panel-head-text">
           <div class="panel-title">重复内容</div>
-          <p class="panel-desc">仅展示数据面；处置走待办队列的建议流，平台不自动合并</p>
+          <p class="panel-desc">
+            同内容多副本的分布（点副本可回看文档）；下线或合并请到建议队列人工处置
+          </p>
         </div>
       </div>
       <el-empty v-if="!duplicateGroups.length" description="未发现重复内容" :image-size="64" />
@@ -48,18 +50,22 @@
               {{ group.group_type === 'exact_hash' ? '完全相同内容' : '同名不同版本' }}
             </el-tag>
             <span class="dup-key" :title="group.key">{{ group.key }}</span>
-            <span class="dup-count">{{ group.documents.length }} 份</span>
+            <span class="dup-count">
+              {{ group.documents.length }} 份 · 跨 {{ kbCountOf(group) }} 库
+            </span>
           </div>
           <div class="dup-docs">
-            <span
+            <button
               v-for="doc in group.documents"
               :key="doc.document_id"
+              type="button"
               class="dup-doc"
               :class="{ 'dup-doc--retired': doc.lifecycle_status !== 'active' }"
-              :title="`${doc.filename}（${doc.lifecycle_status}）`"
+              :title="`${doc.filename}（${kbLabel(doc.kb_id)} · ${doc.lifecycle_status}，点击回看文档）`"
+              @click="goDocument(doc)"
             >
-              {{ doc.filename }}
-            </span>
+              {{ doc.filename }}<span class="dup-doc-kb">{{ kbLabel(doc.kb_id) }}</span>
+            </button>
           </div>
         </div>
       </div>
@@ -118,12 +124,18 @@
  * 覆盖受 200/KB 采样上限约束，只作治理线索不作精确审计。
  */
 import { computed, onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { documentApi, knowledgeBaseApi, spaceStatsApi } from '@/api/knowledge'
 import { useOpsDocNames } from '@/composables/useOpsDocNames'
-import type { KbOpsOverview, KbOpsDuplicates, KbOpsCitationStats } from '@/api/types'
+import type {
+  KbOpsOverview,
+  KbOpsDuplicateGroup,
+  KbOpsDuplicates,
+  KbOpsCitationStats,
+} from '@/api/types'
 
 const route = useRoute()
+const router = useRouter()
 const spaceId = computed(() => parseInt(String(route.params.id), 10))
 
 const loading = ref(false)
@@ -152,6 +164,19 @@ const docCache = ref<Array<{ id: number; filename: string; kb_id: number }>>([])
 
 function kbLabel(kbId: number): string {
   return kbNames.value[kbId] ?? `KB ${kbId}`
+}
+
+/** 重复组跨多少个知识库（组头摘要） */
+function kbCountOf(group: KbOpsDuplicateGroup): number {
+  return new Set(group.documents.map((d) => d.kb_id)).size
+}
+
+/** 副本点击 → 文档详情（带 kbId 上下文） */
+function goDocument(doc: { document_id: number; kb_id: number }): void {
+  void router.push({
+    path: `/home/spaces/${spaceId.value}/documents/${doc.document_id}`,
+    query: { kbId: String(doc.kb_id) },
+  })
 }
 
 onMounted(async () => {
@@ -310,20 +335,39 @@ onMounted(async () => {
 }
 
 .dup-doc {
+  border: none;
+  font-family: inherit;
   font-size: 12px;
   color: var(--color-text);
   background: var(--color-bg-hover);
   border-radius: 6px;
   padding: 3px 8px;
-  max-width: 260px;
+  max-width: 300px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.dup-doc:hover {
+  background: var(--color-bg-stripe);
+  color: var(--color-primary);
+}
+
+.dup-doc-kb {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--color-text-faint);
 }
 
 .dup-doc--retired {
   color: var(--color-text-faint);
   text-decoration: line-through;
+}
+
+.dup-doc--retired .dup-doc-kb {
+  text-decoration: none;
 }
 
 .value-grid {

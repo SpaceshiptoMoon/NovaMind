@@ -1,69 +1,47 @@
 <template>
   <div class="ops-inbox">
-    <!-- ⓪ 五模块条：运营平台骨架直接展开（导航+计数，处置即本页高亮） -->
-    <nav class="module-bar">
-      <component
-        :is="mod.to ? 'router-link' : 'span'"
-        v-for="mod in modules"
-        :key="mod.key"
-        class="mod"
-        :class="{ 'is-here': mod.here, 'is-flat': !mod.to }"
-        :to="mod.to"
-        :title="mod.hint"
-      >
-        <span class="mod-dot" :style="{ background: mod.color }"></span>
-        <span class="mod-name">{{ mod.name }}</span>
-        <b class="mod-count" :class="{ 'num-bad': mod.bad }">{{ mod.count ?? '—' }}</b>
-      </component>
-    </nav>
-
-    <!-- ⓪ 冷启动横幅：stage 未就绪时给检查清单，就绪后消失 -->
-    <div v-if="onboarding && onboarding.stage !== 'ready'" class="onboarding-banner" :class="`stage-${onboarding.stage}`">
-      <div class="ob-head">
-        <span class="ob-title">{{ ONBOARDING_TITLES[onboarding.stage] }}</span>
-        <span class="ob-next">{{ onboarding.next_step }}</span>
-      </div>
-      <div class="ob-checks">
-        <div v-for="check in onboarding.checks" :key="check.key" class="ob-check" :class="{ ok: check.ok }">
-          <span class="ob-check-dot">{{ check.ok ? '✓' : '○' }}</span>
-          <span class="ob-check-label">{{ check.label }}</span>
-          <span class="ob-check-detail">{{ check.detail }}</span>
-          <span v-if="!check.ok && check.action_hint" class="ob-check-hint">{{ check.action_hint }}</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- ① 结论行：一行健康结论，不是一面墙（score=null 冷启动降级静态提示） -->
-    <div class="conclusion-line">
+    <!-- ① 结论行：健康分 + 子分注线格 + 本周战果（score=null 冷启动降级静态提示） -->
+    <div class="conclusion-row">
       <template v-if="health && health.score !== null">
-        <span class="score-value">{{ Math.round(health.score) }}</span>
-        <span
-          v-if="health.delta !== null"
-          class="score-delta"
-          :class="health.delta >= 0 ? 'up' : 'down'"
-        >
-          {{ health.delta >= 0 ? '↑' : '↓' }}{{ Math.abs(health.delta).toFixed(1) }}
-        </span>
-        <span class="score-subs">
-          <span v-for="(sub, key) in health.subs" :key="key" :title="sub.detail">
-            {{ SUB_LABELS[key] ?? key }}
-            <b v-if="sub.score !== null" :class="sub.score < 0.6 ? 'sub-low' : 'sub-ok'">
+        <div class="score-block">
+          <span class="metric-label">健康分</span>
+          <div class="score-line">
+            <span class="score-value">{{ Math.round(health.score) }}</span>
+            <span v-if="isFlatDelta" class="score-delta flat">±{{ Math.abs(health.delta ?? 0).toFixed(1) }}</span>
+            <span
+              v-else-if="health.delta !== null"
+              class="score-delta"
+              :class="health.delta >= 0 ? 'up' : 'down'"
+            >
+              {{ health.delta >= 0 ? '↑' : '↓' }}{{ Math.abs(health.delta).toFixed(1) }}
+            </span>
+          </div>
+        </div>
+        <div class="conclusion-subs">
+          <div v-for="(sub, key) in health.subs" :key="key" class="metric-block">
+            <span class="metric-label" :title="sub.detail">{{ SUB_LABELS[key] ?? key }}</span>
+            <b v-if="sub.score !== null" class="metric-num" :class="{ low: sub.score < 0.6 }">
               {{ Math.round(sub.score * 100) }}
             </b>
-            <b v-else class="sub-none">待积累</b>
+            <b v-else class="metric-num metric-none">待积累</b>
+          </div>
+        </div>
+        <div class="metric-block weekly">
+          <span class="metric-label">本周战果</span>
+          <span class="metric-text">缺口转化 {{ health.weekly.gap_converted ?? 0 }} · 复审确认 {{ health.weekly.review_confirmed ?? 0 }}</span>
+          <span v-if="health.weekly.zero_hit_rate !== undefined" class="metric-text">
+            零命中率 {{ (health.weekly.zero_hit_rate * 100).toFixed(1) }}%
           </span>
-        </span>
-        <span class="score-weekly">
-          本周：缺口转化 {{ health.weekly.gap_converted ?? 0 }} · 复审确认
-          {{ health.weekly.review_confirmed ?? 0 }}
-          <template v-if="health.weekly.zero_hit_rate !== undefined">
-            · 零命中率 {{ (health.weekly.zero_hit_rate * 100).toFixed(1) }}%
-          </template>
-        </span>
+        </div>
       </template>
       <template v-else>
-        <span class="score-value score-value--cold">—</span>
-        <span class="score-weekly">
+        <div class="score-block">
+          <span class="metric-label">健康分</span>
+          <div class="score-line">
+            <span class="score-value score-value--cold">—</span>
+          </div>
+        </div>
+        <span class="cold-hint">
           暂无行为数据：分数将在用户开始检索后积累；静态体检与待办已可用
         </span>
       </template>
@@ -72,77 +50,79 @@
       </el-button>
     </div>
 
-    <!-- ② 待办流：统一端点一次取全（三源混排+影响度排序后端化） -->
-    <div class="inbox">
-      <div class="inbox-head">
-        <span>待处理 {{ todoCount }}</span>
-        <span v-if="todoCount > 0" class="inbox-empty">按影响度排序</span>
-      </div>
-      <div class="inbox-list">
-        <OpsTodoCard
-          v-for="todo in uiTodos"
-          :key="todo.todo_key"
-          :kind="todo.kind"
-          :title="todo.title"
-          :impact="todo.impact"
-          :meta="todo.meta ?? undefined"
-          :actions="todo.actions"
-          :busy="busyKey === todo.todo_key"
-          @action="(key) => handleAction(todo, key)"
+    <!-- ② 主区双栏：左待办流（工作面）+ 右证据栏（冷启动/趋势/账本） -->
+    <div class="ops-columns">
+      <section class="inbox">
+        <div class="inbox-head">
+          <span>待处理 {{ todoCount }}</span>
+          <span v-if="todoCount > 0" class="inbox-sort">按影响度排序</span>
+        </div>
+        <div class="inbox-list">
+          <OpsTodoCard
+            v-for="todo in uiTodos"
+            :key="todo.todo_key"
+            :kind="todo.kind"
+            :title="todo.title"
+            :impact="todo.impact"
+            :meta="todo.meta ?? undefined"
+            :actions="todo.actions"
+            :busy="busyKey === todo.todo_key"
+            @action="(key) => handleAction(todo, key)"
+          />
+        </div>
+        <div v-if="todoCount === 0 && !loading" class="inbox-zero">
+          知识库当前没有待处理的运营信号
+        </div>
+
+        <!-- 忽略区：留痕可撤销（跨会话持久） -->
+        <div v-if="ignoredTodos.length" class="ignored-box">
+          <div class="ignored-title">已忽略 {{ ignoredTodos.length }}（留痕，可撤销）</div>
+          <div v-for="item in ignoredTodos" :key="item.todo_key" class="ignored-row">
+            <span class="ignored-kind">{{ KIND_LABELS[item.kind] ?? item.kind }}</span>
+            <span class="ignored-key">{{ item.todo_key }}</span>
+            <span v-if="item.reason" class="ignored-reason">{{ REASON_LABELS[item.reason] ?? item.reason }}</span>
+            <el-button link size="small" class="ignored-undo" @click="handleUnignore(item)">撤销</el-button>
+          </div>
+        </div>
+      </section>
+
+      <aside class="side">
+        <!-- 冷启动检查清单：stage 就绪后整卡消失 -->
+        <div v-if="onboarding && onboarding.stage !== 'ready'" class="side-card onboarding" :class="`stage-${onboarding.stage}`">
+          <div class="ob-title">{{ ONBOARDING_TITLES[onboarding.stage] }}</div>
+          <div class="ob-next">{{ onboarding.next_step }}</div>
+          <div class="ob-checks">
+            <div v-for="check in onboarding.checks" :key="check.key" class="ob-check" :class="{ ok: check.ok }">
+              <span class="ob-check-dot">{{ check.ok ? '✓' : '○' }}</span>
+              <span class="ob-check-label">{{ check.label }}</span>
+              <span class="ob-check-detail">{{ check.detail }}</span>
+            </div>
+          </div>
+        </div>
+
+        <OpsTrendChart
+          v-if="trendLabels.length"
+          title="检索趋势（近 30 天）"
+          :subtitle="trendSubtitle"
+          :labels="trendLabels"
+          :series="trendSeries"
+          :height="180"
         />
-      </div>
-      <div v-if="todoCount === 0 && !loading" class="inbox-zero">
-        知识库当前没有待处理的运营信号
-      </div>
 
-      <!-- 忽略区：留痕可撤销（跨会话持久） -->
-      <div v-if="ignoredTodos.length" class="ignored-box">
-        <div class="ignored-title">已忽略 {{ ignoredTodos.length }}（留痕，可撤销）</div>
-        <div v-for="item in ignoredTodos" :key="item.todo_key" class="ignored-row">
-          <span class="ignored-kind">{{ KIND_LABELS[item.kind] ?? item.kind }}</span>
-          <span class="ignored-key">{{ item.todo_key }}</span>
-          <span v-if="item.reason" class="ignored-reason">{{ REASON_LABELS[item.reason] ?? item.reason }}</span>
-          <el-button link size="small" class="ignored-undo" @click="handleUnignore(item)">撤销</el-button>
+        <div class="side-card">
+          <div class="side-title">资产账本</div>
+          <div v-if="overview" class="ledger">
+            <div class="ledger-row"><span>生效</span><b>{{ overview.documents.active ?? 0 }}</b></div>
+            <div class="ledger-row"><span>草稿</span><b>{{ overview.documents.draft ?? 0 }}</b></div>
+            <div class="ledger-row"><span>被替代</span><b>{{ overview.documents.superseded ?? 0 }}</b></div>
+            <div class="ledger-row"><span>归档</span><b>{{ overview.documents.archived ?? 0 }}</b></div>
+            <div class="ledger-row" :class="{ 'ledger-bad': overview.failed_documents.count > 0 }">
+              <span>解析失败</span><b>{{ overview.failed_documents.count }}</b>
+            </div>
+          </div>
         </div>
-      </div>
+      </aside>
     </div>
-
-    <!-- ③ 分析与明细：折叠区（默认收起——不打扰清待办的人） -->
-    <el-collapse v-model="openedPanels" class="detail-collapse">
-      <el-collapse-item name="detail" title="查看分析与明细">
-        <div class="detail-grid">
-          <div class="detail-block">
-            <div class="detail-label">检索趋势（近 30 天）</div>
-            <OpsTrendChart
-              v-if="trendLabels.length"
-              title=""
-              :labels="trendLabels"
-              :series="trendSeries"
-              :height="180"
-            />
-            <div v-else class="detail-empty">暂无检索数据</div>
-          </div>
-          <div class="detail-block">
-            <div class="detail-label">资产账本</div>
-            <div v-if="overview" class="ledger">
-              <span>生效 {{ overview.documents.active ?? 0 }}</span>
-              <span>草稿 {{ overview.documents.draft ?? 0 }}</span>
-              <span>被替代 {{ overview.documents.superseded ?? 0 }}</span>
-              <span>归档 {{ overview.documents.archived ?? 0 }}</span>
-              <span>解析失败 {{ overview.failed_documents.count }}</span>
-            </div>
-          </div>
-          <div class="detail-block">
-            <div class="detail-label">下钻</div>
-            <div class="drill-links">
-              <router-link :to="`/home/spaces/${spaceId}/ops/gaps`">搜索洞察与归因</router-link>
-              <router-link :to="`/home/spaces/${spaceId}/ops/queue`">建议队列</router-link>
-              <router-link :to="`/home/spaces/${spaceId}/ops/health`">资产健康</router-link>
-            </div>
-          </div>
-        </div>
-      </el-collapse-item>
-    </el-collapse>
 
     <!-- 忽略原因选择：判例是自动分诊的训练燃料 -->
     <el-dialog v-model="ignoreDialogVisible" title="忽略这条待办" width="420px" append-to-body>
@@ -164,10 +144,12 @@
 
 <script setup lang="ts">
 /**
- * 运营收件箱（知识运营区默认子页）：冷启动横幅 + 结论行 + 待办流 + 折叠明细。
+ * 运营收件箱（知识运营区默认子页）：KPI 结论行 + 双栏（左待办流/右证据栏）。
  *
  * 待办来自统一端点（三源聚合/忽略过滤/影响度排序全部后端化）；忽略需选
  * 原因（状态表持久 + 账本留痕，跨会话/跨用户可见），撤销删行恢复可见。
+ * 域内导航已上移 DomainSubnav ops 域页签，本页不再自带模块条；处置成功
+ * 后同步 opsNav store 使二级导航徽标即时更新。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -176,9 +158,9 @@ import { Refresh } from '@element-plus/icons-vue'
 import OpsTodoCard, { type TodoAction } from '@/components/knowledge/ops/OpsTodoCard.vue'
 import OpsTrendChart from '@/components/knowledge/ops/OpsTrendChart.vue'
 import { spaceStatsApi, documentApi } from '@/api/knowledge'
+import { useOpsNavStore } from '@/stores/opsNav'
 import type {
   IgnoredTodoItem,
-  KbOpsBadgeCounts,
   KbOpsHealthReport,
   KbOpsOverview,
   KbOpsTrends,
@@ -191,6 +173,7 @@ type IgnoreReason = 'one_shot' | 'non_kb' | 'false_positive'
 
 const route = useRoute()
 const router = useRouter()
+const opsNavStore = useOpsNavStore()
 
 const spaceId = computed(() => parseInt(String(route.params.id), 10))
 
@@ -200,75 +183,9 @@ const overview = ref<KbOpsOverview | null>(null)
 const trends = ref<KbOpsTrends | null>(null)
 const todoList = ref<OpsTodoList | null>(null)
 const onboarding = ref<OpsOnboarding | null>(null)
-const badges = ref<KbOpsBadgeCounts | null>(null)
-const eventTotal = ref<number | null>(null)
 const busyKey = ref<string | null>(null)
-const openedPanels = ref<string[]>([])
 const ignoreDialogVisible = ref(false)
 const ignoreTarget = ref<OpsTodoItem | null>(null)
-
-/** 五模块条：平台骨架直接展开在主页（导航+计数，处置即本页） */
-const modules = computed(() => {
-  const base = `/home/spaces/${spaceId.value}/ops`
-  const h = health.value
-  const b = badges.value
-  const qcTotal = b ? b.due_reviews + b.open_suggestions + b.failed_documents : null
-  const harvest = h
-    ? (h.weekly.gap_converted ?? 0) + (h.weekly.review_confirmed ?? 0) + (h.weekly.todo_ignored ?? 0)
-    : null
-  return [
-    {
-      key: 'board',
-      name: '看板',
-      color: 'var(--color-primary)',
-      count: h ? (h.score !== null ? Math.round(h.score) : null) : null,
-      to: `${base}/health`,
-      hint: '统计监控：健康分与趋势',
-      here: false,
-      bad: false,
-    },
-    {
-      key: 'qc',
-      name: '质检',
-      color: 'var(--color-warning)',
-      count: qcTotal,
-      to: `${base}/queue`,
-      hint: '内容诊断：缺口/复审/建议/解析失败',
-      here: false,
-      bad: (qcTotal ?? 0) > 0,
-    },
-    {
-      key: 'dispose',
-      name: '处置',
-      color: 'var(--color-danger)',
-      count: todoList.value?.total ?? null,
-      to: `${base}`,
-      hint: '待办行动：本页处置',
-      here: true,
-      bad: (todoList.value?.total ?? 0) > 0,
-    },
-    {
-      key: 'verify',
-      name: '验证',
-      color: 'var(--color-success)',
-      count: harvest,
-      to: undefined,
-      hint: '效果闭环：本周战果（干预回看随下批次接入）',
-      here: false,
-      bad: false,
-    },
-    {
-      key: 'ledger',
-      name: '账本',
-      color: 'var(--color-text-muted)',
-      count: eventTotal.value,
-      to: undefined,
-      hint: '事件底座：累计事件数（口径唯一）',
-      here: false,
-      bad: false,
-    },
-  ]
-})
 
 /** 各类型待办的内联动作（按钮是交互层，数据/排序/过滤归后端） */
 const KIND_ACTIONS: Record<OpsTodoItem['kind'], TodoAction[]> = {
@@ -297,7 +214,13 @@ const uiTodos = computed(() =>
 const todoCount = computed(() => uiTodos.value.length)
 const ignoredTodos = computed<IgnoredTodoItem[]>(() => todoList.value?.ignored ?? [])
 
+/** 环比变化小于 ±0.1 视为持平——灰色 ± 前缀，避免「绿色上升箭头表达零变化」的语义矛盾 */
+const isFlatDelta = computed(() => health.value?.delta !== null && Math.abs(health.value?.delta ?? 0) < 0.1)
+
 const trendLabels = computed(() => (trends.value?.series ?? []).map((s) => s.date.slice(5)))
+const trendSubtitle = computed(() =>
+  trendLabels.value.length ? `数据自 ${trendLabels.value[0]} 起` : '',
+)
 const trendSeries = computed(() => [
   { name: '检索量', data: (trends.value?.series ?? []).map((s) => s.query_total), area: true },
   {
@@ -335,22 +258,18 @@ const REASON_LABELS: Record<string, string> = {
 async function loadAll() {
   loading.value = true
   const sid = spaceId.value
-  const [healthR, overviewR, trendsR, todosR, onbR, badgeR, eventsR] = await Promise.allSettled([
+  const [healthR, overviewR, trendsR, todosR, onbR] = await Promise.allSettled([
     spaceStatsApi.getHealthReport(sid),
     spaceStatsApi.getOpsOverview(sid),
     spaceStatsApi.getTrends(sid, { days: 30 }),
     spaceStatsApi.getOpsTodos(sid),
     spaceStatsApi.getOnboarding(sid),
-    spaceStatsApi.getBadgeCounts(sid),
-    spaceStatsApi.getEvents(sid, { limit: 1 }),
   ])
   if (healthR.status === 'fulfilled') health.value = healthR.value
   if (overviewR.status === 'fulfilled') overview.value = overviewR.value
   if (trendsR.status === 'fulfilled') trends.value = trendsR.value
   if (todosR.status === 'fulfilled') todoList.value = todosR.value
   if (onbR.status === 'fulfilled') onboarding.value = onbR.value
-  if (badgeR.status === 'fulfilled') badges.value = badgeR.value
-  if (eventsR.status === 'fulfilled') eventTotal.value = eventsR.value.total ?? null
   loading.value = false
 }
 
@@ -363,6 +282,8 @@ async function reloadTodos() {
   ])
   if (todosR.status === 'fulfilled') todoList.value = todosR.value
   if (onbR.status === 'fulfilled') onboarding.value = onbR.value
+  // 二级导航徽标与页内计数同源同步
+  opsNavStore.refresh(sid)
 }
 
 /** 收件箱动作分发 */
@@ -382,6 +303,7 @@ async function handleAction(todo: OpsTodoItem, action: string) {
       await documentApi.confirmDocumentReview(sid, kbId, documentId)
       ElMessage.success('已确认复审，到期日已顺延')
       await loadAll()
+      opsNavStore.refresh(sid)
     } catch {
       ElMessage.error('确认失败')
     } finally {
@@ -398,6 +320,7 @@ async function handleAction(todo: OpsTodoItem, action: string) {
       await documentApi.transitionDocumentLifecycle(sid, kbId, documentId, 'archive')
       ElMessage.success('已归档（退出检索召回）')
       await loadAll()
+      opsNavStore.refresh(sid)
     } catch {
       ElMessage.error('归档失败')
     } finally {
@@ -472,171 +395,36 @@ onMounted(() => {
   gap: var(--space-4);
 }
 
-/* ⓪ 五模块条：一行五段（色点+名+计数），兼作运营区导航 */
-.module-bar {
+/* ① 结论行：白卡一行，注线式数字格（与资产健康页生命周期格同语言） */
+.conclusion-row {
   display: flex;
   align-items: stretch;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
   background: var(--color-bg-card);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  overflow-x: auto;
 }
 
-.mod {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  text-decoration: none;
-  border-left: 1px solid var(--color-border-light);
-  flex: 1;
-  min-width: fit-content;
+.score-block {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  justify-content: center;
+  padding-right: var(--space-4);
+}
+
+.metric-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
   white-space: nowrap;
 }
 
-.mod:first-child {
-  border-left: none;
-}
-
-a.mod {
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-a.mod:hover {
-  background: var(--color-bg-hover);
-}
-
-.mod.is-here {
-  box-shadow: inset 0 -2px 0 var(--color-primary);
-}
-
-.mod.is-flat {
-  color: inherit;
-  cursor: default;
-}
-
-.mod-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.mod-name {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-}
-
-.mod-count {
-  font-size: var(--text-md);
-  font-weight: var(--weight-bold);
-  color: var(--color-text);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
-}
-
-.mod-count.num-bad {
-  color: var(--color-danger);
-}
-
-/* ⓪ 冷启动横幅 */
-.onboarding-banner {
-  padding: var(--space-3) var(--space-4);
-  background: var(--color-warning-subtle);
-  border: 1px solid var(--color-warning);
-  border-radius: var(--radius-lg);
-}
-
-.onboarding-banner.stage-collecting {
-  background: var(--color-info-subtle);
-  border-color: var(--color-border);
-}
-
-.ob-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-
-.ob-title {
-  font-size: var(--text-md);
-  font-weight: var(--weight-semibold);
-  color: var(--color-warning);
-}
-
-.stage-collecting .ob-title {
-  color: var(--color-text-secondary);
-}
-
-.ob-next {
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-}
-
-.ob-checks {
-  margin-top: var(--space-2);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.ob-check {
+.score-line {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
-  font-size: var(--text-sm);
-  flex-wrap: wrap;
-}
-
-.ob-check.ok {
-  color: var(--color-text-faint);
-}
-
-.ob-check:not(.ok) {
-  color: var(--color-text);
-}
-
-.ob-check-dot {
-  font-size: var(--text-xs);
-  color: var(--color-success);
-}
-
-.ob-check:not(.ok) .ob-check-dot {
-  color: var(--color-text-faint);
-}
-
-.ob-check-label {
-  font-weight: var(--weight-medium);
-  min-width: 4em;
-}
-
-.ob-check-detail {
-  color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.ob-check-hint {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-}
-
-/* ① 结论行：一行，非卡片墙 */
-.conclusion-line {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  padding: var(--space-3) var(--space-4);
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-
-.refresh-btn {
-  flex-shrink: 0;
 }
 
 .score-value {
@@ -658,6 +446,11 @@ a.mod:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.score-delta.flat {
+  color: var(--color-text-faint);
+  font-weight: var(--weight-normal);
+}
+
 .score-delta.up {
   color: var(--color-success);
 }
@@ -666,37 +459,79 @@ a.mod:hover {
   color: var(--color-danger);
 }
 
-.score-subs {
-  display: inline-flex;
-  gap: var(--space-3);
+/* 子分注线格：竖发丝线分隔，数字自带上色 */
+.conclusion-subs {
+  display: flex;
+  align-items: stretch;
+}
+
+.metric-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: center;
+  padding: 2px var(--space-4);
+  min-width: 64px;
+}
+
+.metric-block + .metric-block,
+.conclusion-subs + .metric-block {
+  border-left: 1px solid var(--color-border-light);
+}
+
+.metric-num {
+  font-size: 20px;
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text);
+  line-height: 1.1;
+}
+
+.metric-num.low {
+  color: var(--color-warning);
+}
+
+.metric-none {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-normal);
+  color: var(--color-text-faint);
+  line-height: 1.6;
+}
+
+.metric-text {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cold-hint {
+  align-self: center;
   font-size: var(--text-sm);
   color: var(--color-text-muted);
 }
 
-.score-subs b {
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--weight-semibold);
+.refresh-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  align-self: center;
 }
 
-.sub-ok {
-  color: var(--color-text);
+/* ② 双栏：左工作面自适应 + 右证据栏固定宽 */
+.ops-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--space-4);
+  align-items: start;
 }
 
-.sub-low {
-  color: var(--color-warning);
+.inbox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
-.sub-none {
-  color: var(--color-text-faint);
-  font-weight: var(--weight-normal);
-}
-
-.score-weekly {
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-}
-
-/* ② 待办流 */
 .inbox-head {
   display: flex;
   justify-content: space-between;
@@ -704,9 +539,10 @@ a.mod:hover {
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
   color: var(--color-text);
+  padding-bottom: var(--space-1);
 }
 
-.inbox-empty {
+.inbox-sort {
   font-size: var(--text-sm);
   font-weight: var(--weight-normal);
   color: var(--color-text-faint);
@@ -728,9 +564,126 @@ a.mod:hover {
   border-radius: var(--radius-lg);
 }
 
+/* 右侧证据栏 */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.side-card {
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3) var(--space-4);
+}
+
+.side-title {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-2);
+}
+
+/* 冷启动卡（右栏收窄版）：中性卡面，警示只上标题色 */
+.onboarding {
+  border-left: 3px solid var(--color-warning);
+}
+
+.ob-title {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--color-warning);
+}
+
+.stage-collecting .ob-title {
+  color: var(--color-text-secondary);
+}
+
+.ob-next {
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.ob-checks {
+  margin-top: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.ob-check {
+  /* 悬挂缩进：✓/○ 绝对定位，长值换行后与首行文字对齐（不顶到卡片左缘） */
+  position: relative;
+  padding-left: 14px;
+  font-size: var(--text-xs);
+}
+
+.ob-check.ok {
+  color: var(--color-text-faint);
+}
+
+.ob-check:not(.ok) {
+  color: var(--color-text);
+}
+
+.ob-check-dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-size: var(--text-xs);
+  color: var(--color-success);
+}
+
+.ob-check:not(.ok) .ob-check-dot {
+  color: var(--color-text-faint);
+}
+
+.ob-check-label {
+  font-weight: var(--weight-medium);
+  min-width: 4em;
+}
+
+.ob-check-detail {
+  color: var(--color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 资产账本：label/value 行 */
+.ledger {
+  display: flex;
+  flex-direction: column;
+}
+
+.ledger-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-border-light);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.ledger-row:last-child {
+  border-bottom: none;
+}
+
+.ledger-row b {
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
+  color: var(--color-text);
+}
+
+.ledger-bad b {
+  color: var(--color-danger);
+}
+
 /* 忽略区 */
 .ignored-box {
-  margin-top: var(--space-3);
+  margin-top: var(--space-2);
   padding: var(--space-2) var(--space-4);
   background: var(--color-bg-card);
   border: 1px dashed var(--color-border);
@@ -774,71 +727,6 @@ a.mod:hover {
   flex-shrink: 0;
 }
 
-/* ③ 折叠明细 */
-.detail-collapse {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-card);
-}
-
-.detail-collapse :deep(.el-collapse-item__header) {
-  padding: 0 var(--space-4);
-  background: transparent;
-  border: none;
-}
-
-.detail-collapse :deep(.el-collapse-item__wrap) {
-  background: transparent;
-  border: none;
-}
-
-.detail-collapse :deep(.el-collapse-item__content) {
-  padding: var(--space-2) var(--space-4) var(--space-4);
-}
-
-.detail-grid {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
-  gap: var(--space-4);
-}
-
-.detail-label {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  margin-bottom: var(--space-2);
-}
-
-.detail-empty {
-  font-size: var(--text-sm);
-  color: var(--color-text-faint);
-  padding: var(--space-4) 0;
-}
-
-.ledger {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.drill-links {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.drill-links a {
-  font-size: var(--text-sm);
-  color: var(--color-primary);
-  text-decoration: none;
-}
-
-.drill-links a:hover {
-  text-decoration: underline;
-}
-
 /* 忽略原因弹窗 */
 .ignore-dialog-body {
   display: flex;
@@ -870,9 +758,14 @@ a.mod:hover {
   color: var(--color-text-faint);
 }
 
-@media (max-width: 900px) {
-  .detail-grid {
+@media (max-width: 1000px) {
+  .ops-columns {
     grid-template-columns: 1fr;
+  }
+
+  .conclusion-subs {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
   }
 }
 </style>

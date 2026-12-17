@@ -24,7 +24,8 @@
 
     <!-- 运营分层：空间管理员/平台 admin 可见（URL 直达同样拦截为占位页） -->
     <template v-if="canSeeOps">
-      <router-view />
+      <!-- :key 含空间 ID：切换运营范围时子页重挂载，按新空间重拉 -->
+      <router-view :key="spaceId" />
     </template>
     <EmptyState
       v-else-if="roleLoaded"
@@ -40,27 +41,34 @@
  *
  * 运营范围 = 空间级口径（与后端一致）：切换即 replace 路由，壳层 router-view
  * :key 含 params.id，子页重挂载按新空间重拉。收件箱式一页（2026-11-16 用户
- * 拍板）：默认子路由是收件箱（结论行+待办流+折叠明细）；gaps/queue/health
- * 为下钻子路由，从收件箱进入。opsRefreshBadges 保留 provide（下钻页处置
- * 动作后的同步钩子）——收件箱自持数据，此处为轻量空钩子。
+ * 拍板）：默认子路由是收件箱；gaps/queue/health 为下钻子路由，域内导航走
+ * DomainSubnav ops 域页签。opsRefreshBadges 提供给下钻页——处置动作后同步
+ * 二级导航徽标计数（opsNav store）。
  */
-import { computed, onMounted, provide, ref } from 'vue'
+import { computed, onMounted, provide, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { usePermissionStore } from '@/stores/permission'
 import { useSpaceStore } from '@/stores/space'
+import { useOpsNavStore } from '@/stores/opsNav'
 import { useMySpaceRole } from '@/composables/useMySpaceRole'
 
 const route = useRoute()
 const router = useRouter()
 const permStore = usePermissionStore()
 const spaceStore = useSpaceStore()
+const opsNavStore = useOpsNavStore()
 
 const spaceId = computed(() => parseInt(String(route.params.id), 10))
 
 // ===== 运营范围：空间级选择（路由为唯一事实源，切换即 replace） =====
 const scopeSpaceId = ref<number | null>(spaceId.value || null)
+
+// 路由携带的空间变化（浏览器前进/后退）时同步选择器显示
+watch(spaceId, (sid) => {
+  if (sid > 0) scopeSpaceId.value = sid
+})
 
 function handleScopeSpaceChange(sid: number) {
   if (!sid) return
@@ -70,8 +78,10 @@ function handleScopeSpaceChange(sid: number) {
 const { isSpaceAdmin, loaded: roleLoaded } = useMySpaceRole(spaceId)
 const canSeeOps = computed(() => permStore.isAdmin || isSpaceAdmin.value)
 
-// 下钻页处置后回调（收件箱数据自持，刷新由其自身 loadAll 承担）
-provide('opsRefreshBadges', () => {})
+// 下钻页处置后回调：同步二级导航徽标（收件箱页自持数据并自行刷新）
+provide('opsRefreshBadges', () => {
+  opsNavStore.refresh(spaceId.value)
+})
 
 onMounted(() => {
   if (!spaceStore.spaces.length) void spaceStore.fetchSpaces().catch(() => {})
@@ -80,12 +90,12 @@ onMounted(() => {
 
 <style scoped>
 .space-ops {
-  max-width: var(--container-width-lg, 1120px);
+  max-width: var(--container-width-lg);
   margin: 0 auto;
-  padding: var(--space-6, 24px);
+  padding: var(--space-6, 24px) var(--space-8, 32px);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-4, 16px);
   min-width: 0;
 }
 

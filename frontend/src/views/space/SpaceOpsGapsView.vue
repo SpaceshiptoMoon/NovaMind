@@ -24,109 +24,114 @@
       />
     </div>
 
-    <!-- 归因分布 -->
-    <div class="attr-row">
-      <span class="attr-label">归因分布</span>
-      <span
-        v-for="chip in attributionChips"
-        :key="chip.key"
-        class="attr-chip"
-        :class="{ 'attr-chip--bad': chip.key === 'content_gap' && chip.count > 0 }"
-      >
-        {{ chip.label }} <b>{{ chip.count }}</b>
-      </span>
-      <span v-if="!attributionChips.length" class="attr-empty">近 7 天无失败问答</span>
-    </div>
-
-    <!-- 缺口清单 -->
-    <div class="ops-panel">
-      <div class="panel-head">
-        <div class="panel-head-text">
-          <div class="panel-title">内容缺口清单</div>
-          <p class="panel-desc">
-            失败问答按问题聚类（频次降序）。补充文档后用「转测试集」生成命中验证用例
-          </p>
-        </div>
-        <div class="panel-actions">
-          <el-button size="small" :disabled="!gapItems.length" @click="exportGapsCsv"
-            >导出 CSV</el-button
-          >
-          <el-button
-            size="small"
-            type="primary"
-            plain
-            :disabled="!gapItems.length"
-            @click="openConvertDialog"
-          >
-            转测试集
-          </el-button>
-        </div>
-      </div>
-      <el-table :data="gapItems" empty-text="近 7 天没有内容缺口">
-        <el-table-column label="用户问题" min-width="280">
-          <template #default="{ row }">
-            <span class="gap-query" :title="row.query">{{ row.query }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="提问次数" width="100" align="center">
-          <template #default="{ row }">
-            <el-tag type="danger" size="small" effect="plain">×{{ row.hit_count }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="最近提问" width="120">
-          <template #default="{ row }">{{ shortDate(row.last_seen) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="130" fixed="right">
-          <template #default="{ row }">
-            <el-tooltip content="去知识库补文档（问题原文已复制）" placement="top">
-              <el-button size="small" text type="primary" @click="copyQuery(row.query)">
-                补文档
-              </el-button>
-            </el-tooltip>
-          </template>
-        </el-table-column>
-      </el-table>
-    </div>
-
-    <!-- 零命中 Top + 低分明细 -->
-    <div class="two-col">
+    <!-- 主区双栏：左缺口清单（工作面）+ 右归因与明细证据 -->
+    <div class="gaps-columns">
+      <!-- 缺口清单 -->
       <div class="ops-panel">
-        <div class="panel-title">零命中问题 Top {{ zeroHitQueries.length }}</div>
-        <p class="panel-desc">按原始问题精确聚合计数（未归一化）</p>
-        <el-empty v-if="!zeroHitQueries.length" description="暂无零命中记录" :image-size="64" />
-        <div v-else class="scroll-list">
-          <div v-for="(q, i) in zeroHitQueries" :key="i" class="mini-item">
-            <span class="mini-name" :title="q.query">{{ q.query }}</span>
-            <span class="mini-meta">
-              <em class="hit-badge">×{{ q.hit_count }}</em>
-              {{ shortDate(q.last_seen) }}
-            </span>
+        <div class="panel-head">
+          <div class="panel-head-text">
+            <div class="panel-title">内容缺口清单</div>
+            <p class="panel-desc">
+              失败问答按问题聚类（频次降序）。补充文档后用「转测试集」生成命中验证用例
+            </p>
+          </div>
+          <div class="panel-actions">
+            <el-button size="small" :disabled="!gapItems.length" @click="exportGapsCsv"
+              >导出 CSV</el-button
+            >
+            <el-button
+              size="small"
+              type="primary"
+              :disabled="!gapItems.length"
+              @click="openConvertDialog"
+            >
+              转测试集
+            </el-button>
           </div>
         </div>
+        <el-table :data="gapItems" empty-text="近 7 天没有内容缺口">
+          <el-table-column label="用户问题" min-width="240">
+            <template #default="{ row }">
+              <span class="gap-query" :title="row.query">{{ row.query }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="提问次数" width="90" align="center">
+            <template #default="{ row }">
+              <el-tag type="danger" size="small" effect="plain">×{{ row.hit_count }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="最近提问" width="110">
+            <template #default="{ row }">{{ shortDate(row.last_seen) }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="100" fixed="right">
+            <template #default="{ row }">
+              <el-tooltip content="去知识库补文档（问题原文已复制）" placement="top">
+                <el-button size="small" text type="primary" @click="copyQuery(row.query)">
+                  补文档
+                </el-button>
+              </el-tooltip>
+            </template>
+          </el-table-column>
+        </el-table>
       </div>
-      <div class="ops-panel">
-        <div class="panel-title">点踩 / 低分回答</div>
-        <el-empty
-          v-if="!lowScoreMessages.length"
-          description="暂无点踩或低分回答"
-          :image-size="64"
-        />
-        <div v-else class="scroll-list">
-          <!-- 会话本体已随工作台剥离，条目仅展示摘要（跳转入口已移除） -->
-          <div v-for="m in lowScoreMessages" :key="m.message_id" class="mini-item">
-            <span class="mini-snippet">{{ m.answer_snippet }}</span>
-            <span class="mini-meta">
-              <el-tag v-if="m.rating === 'down'" type="danger" size="small" effect="plain"
-                >点踩</el-tag
-              >
-              <el-tag v-else type="warning" size="small" effect="plain">
-                低分 {{ formatScore(m.max_score) }}
-              </el-tag>
-              {{ shortDate(m.created_at) }}
-            </span>
+
+      <!-- 右证据栏：归因分布 + 零命中 + 低分 -->
+      <aside class="side">
+        <div class="ops-panel side-card">
+          <div class="side-title">归因分布</div>
+          <div v-if="attributionChips.length" class="attr-list">
+            <div
+              v-for="chip in attributionChips"
+              :key="chip.key"
+              class="attr-row"
+              :class="{ 'attr-row--bad': chip.key === 'content_gap' && chip.count > 0 }"
+            >
+              <span>{{ chip.label }}</span>
+              <b>{{ chip.count }}</b>
+            </div>
+          </div>
+          <div v-else class="side-empty">近 7 天无失败问答</div>
+        </div>
+
+        <div class="ops-panel side-card">
+          <div class="side-title">零命中问题 Top {{ zeroHitQueries.length }}</div>
+          <p class="side-desc">按原始问题精确聚合计数（未归一化）</p>
+          <el-empty v-if="!zeroHitQueries.length" description="暂无零命中记录" :image-size="48" />
+          <div v-else class="scroll-list">
+            <div v-for="(q, i) in zeroHitQueries" :key="i" class="mini-item">
+              <span class="mini-name" :title="q.query">{{ q.query }}</span>
+              <span class="mini-meta">
+                <em class="hit-badge">×{{ q.hit_count }}</em>
+                {{ shortDate(q.last_seen) }}
+              </span>
+            </div>
           </div>
         </div>
-      </div>
+
+        <div class="ops-panel side-card">
+          <div class="side-title">点踩 / 低分回答</div>
+          <el-empty
+            v-if="!lowScoreMessages.length"
+            description="暂无点踩或低分回答"
+            :image-size="48"
+          />
+          <div v-else class="scroll-list">
+            <!-- 会话本体已随工作台剥离，条目仅展示摘要（跳转入口已移除） -->
+            <div v-for="m in lowScoreMessages" :key="m.message_id" class="mini-item">
+              <span class="mini-snippet">{{ m.answer_snippet }}</span>
+              <span class="mini-meta">
+                <el-tag v-if="m.rating === 'down'" type="danger" size="small" effect="plain"
+                  >点踩</el-tag
+                >
+                <el-tag v-else type="warning" size="small" effect="plain">
+                  低分 {{ formatScore(m.max_score) }}
+                </el-tag>
+                {{ shortDate(m.created_at) }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </aside>
     </div>
 
     <!-- 检索事件账本 -->
@@ -276,6 +281,11 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   query_reformulate: '提问改写',
   citation_click: '引用点击',
   attribution: '归因',
+  // 账本登记动作类（LEDGER_REGISTERED_ACTIONS）——未映射的类型会以英文枚举裸显并被列宽截断
+  gap_converted: '缺口转化',
+  review_confirmed: '复审确认',
+  todo_ignored: '待办忽略',
+  todo_unignored: '撤销忽略',
 }
 
 const ATTR_LABELS: Record<string, string> = {
@@ -496,41 +506,70 @@ watch(convertKbId, (kbId) => {
   gap: 12px;
 }
 
-.attr-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+/* 主区双栏：左缺口清单自适应 + 右证据栏固定宽 */
+.gaps-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
 }
 
-.attr-label {
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.side-card {
+  padding: var(--space-3) var(--space-4);
+}
+
+.side-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--color-text-secondary);
+  color: var(--color-text-muted);
+  margin-bottom: 8px;
 }
 
-.attr-chip {
+.side-desc {
+  margin: -4px 0 8px;
+  font-size: 11px;
+  color: var(--color-text-faint);
+}
+
+.side-empty {
   font-size: 12px;
-  color: var(--color-text-secondary);
-  background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  padding: 3px 10px;
+  color: var(--color-text-faint);
 }
 
-.attr-chip b {
+/* 归因分布：label/value 行（content_gap 计数红显，红只上数字） */
+.attr-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.attr-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-border-light);
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.attr-row:last-child {
+  border-bottom: none;
+}
+
+.attr-row b {
   color: var(--color-text);
   font-variant-numeric: tabular-nums;
 }
 
-/* 归因分布里只有 content_gap 计数上红字，芯片边框保持发丝线（红不上结构） */
-.attr-chip--bad b {
+.attr-row--bad b {
   color: var(--color-danger);
-}
-
-.attr-empty {
-  font-size: 12px;
-  color: var(--color-text-faint);
 }
 
 .ops-panel {
@@ -582,17 +621,11 @@ watch(convertKbId, (kbId) => {
   display: block;
 }
 
-.two-col {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-
 .scroll-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 300px;
+  max-height: 240px;
   overflow: auto;
 }
 
@@ -710,12 +743,12 @@ watch(convertKbId, (kbId) => {
   line-height: 1.6;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1000px) {
   .kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .two-col {
+  .gaps-columns {
     grid-template-columns: 1fr;
   }
 }
