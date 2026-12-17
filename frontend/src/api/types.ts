@@ -1190,7 +1190,7 @@ export interface KbOpsHealthReport {
   score: number | null
   prev_score: number | null
   delta: number | null
-  subs: Record<'retrieval' | 'freshness' | 'feedback' | 'order', KbOpsHealthSub>
+  subs: Record<'retrieval' | 'freshness' | 'feedback' | 'order' | 'integrity', KbOpsHealthSub>
   weekly: {
     gap_converted?: number
     review_confirmed?: number

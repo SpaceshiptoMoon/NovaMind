@@ -1,12 +1,15 @@
 """知识库健康报告服务：体检报告首页的「结论」数据面。
 
-健康分四维（透明规则，前端可点开构成——黑盒分数没人信任）：
+健康分五维（透明规则，前端可点开构成——黑盒分数没人信任）：
 - retrieval 检索健康 = 1 − 窗口零命中率（query 事件聚合）；
 - freshness 内容新鲜 = active 文档中 updated_at 距今 < 90 天的占比；
 - feedback 反馈质量 = 1 − 窗口低分检索占比（max_score < 低分阈值，
   与归因 worker 的 low_score 阈值同源 0.35）；
-- order 资产秩序 = active 文档中「有 owner 且复审未过期（或未排期）」占比。
-综合分 = 四维等权平均 ×100（无数据的维度剔除出平均——冷启动不硬造分数）。
+- order 资产秩序 = active 文档中「有 owner 且复审未过期（或未排期）」占比；
+- integrity 健全度 = 1 − 解析失败文档占 active 比重（只罚不奖：无失败
+  时不参与平均——满分语义不再与「存在未处理事故」并存）。
+综合分 = 有数据维度等权平均 ×100（无数据的维度剔除出平均——冷启动
+不硬造分数）。
 
 本周战果：飞轮动作事件（gap_converted/review_confirmed/todo_ignored，
 近 7 天计数）+ 零命中率环比变化。动作事件是运营区收件箱处置时落账的，
@@ -99,6 +102,20 @@ class HealthReportService:
             "order": _sub(order, order, "有 owner 且复审未过期的 active 文档占比"),
         }
         # 新鲜/秩序为静态快照（无时序），prev 同值——报告页对这两维不显示 delta
+
+        # 健全度（只罚不奖）：无解析失败 → None 不参与平均（满分不再与
+        # 「存在未处理事故」并存）；有失败按占 active 比重倒扣。查询失败
+        # 跳过置 None（与模块「告警跳过」失败方向一致）。
+        integrity_score = None
+        try:
+            failed = await overview_repo.failed_documents(space_id)
+            failed_count = failed.get("count") or 0
+            active_total = doc_stats["active_total"] or 0
+            if failed_count > 0 and active_total > 0:
+                integrity_score = max(0.0, 1 - failed_count / active_total)
+        except Exception as e:
+            logger.warning("健全度子分聚合失败（跳过）", space_id=space_id, error=str(e))
+        subs["integrity"] = _sub(integrity_score, integrity_score, "解析失败文档占 active 比重倒扣（只罚不奖）")
 
         score = _weighted(subs)
         prev_score = _weighted(

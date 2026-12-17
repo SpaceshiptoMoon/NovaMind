@@ -396,3 +396,52 @@ def test_health_report_retrieval_and_weekly():
     assert weekly["review_confirmed"] == 1
     # 上期窗口无事件 → prev 零命中率为 None，本周不写 delta 键（诚实降级）
     assert "zero_hit_delta_pt" not in weekly
+
+
+# ========== 健全度（解析失败只罚不奖） ==========
+
+
+def test_health_report_integrity_penalty_only_when_failed():
+    """有解析失败 → integrity 子分按占 active 比重倒扣并拉低综合分；
+    无解析失败 → integrity 为 None 不参与平均（满分语义不与事故并存）。"""
+    from novamind.features.knowledge_space.models.document import Document
+    from novamind.features.knowledge_space.models.document_task import (
+        DocumentTask,
+        TaskStatus,
+    )
+    from novamind.features.knowledge_ops.services.health_report_service import (
+        HealthReportService,
+    )
+
+    async def run(failed: bool):
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        tables = [KbEvent.__table__, Document.__table__, DocumentTask.__table__]
+        async with engine.begin() as conn:
+            await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=tables))
+        maker = async_sessionmaker(engine, expire_on_commit=False)
+        async with maker() as session:
+            session.add_all([
+                Document(id=1, space_id=1, kb_id=1, uploader_id=1, filename="a.md",
+                         file_type="md", file_size=10, file_hash="h1",
+                         lifecycle_status="active"),
+                Document(id=2, space_id=1, kb_id=1, uploader_id=1, filename="b.md",
+                         file_type="md", file_size=10, file_hash="h2",
+                         lifecycle_status="active"),
+            ])
+            if failed:
+                session.add(DocumentTask(
+                    id=1, batch_id=1, document_id=1, kb_id=1, space_id=1,
+                    status=TaskStatus.FAILED, process_mode=1,
+                    error_message="解析失败测试",
+                ))
+            await session.commit()
+            report = await HealthReportService(session).get_health_report(1)
+        await engine.dispose()
+        return report
+
+    with_failed = _run(run(True))
+    assert with_failed["subs"]["integrity"]["score"] == 0.5  # 1 − 1/2 active
+    assert with_failed["score"] < 100  # 满分不再与未处理事故并存
+
+    without_failed = _run(run(False))
+    assert without_failed["subs"]["integrity"]["score"] is None  # 只罚不奖：不参与平均
