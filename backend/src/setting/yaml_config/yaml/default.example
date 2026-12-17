@@ -64,6 +64,13 @@ elasticsearch:
   index_prefix: kb
   default_embedding_dim: 1024
   analyzer: standard
+  # CJK 单字噪声地板（standard 分词把中文拆单字，BM25 OR 语义下单字噪声即可召回，
+  # kNN 对任意 query 恒返回 k 近邻）。默认关闭（null）保持存量召回语义；
+  # 取值须按部署 embedding 实测分布标定：knn_min_similarity 为 ES knn similarity
+  # （cosine 映射分制，随机不相关通常 ~0.5，建议 0.6-0.65 起试）；
+  # bm25_min_should_match 如 "2<60%"（>2 词元要求 60% 命中，滤单字噪声不伤短查询）
+  knn_min_similarity: null
+  bm25_min_should_match: null
 
 vector_db:
   type: elasticsearch

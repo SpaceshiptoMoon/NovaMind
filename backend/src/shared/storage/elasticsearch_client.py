@@ -44,6 +44,8 @@ class ElasticsearchClient:
         ca_certs: str | None = None,
         default_embedding_dim: int = 1024,
         default_analyzer: str = "standard",
+        knn_min_similarity: float | None = None,
+        bm25_min_should_match: str | None = None,
         index_schema: IndexSchema | None = None,
     ):
         """归一 host 协议（按 use_ssl 强制 http/https 前缀一致）并构建带超时与重试的 AsyncElasticsearch 客户端。"""
@@ -51,6 +53,9 @@ class ElasticsearchClient:
         self.ca_certs = ca_certs
         self.default_embedding_dim = default_embedding_dim
         self.default_analyzer = default_analyzer
+        # CJK 单字噪声地板旋钮（None=不过滤，语义见 ElasticsearchConfig 注释）
+        self.knn_min_similarity = knn_min_similarity
+        self.bm25_min_should_match = bm25_min_should_match
         # 索引命名/mapping/字段名经 schema 注入；默认实现逐字复刻旧版行为
         self._schema: IndexSchema = index_schema or DefaultIndexSchema()
 
@@ -602,6 +607,10 @@ class ElasticsearchClient:
                 "k": top_k,
                 "num_candidates": top_k * 3,
             }
+            # 绝对相似度地板：kNN 对任意 query 恒返回 k 近邻，不设地板时
+            # 零相关 query 也会有结果（噪声进入 RRF 融合）
+            if self.knn_min_similarity is not None:
+                knn_query["similarity"] = self.knn_min_similarity
             if filters:
                 knn_query["filter"] = {"bool": {"filter": filters}}
 
@@ -675,7 +684,11 @@ class ElasticsearchClient:
         filters = self._build_kb_filter(kb_id, doc_tags=doc_tags)
         safe_query = self._escape_query(query)
 
-        search_query = {"match": {self._schema.field_names.content: safe_query}}
+        match_clause: dict[str, Any] = {"query": safe_query}
+        # minimum_should_match：滤 BM25 OR 语义的单字噪声命中（None=ES 默认 1）
+        if self.bm25_min_should_match:
+            match_clause["minimum_should_match"] = self.bm25_min_should_match
+        search_query = {"match": {self._schema.field_names.content: match_clause}}
         body = {"query": {"bool": {"must": [search_query], "filter": filters}}} if filters else {"query": search_query}
         return await self._execute_search(index_name, body, "全文搜索", top_k)
 

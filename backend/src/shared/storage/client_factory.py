@@ -130,6 +130,8 @@ class ClientFactory:
                         ca_certs=ca_certs,
                         default_embedding_dim=es_config.default_embedding_dim,
                         default_analyzer=getattr(es_config, "analyzer", "standard"),
+                        knn_min_similarity=getattr(es_config, "knn_min_similarity", None),
+                        bm25_min_should_match=getattr(es_config, "bm25_min_should_match", None),
                         index_schema=cls._es_index_schema,
                     )
                     logger.info("Elasticsearch 客户端已初始化", hosts=config.elasticsearch.hosts)

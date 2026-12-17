@@ -203,6 +203,8 @@ def create_config_from_dict(data: dict[str, Any]) -> AppConfig:
         index_prefix=es_cfg.get("index_prefix", "kb"),
         default_embedding_dim=es_cfg.get("default_embedding_dim", 1024),
         analyzer=es_cfg.get("analyzer", "standard"),
+        knn_min_similarity=es_cfg.get("knn_min_similarity"),
+        bm25_min_should_match=es_cfg.get("bm25_min_should_match"),
         verify_certs=es_cfg.get("verify_certs", False),
         ca_certs=es_cfg.get("ca_certs"),
     )

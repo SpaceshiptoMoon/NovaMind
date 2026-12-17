@@ -667,11 +667,13 @@ class RetrievalEngine:
         scores = [r.get("score", 0) for r in results]
         max_score = max(scores)
 
-        # 最高分 <= 0（全为 0 或负）时统一归一化为 1.0，视为同等相关，避免除零与阈值误杀
+        # 最高分 <= 0（全为 0 或负）= 检索相关性为零（kNN 全部正交 / BM25 零命中）。
+        # 此时按「无结果」处理而非强升 1.0：把全零分伪装成满分会让任何
+        # score_threshold 都拦不住无关内容，且 zero-hit 统计永远失真
+        # （2026-12 实测：无关词返回无关 wiki 块 score=1.0）。失败方向安全：
+        # 宁可无结果，不给错误结果。
         if max_score <= 0:
-            for r in results:
-                r["original_score"] = r.get("score")
-                r["score"] = 1.0
+            results.clear()
             return results
 
         for r in results:

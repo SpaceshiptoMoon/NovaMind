@@ -55,6 +55,15 @@ class ElasticsearchConfig:
     # standard 是零插件 ES 的通用默认；中文优化分词（ik_max_word 等）需部署期
     # 装插件，由 YAML 模板/部署配置显式指定，不作为代码默认（默认面向通用环境）
     analyzer: str = "standard"
+    # CJK 单字噪声地板（机制入码、数值入配——默认关闭保持存量召回语义）。
+    # standard 分词把中文拆成单字，BM25 OR 语义下单字噪声命中即可召回（小语料
+    # IDF 放大误匹配），kNN 通道对任意 query 恒返回 k 近邻（永远无零命中）：
+    # knn_min_similarity = knn 通道绝对相似度地板（ES similarity，None=不过滤；
+    # cosine 映射分制下的取值须按部署 embedding 实测分布标定，不设代码默认）；
+    # bm25_min_should_match = match 查询 minimum_should_match（None=默认 1；
+    # 如 "2<60%"：>2 词元时要求 60% 命中，滤单字噪声且不伤短查询）。
+    knn_min_similarity: float | None = None
+    bm25_min_should_match: str | None = None
     verify_certs: bool = False
     ca_certs: str | None = None
 
