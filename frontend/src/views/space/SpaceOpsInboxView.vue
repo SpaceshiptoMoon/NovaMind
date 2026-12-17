@@ -18,13 +18,28 @@
           </div>
         </div>
         <div class="conclusion-subs">
-          <div v-for="(sub, key) in health.subs" :key="key" class="metric-block">
-            <span class="metric-label" :title="sub.detail">{{ SUB_LABELS[key] ?? key }}</span>
-            <b v-if="sub.score !== null" class="metric-num" :class="{ low: sub.score < 0.6 }">
-              {{ Math.round(sub.score * 100) }}
-            </b>
-            <b v-else class="metric-num metric-none">待积累</b>
-          </div>
+          <!-- F5: 构成规则点击可见（原仅 hover title）；integrity 无事故时不渲染（只罚不奖维度） -->
+          <el-popover
+            v-for="(sub, key) in health.subs"
+            :key="key"
+            placement="bottom"
+            :width="280"
+            trigger="click"
+          >
+            <template #reference>
+              <div v-if="key !== 'integrity' || sub.score !== null" class="metric-block metric-click">
+                <span class="metric-label">{{ SUB_LABELS[key] ?? key }}</span>
+                <b v-if="sub.score !== null" class="metric-num" :class="{ low: sub.score < 0.6 }">
+                  {{ Math.round(sub.score * 100) }}
+                </b>
+                <b v-else class="metric-num metric-none">待积累</b>
+              </div>
+            </template>
+            <div class="sub-rule-pop">
+              <div class="sub-rule-title">{{ SUB_LABELS[key] ?? key }} · 构成规则</div>
+              <p class="sub-rule-detail">{{ sub.detail }}</p>
+            </div>
+          </el-popover>
         </div>
         <div class="metric-block weekly">
           <span class="metric-label">本周战果</span>
@@ -51,7 +66,7 @@
     </div>
 
     <!-- ② 主区双栏：左待办流（工作面）+ 右证据栏（冷启动/趋势/账本） -->
-    <div class="ops-columns">
+        <div class="ops-columns">
       <section class="inbox">
         <div class="inbox-head">
           <span>待处理 {{ todoCount }}</span>
@@ -64,6 +79,7 @@
             :kind="todo.kind"
             :title="todo.title"
             :impact="todo.impact"
+            :level="impactLevel(todo.weight)"
             :meta="todo.meta ?? undefined"
             :actions="todo.actions"
             :busy="busyKey === todo.todo_key"
@@ -240,6 +256,14 @@ const SUB_LABELS: Record<string, string> = {
   freshness: '新鲜',
   feedback: '反馈',
   order: '秩序',
+  integrity: '健全',
+}
+
+/** F3: 影响度档位可视化——后端 weight 数值映射为可读档位（排序理由可见） */
+function impactLevel(weight: number): 'high' | 'mid' | 'low' {
+  if (weight >= 8) return 'high'
+  if (weight >= 5) return 'mid'
+  return 'low'
 }
 
 const ONBOARDING_TITLES: Record<string, string> = {
@@ -516,6 +540,31 @@ onMounted(() => {
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* 子分格可点开构成规则（F5）：轻点击态，不做按钮化 */
+.metric-click {
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  transition: background var(--transition-fast);
+}
+
+.metric-click:hover {
+  background: var(--color-bg-hover);
+}
+
+.sub-rule-pop .sub-rule-title {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text);
+  margin-bottom: 6px;
+}
+
+.sub-rule-pop .sub-rule-detail {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  line-height: 1.6;
 }
 
 .cold-hint {

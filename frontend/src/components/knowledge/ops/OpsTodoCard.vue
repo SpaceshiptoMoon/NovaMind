@@ -3,6 +3,7 @@
     <div class="todo-title-row">
       <span class="todo-kind" :class="`kind-${kind}`">{{ kindLabel }}</span>
       <span class="todo-title" :title="title">{{ title }}</span>
+      <span v-if="level" class="todo-level" :class="`lv-${level}`">{{ levelLabel }}</span>
       <span class="todo-impact" :class="`tone-${impact.tone}`">
         {{ impact.count }} {{ impact.unit }}
       </span>
@@ -68,6 +69,8 @@ const props = defineProps<{
   kind: 'gap' | 'review' | 'feedback' | 'evaluation'
   title: string
   impact: TodoImpact
+  /** 影响度档位（后端 weight 映射，排序理由可见） */
+  level?: 'high' | 'mid' | 'low'
   meta?: string
   actions: TodoAction[]
   loop?: TodoLoop
@@ -81,6 +84,10 @@ const kindLabel = computed(
     ({ gap: '零命中', review: '复审到期', feedback: '反馈异常', evaluation: '评测归因' })[
       props.kind
     ],
+)
+
+const levelLabel = computed(
+  () => ({ high: '影响度高', mid: '影响度中', low: '影响度低' })[props.level ?? 'low'],
 )
 
 const visibleActions = computed(() =>
@@ -167,6 +174,28 @@ const loop = computed(() => props.loop ?? { state: 'none' as const })
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.todo-level {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+}
+
+.lv-high {
+  background: var(--color-danger-subtle);
+  color: var(--color-danger);
+}
+
+.lv-mid {
+  background: var(--color-warning-subtle);
+  color: var(--color-warning);
+}
+
+.lv-low {
+  background: var(--color-bg-hover);
+  color: var(--color-text-faint);
 }
 
 .todo-impact {
