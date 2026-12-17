@@ -139,7 +139,7 @@
       <div class="panel-head">
         <div class="panel-head-text">
           <div class="panel-title">检索事件账本</div>
-          <p class="panel-desc">逐条检索明细（展开看命中片段），归因与复核的原始证据</p>
+          <p class="panel-desc">行为流水（检索/改写/点击）与业务台账（缺口转化/复审确认等）分账可查，展开看命中片段</p>
         </div>
         <div class="panel-actions">
           <el-select
@@ -149,12 +149,18 @@
             style="width: 140px"
             @change="reloadEvents"
           >
-            <el-option
-              v-for="(label, key) in EVENT_TYPE_LABELS"
-              :key="key"
-              :label="label"
-              :value="key"
-            />
+            <el-option-group
+              v-for="group in EVENT_TYPE_GROUPS"
+              :key="group.label"
+              :label="group.label"
+            >
+              <el-option
+                v-for="opt in group.options"
+                :key="opt.key"
+                :label="opt.label"
+                :value="opt.key"
+              />
+            </el-option-group>
           </el-select>
           <el-button size="small" :disabled="!events.length" @click="exportEventsCsv"
             >导出 CSV</el-button
@@ -287,6 +293,28 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   todo_ignored: '待办忽略',
   todo_unignored: '撤销忽略',
 }
+
+/** F4: 事件分账——行为流水（用户/系统行为）与业务台账（处置动作）分组可选 */
+const EVENT_TYPE_GROUPS: { label: string; options: Array<{ key: string; label: string }> }[] = [
+  {
+    label: '行为流水',
+    options: [
+      { key: 'query', label: '检索' },
+      { key: 'query_reformulate', label: '提问改写' },
+      { key: 'citation_click', label: '引用点击' },
+      { key: 'attribution', label: '归因' },
+    ],
+  },
+  {
+    label: '业务台账',
+    options: [
+      { key: 'gap_converted', label: '缺口转化' },
+      { key: 'review_confirmed', label: '复审确认' },
+      { key: 'todo_ignored', label: '待办忽略' },
+      { key: 'todo_unignored', label: '撤销忽略' },
+    ],
+  },
+]
 
 const ATTR_LABELS: Record<string, string> = {
   content_gap: '内容缺口',

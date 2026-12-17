@@ -84,12 +84,12 @@
       </div>
     </div>
 
-    <!-- 复审到期 -->
+    <!-- 复审到期（只读一览）：确认/归档在收件箱待办卡处置，此处不重复提供入口 -->
     <div class="ops-panel">
       <div class="panel-head">
         <div class="panel-head-text">
           <div class="panel-title">复审到期文档</div>
-          <p class="panel-desc">owner 应在文档详情页确认内容仍然有效（确认后顺延复审周期）</p>
+          <p class="panel-desc">到期情况一览；确认有效或归档请在收件箱的待办卡处置（一处入口）</p>
         </div>
         <el-tag v-if="dueCount" type="warning" size="small" effect="plain"
           >窗口内 {{ dueCount }} 篇</el-tag
