@@ -8,7 +8,8 @@ import vueDevTools from 'vite-plugin-vue-devtools'
 export default defineConfig({
   plugins: [
     vue(),
-    vueDevTools(),
+    // DevTools 悬浮球默认开启；验收截图/录屏前设 VITE_DEVTOOLS=0 关闭避免污染画面
+    ...(process.env.VITE_DEVTOOLS === '0' ? [] : [vueDevTools()]),
   ],
   resolve: {
     alias: {
