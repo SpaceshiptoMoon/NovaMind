@@ -116,7 +116,12 @@
             <div class="ledger-row"><span>草稿</span><b>{{ overview.documents.draft ?? 0 }}</b></div>
             <div class="ledger-row"><span>被替代</span><b>{{ overview.documents.superseded ?? 0 }}</b></div>
             <div class="ledger-row"><span>归档</span><b>{{ overview.documents.archived ?? 0 }}</b></div>
-            <div class="ledger-row" :class="{ 'ledger-bad': overview.failed_documents.count > 0 }">
+            <div
+              class="ledger-row ledger-link"
+              :class="{ 'ledger-bad': overview.failed_documents.count > 0 }"
+              title="查看知识库列表定位解析失败的库"
+              @click="goKbList"
+            >
               <span>解析失败</span><b>{{ overview.failed_documents.count }}</b>
             </div>
           </div>
@@ -273,6 +278,11 @@ async function loadAll() {
   loading.value = false
 }
 
+/** 解析失败行 → 知识库列表（KB 卡上带失败数角标，从那里进入失败库定位文档） */
+function goKbList() {
+  void router.push(`/home/spaces/${spaceId.value}/knowledge-bases`)
+}
+
 /** 只重拉待办面（处置动作后的轻刷新） */
 async function reloadTodos() {
   const sid = spaceId.value
@@ -338,8 +348,11 @@ async function handleAction(todo: OpsTodoItem, action: string) {
   }
   if (action === 'drill-eval') {
     const kbId = Number(todo.payload.kb_id)
+    const taskId = Number(todo.payload.task_id)
     if (kbId) {
-      void router.push(`/home/spaces/${sid}/knowledge-bases/${kbId}/evaluation`)
+      // 深链到具体跑批报告（?taskId 由评测页消费，落地即开报告）
+      const query = taskId ? `?taskId=${taskId}` : ''
+      void router.push(`/home/spaces/${sid}/knowledge-bases/${kbId}/evaluation${query}`)
     }
   }
 }
@@ -679,6 +692,16 @@ onMounted(() => {
 
 .ledger-bad b {
   color: var(--color-danger);
+}
+
+/* 解析失败行可点：进入知识库列表定位失败库 */
+.ledger-link {
+  cursor: pointer;
+  transition: color var(--transition-fast);
+}
+
+.ledger-link:hover span {
+  color: var(--color-primary);
 }
 
 /* 忽略区 */

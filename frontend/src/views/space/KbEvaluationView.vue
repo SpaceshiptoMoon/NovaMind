@@ -1380,6 +1380,7 @@ async function fetchTasks() {
   try {
     const data = await evaluationApi.getTasks(spaceId.value, kbId.value)
     tasks.value = data.items || []
+    void openTaskFromQuery()
     // Start progress polling if there are active tasks
     const hasActive = tasks.value.some((t) => t.status === 'pending' || t.status === 'running')
     if (hasActive) startProgressPolling()
@@ -1634,6 +1635,22 @@ async function loadComparisonCandidates(testSetId: number, currentTaskId: number
 }
 
 /** 打开报告弹窗并拉取数据；完成态同时异步准备基线候选、初始化人工评分表单。 */
+/** 深链定位：?taskId=x（知识运营待办「查看报告」）→ 切任务页签并直接打开该任务报告。 */
+async function openTaskFromQuery() {
+  const raw = route.query.taskId
+  const taskId = Number(Array.isArray(raw) ? raw[0] : raw)
+  if (!taskId) return
+  const target = tasks.value.find((t) => t.id === taskId)
+  if (target) {
+    activeTab.value = 'tasks'
+    void viewReport(target)
+  } else {
+    ElMessage.info('未找到该评测任务，可能已被删除')
+  }
+  // 用完即清，避免刷新后重复弹报告
+  void router.replace({ query: { ...route.query, taskId: undefined } })
+}
+
 async function viewReport(task: EvaluationTask) {
   reportDialogVisible.value = true
   reportLoading.value = true
