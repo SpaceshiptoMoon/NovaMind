@@ -155,6 +155,8 @@
   /* Container widths */
   --container-width-sm: 576px;
   --container-width-md: 816px;
+  /* 密集工作台容器（检索/知识运营）：与 SearchView 1264px 硬编码同口径 */
+  --container-width-lg: 1264px;
 
   /* Glass effect */
   --blur-header: 12px;
@@ -449,6 +451,13 @@ html[data-theme='dark'] {
   --el-fill-color-extra-light: var(--color-bg-card-elevated);
   --el-fill-color-dark: #34343a;
   --el-fill-color-darker: #3d3d44;
+}
+
+/* 暗色下 el-empty 默认 3D 插画原样复用会成为全页最亮元素（装饰压过内容）：
+   降饱和 + 压暗，让最亮的像素回到数字与正文 */
+html[data-theme='dark'] .el-empty__image {
+  opacity: 0.4;
+  filter: saturate(0.4) brightness(0.72);
 }
 
 /* 暗色下主按钮为骨白底，EP 默认白字需翻成墨字（随签名反差）；

@@ -31,11 +31,13 @@ import { useRoute } from 'vue-router'
 import { useSpaceStore } from '@/stores/space'
 import { useUserStore } from '@/stores/user'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
+import { useOpsNavStore } from '@/stores/opsNav'
 
 const route = useRoute()
 const spaceStore = useSpaceStore()
 const userStore = useUserStore()
 const crumbStore = useBreadcrumbStore()
+const opsNavStore = useOpsNavStore()
 
 const routeSpaceId = computed(() => {
   const raw = route.params.id
@@ -53,11 +55,13 @@ const routeKbId = computed(() => {
 
 const KB_NAMES = new Set(['Documents', 'DocumentTasks', 'KbConfig', 'DocumentDetail', 'KbWiki'])
 const ADMIN_NAMES = new Set(['ModelConfig', 'ApiKeyManage', 'UserManage', 'RoleManage'])
+const OPS_NAMES = new Set(['SpaceOpsInbox', 'SpaceOpsGaps', 'SpaceOpsQueue', 'SpaceOpsHealth'])
 
-const domain = computed<'kb' | 'search' | 'admin' | null>(() => {
+const domain = computed<'kb' | 'search' | 'admin' | 'ops' | null>(() => {
   const n = String(route.name || '')
   if (n === 'GlobalSearch' || n === 'Search' || n === 'SearchHome') return 'search'
   if (ADMIN_NAMES.has(n)) return 'admin'
+  if (OPS_NAMES.has(n)) return 'ops'
   if (KB_NAMES.has(n) || n === 'KnowledgeBases') return 'kb'
   return null
 })
@@ -99,6 +103,34 @@ const items = computed<SubNavItem[]>(() => {
     // KB 列表页本身：页头左上角已有空间下拉，二级条不再重复渲染（items 为空即不挂载）
     return []
   }
+  if (d === 'ops' && sid) {
+    // 运营域二级条 = 空间锚点 + 四页签（与 KB 域同语法，GitHub 仓库页范式）。
+    // 徽标计数来自 opsNav store（收件箱=统一待办数、建议队列=开放建议+到期复审），
+    // 收件箱处置后由页面调 store.refresh() 即时同步
+    const base = `/home/spaces/${sid}/ops`
+    const spaceName = spaceStore.currentSpace?.name
+    return [
+      ...(spaceName
+        ? [{ label: spaceName, to: `/home/spaces/${sid}`, ctx: true }, { divider: true }]
+        : []),
+      {
+        label: '收件箱',
+        to: base,
+        active: route.name === 'SpaceOpsInbox',
+        badge: opsNavStore.todoTotal || undefined,
+        badgeRed: true,
+      },
+      { label: '搜索洞察', to: `${base}/gaps`, active: route.name === 'SpaceOpsGaps' },
+      {
+        label: '建议队列',
+        to: `${base}/queue`,
+        active: route.name === 'SpaceOpsQueue',
+        badge: opsNavStore.queueTotal || undefined,
+        badgeRed: true,
+      },
+      { label: '资产健康', to: `${base}/health`, active: route.name === 'SpaceOpsHealth' },
+    ]
+  }
   if (d === 'search') {
     // 检索域无子页面切换职责：选库走页内「检索范围」选择器，⌘K 快捷键提示在页头
     // 副标题——二级条整条不渲染（用户确认删除）
@@ -121,6 +153,14 @@ const hint = computed(() => {
 })
 
 /* ===== 路由同步副作用（自 WorkbenchSidebar 平移） ===== */
+// 运营域进入/切空间时拉徽标计数（store 内部带同空间去重）
+watch(
+  () => [domain.value === 'ops', routeSpaceId.value] as const,
+  ([isOps, sid]) => {
+    if (isOps && sid) opsNavStore.ensure(sid)
+  },
+  { immediate: true },
+)
 watch(
   routeSpaceId,
   async (spaceId) => {
