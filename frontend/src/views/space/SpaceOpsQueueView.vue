@@ -125,6 +125,7 @@
 import { computed, inject, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { extractApiMessage } from '@/api'
 import { knowledgeBaseApi, spaceStatsApi } from '@/api/knowledge'
 import { useOpsDocNames } from '@/composables/useOpsDocNames'
 import type { KbOpsDueReview, KbOpsOverview, KbOpsSuggestion } from '@/api/types'
@@ -206,7 +207,8 @@ async function resolve(item: KbOpsSuggestion, action: 'accepted' | 'dismissed'):
     }
   } catch (e) {
     console.warn('[SpaceOpsQueue] 处置失败', e)
-    ElMessage.error('处置失败，请稍后重试')
+    // 后端拒绝（如新文档已归档无法采纳）时透出具体原因
+    ElMessage.error(extractApiMessage(e) || '处置失败，请稍后重试')
     return
   }
   suggestions.value = suggestions.value.filter((s) => s.id !== item.id)

@@ -24,8 +24,12 @@ pytestmark = pytest.mark.unit
 # ========== SuggestionResolveService ==========
 
 
-def _make_resolve_service(suggestion, resolved_row=None, supersede_calls=None):
-    """桩 repository 与 session；supersede 走函数内懒 import，用 monkeypatch 替换。"""
+def _make_resolve_service(suggestion, resolved_row=None, supersede_calls=None, new_doc=None):
+    """桩 repository 与 session；supersede 走函数内懒 import，用 monkeypatch 替换。
+
+    session.execute 返回 active 新文档桩——accept new_version 的采纳前置校验
+    （_ensure_new_doc_active）会查 Document 表；默认桩直接通过校验。
+    """
     async def _get_by_id(_id):
         return suggestion
 
@@ -37,7 +41,13 @@ def _make_resolve_service(suggestion, resolved_row=None, supersede_calls=None):
     async def _commit():
         pass
 
-    session = SimpleNamespace(commit=_commit)
+    if new_doc is None:
+        new_doc = SimpleNamespace(id=6, filename="新文档.pdf", lifecycle_status="active")
+
+    async def _execute(_stmt):
+        return SimpleNamespace(scalar_one_or_none=lambda: new_doc)
+
+    session = SimpleNamespace(commit=_commit, execute=_execute)
     svc = SuggestionResolveService.__new__(SuggestionResolveService)
     svc.session = session
     svc.repo = repo

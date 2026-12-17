@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from novamind.core.middleware.structured_logging import get_logger
-from novamind.features.knowledge_ops.exceptions import KbOpsNotFoundError
+from novamind.features.knowledge_ops.exceptions import KbOpsError, KbOpsNotFoundError
 from novamind.features.knowledge_ops.repository.suggestion_repository import (
     STATUS_ACCEPTED,
     SUGGESTION_CONTRADICTION,
@@ -48,11 +48,20 @@ class SuggestionResolveService:
 
         Raises:
             KbOpsNotFoundError: 建议不存在或不属于该空间。
+            KbOpsError: 采纳 new_version 时新文档已不在生效状态（拒绝路径，
+                不产生任何状态变更）。
             ValueError: action 非法（repository 校验）。
         """
         suggestion = await self.repo.get_by_id(suggestion_id)
         if suggestion is None or suggestion.space_id != space_id:
             raise KbOpsNotFoundError("复审建议不存在")
+
+        # 校验先于一切状态变更：替代者的目标必须是生效文档——用已退役文档
+        # 替代生效文档会制造「生效内容被 archived 覆盖」的不一致（2026-12
+        # 浏览器实测发现）。失败方向安全：拒绝而非静默跳过。
+        if action == STATUS_ACCEPTED and suggestion.suggestion_type == SUGGESTION_NEW_VERSION:
+            if suggestion.old_doc_id and suggestion.new_doc_id:
+                await self._ensure_new_doc_active(suggestion.new_doc_id)
 
         resolved = await self.repo.resolve(suggestion_id, action, user_id)
         superseded_doc_id: int | None = None
@@ -74,6 +83,30 @@ class SuggestionResolveService:
         # 处置动作统一登记（旁路，只进动作表——账本不登记此类型）
         await self._record_action(suggestion, action, user_id, superseded_doc_id)
         return resolved, superseded_doc_id
+
+    async def _ensure_new_doc_active(self, new_doc_id: int) -> None:
+        """校验建议引用的新文档处于生效状态，否则拒绝采纳。
+
+        Args:
+            new_doc_id: 建议中的新文档 ID。
+
+        Raises:
+            KbOpsNotFoundError: 新文档不存在（已被删除）。
+            KbOpsError: 新文档生命周期非 active（archived/superseded/draft）。
+        """
+        from novamind.features.knowledge_space.models.document import Document
+        from sqlalchemy import select
+
+        new_doc = (await self.session.execute(
+            select(Document).where(Document.id == new_doc_id)
+        )).scalar_one_or_none()
+        if new_doc is None:
+            raise KbOpsNotFoundError("建议引用的新文档不存在，无法采纳")
+        if new_doc.lifecycle_status != "active":
+            raise KbOpsError(
+                f"新文档「{new_doc.filename}」已不在生效状态（{new_doc.lifecycle_status}），"
+                "无法采纳替代；请先在文档生命周期中恢复，或忽略该建议"
+            )
 
     async def _record_action(self, suggestion, action: str, user_id: int, superseded_doc_id: int | None) -> None:
         """建议处置动作登记（失败仅告警，不影响已提交的处置结果）。"""

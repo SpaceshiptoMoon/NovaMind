@@ -209,6 +209,56 @@ async def test_resolve_suggestion_states(b2_db):
         assert await repo.resolve(999, "accepted", user_id=9) is None
 
 
+# ========== 采纳校验：新文档须生效 ==========
+
+
+@pytest.mark.asyncio
+async def test_resolve_rejects_retired_new_doc(b2_db):
+    """accept new_version 时新文档已归档 → 拒绝（KbOpsError），建议与旧文档状态不变。
+
+    负例保护：生效文档不能被已退役文档替代（2026-12 浏览器实测发现的
+    状态一致性缺口）。拒绝发生在任何状态变更之前——建议仍 open、旧文档
+    仍 active。
+    """
+    from novamind.features.knowledge_ops.exceptions import KbOpsError
+    from novamind.features.knowledge_ops.models.kb_review_suggestion import (
+        KbReviewSuggestion,
+    )
+    from novamind.features.knowledge_ops.repository.suggestion_repository import (
+        SUGGESTION_NEW_VERSION,
+        SuggestionRepository,
+    )
+    from novamind.features.knowledge_ops.services.suggestion_resolve_service import (
+        SuggestionResolveService,
+    )
+    from novamind.features.knowledge_space.models.document import Document
+    from sqlalchemy import select
+
+    factory, _ = b2_db
+    await _seed_doc(factory, doc_id=1, filename="旧政策.pdf", status="active")
+    await _seed_doc(factory, doc_id=2, filename="新政策v2.pdf", status="archived")
+    async with factory() as session:
+        s = await SuggestionRepository(session).upsert_open_suggestion(
+            space_id=10, kb_id=1, suggestion_type=SUGGESTION_NEW_VERSION,
+            old_doc_id=1, new_doc_id=2, score=9200,
+        )
+        sid = s.id
+
+    async with factory() as session:
+        with pytest.raises(KbOpsError):
+            await SuggestionResolveService(session).resolve(10, sid, "accepted", user_id=9)
+
+    async with factory() as session:
+        old_doc = (await session.execute(
+            select(Document).where(Document.id == 1)
+        )).scalar_one()
+        assert old_doc.lifecycle_status == "active"
+        sug = (await session.execute(
+            select(KbReviewSuggestion).where(KbReviewSuggestion.id == sid)
+        )).scalar_one()
+        assert sug.status == "open"
+
+
 # ========== 复审提醒 ==========
 
 
