@@ -183,7 +183,11 @@ instance.interceptors.response.use(
     if (isSilent) {
       return Promise.reject(error)
     }
-    if (response && response.status !== 401) {
+    // 403 全局静默：权限域问题由页面门控/禁用态兜底表达（安全规则：无权限的
+    // 操作入口本就不应出现在 UI 上）。放开弹窗会造成并发权限探测刷屏
+    // （2026-12 运营收件箱：非成员直访一次弹 5 条相同 403）。
+    // 需要用户感知失败的动作（处置/保存等）在各自 catch 里已自行提示。
+    if (response && response.status !== 401 && response.status !== 403) {
       ElMessage.error(extractApiMessage(error) || getDefaultMessage(response.status))
     } else if (!response) {
       // 网络层失败（断网/超时/DNS/连接拒绝）：无 response 对象，此前静默吞掉，
@@ -280,6 +284,13 @@ async function sha256File(file: File | Blob): Promise<string> {
 export const request = {
   get<T>(url: string, params?: Record<string, unknown>): Promise<T> {
     return instance.get<T>(url, { params }).then((r) => r.data)
+  },
+
+  /** 静默 GET：失败不走拦截器统一 toast（预期失败的业务探测，调用方 catch 兜底） */
+  getQuiet<T>(url: string, params?: Record<string, unknown>): Promise<T> {
+    return instance
+      .get<T>(url, { params, _silent: true } as AxiosRequestConfig)
+      .then((r) => r.data)
   },
 
   post<T>(url: string, data?: unknown, timeout?: number): Promise<T> {

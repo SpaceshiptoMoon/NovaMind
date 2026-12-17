@@ -220,7 +220,24 @@ describe('api/index', () => {
     expect(window.location.href).toBe('/login')
   })
 
-  it('shows backend error messages for non-401 failures', async () => {
+  it('shows backend error messages for non-401 non-403 failures', async () => {
+    await loadApiModule()
+
+    const error = {
+      config: { headers: {} },
+      response: {
+        status: 400,
+        data: {
+          error: { message: 'bad request detail' },
+        },
+      },
+    }
+
+    await expect(responseErrorHandler?.(error)).rejects.toBe(error)
+    expect(elMessageError).toHaveBeenCalledWith('bad request detail')
+  })
+
+  it('mutes 403 globally (权限域问题由页面门控兜底，并发权限探测不刷屏)', async () => {
     await loadApiModule()
 
     const error = {
@@ -234,7 +251,7 @@ describe('api/index', () => {
     }
 
     await expect(responseErrorHandler?.(error)).rejects.toBe(error)
-    expect(elMessageError).toHaveBeenCalledWith('forbidden')
+    expect(elMessageError).not.toHaveBeenCalled()
   })
 
 })

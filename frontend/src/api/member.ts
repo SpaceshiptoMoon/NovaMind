@@ -26,9 +26,11 @@ export const memberApi = {
   },
 
   // 获取我的成员信息
-  /** 当前用户在该空间的成员身份（角色/状态/细粒度权限） */
+  /** 当前用户在该空间的成员身份（角色/状态/细粒度权限）。
+   *  静默通道：非成员 404 是预期业务态（useMySpaceRole catch → null），
+   *  不走全局 toast。 */
   getMyMemberInfo(spaceId: number) {
-    return request.get<Member>(`/spaces/${spaceId}/members/me`)
+    return request.getQuiet<Member>(`/spaces/${spaceId}/members/me`)
   },
 
   // 邀请成员

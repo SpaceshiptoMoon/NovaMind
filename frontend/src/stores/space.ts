@@ -93,12 +93,13 @@ export const useSpaceStore = defineStore('space', () => {
     currentSpace.value = null
   }
 
-  /** 拉取当前空间的活跃知识库登记册（侧栏导航用；归档库不入册） */
+  /** 拉取当前空间的活跃知识库登记册（侧栏导航用；归档库不入册）。
+   *  静默通道：非成员 404 是预期业务态（catch → 空登记册兜底），不走全局 toast。 */
   async function fetchCurrentSpaceKbs(spaceId: number, { force = false } = {}) {
     if (!force && currentSpaceKbs.value[0]?.space_id === spaceId) return currentSpaceKbs.value
     kbLoading.value = true
     try {
-      const data = await knowledgeBaseApi.getKnowledgeBases(spaceId, { status: 1 })
+      const data = await knowledgeBaseApi.getKnowledgeBasesQuiet(spaceId, { status: 1 })
       currentSpaceKbs.value = (data.items || []).filter(
         (kb): kb is KnowledgeBase => kb && typeof kb.id !== 'undefined',
       )

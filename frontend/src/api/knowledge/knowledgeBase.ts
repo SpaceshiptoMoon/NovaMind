@@ -20,6 +20,18 @@ export const knowledgeBaseApi = {
     return request.get<KnowledgeBaseListResponse>(`/spaces/${spaceId}/knowledge-bases`, params)
   },
 
+  /** 知识库列表（静默通道）：非成员 404 是预期业务态（域导航路由同步
+   *  catch → 空登记册兜底），不走全局 toast。 */
+  getKnowledgeBasesQuiet(
+    spaceId: number,
+    params?: { status?: number; skip?: number; limit?: number },
+  ) {
+    return request.getQuiet<KnowledgeBaseListResponse>(
+      `/spaces/${spaceId}/knowledge-bases`,
+      params,
+    )
+  },
+
   /** 解析与上传能力描述符（格式/策略/数值边界单一来源） */
   getParsingDescriptors(spaceId: number) {
     return request.get<ParsingDescriptors>(

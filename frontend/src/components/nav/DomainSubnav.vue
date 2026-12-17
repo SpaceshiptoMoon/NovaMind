@@ -31,13 +31,16 @@ import { useRoute } from 'vue-router'
 import { useSpaceStore } from '@/stores/space'
 import { useUserStore } from '@/stores/user'
 import { useBreadcrumbStore } from '@/stores/breadcrumb'
+import { usePermissionStore } from '@/stores/permission'
 import { useOpsNavStore } from '@/stores/opsNav'
+import { useMySpaceRole } from '@/composables/useMySpaceRole'
 
 const route = useRoute()
 const spaceStore = useSpaceStore()
 const userStore = useUserStore()
 const crumbStore = useBreadcrumbStore()
 const opsNavStore = useOpsNavStore()
+const permStore = usePermissionStore()
 
 const routeSpaceId = computed(() => {
   const raw = route.params.id
@@ -52,6 +55,11 @@ const routeKbId = computed(() => {
   const id = first == null ? NaN : Number(first)
   return Number.isFinite(id) && id > 0 ? id : null
 })
+
+// 运营域页签按权限渲染：非管理员不渲染（与 SpaceOpsView 壳层门控同口径，
+// 共享 useMySpaceRole 会话级缓存，不产生额外请求）
+const { isSpaceAdmin } = useMySpaceRole(computed(() => routeSpaceId.value ?? 0))
+const canSeeOps = computed(() => permStore.isAdmin || isSpaceAdmin.value)
 
 const KB_NAMES = new Set(['Documents', 'DocumentTasks', 'KbConfig', 'DocumentDetail', 'KbWiki'])
 const ADMIN_NAMES = new Set(['ModelConfig', 'ApiKeyManage', 'UserManage', 'RoleManage'])
@@ -103,10 +111,10 @@ const items = computed<SubNavItem[]>(() => {
     // KB 列表页本身：页头左上角已有空间下拉，二级条不再重复渲染（items 为空即不挂载）
     return []
   }
-  if (d === 'ops' && sid) {
+  if (d === 'ops' && sid && canSeeOps.value) {
     // 运营域二级条 = 空间锚点 + 四页签（与 KB 域同语法，GitHub 仓库页范式）。
-    // 徽标计数来自 opsNav store（收件箱=统一待办数、建议队列=开放建议+到期复审），
-    // 收件箱处置后由页面调 store.refresh() 即时同步
+    // 仅空间管理员/平台 admin 渲染——无权限时整条不出现（避免诱导点击后
+    // 撞 403）；徽标计数来自 opsNav store，收件箱处置后由页面调 refresh 同步
     const base = `/home/spaces/${sid}/ops`
     const spaceName = spaceStore.currentSpace?.name
     return [
@@ -153,11 +161,11 @@ const hint = computed(() => {
 })
 
 /* ===== 路由同步副作用（自 WorkbenchSidebar 平移） ===== */
-// 运营域进入/切空间时拉徽标计数（store 内部带同空间去重）
+// 运营域进入/切空间时拉徽标计数（store 内部带同空间去重）；无权限不发请求
 watch(
-  () => [domain.value === 'ops', routeSpaceId.value] as const,
-  ([isOps, sid]) => {
-    if (isOps && sid) opsNavStore.ensure(sid)
+  () => [domain.value === 'ops', routeSpaceId.value, canSeeOps.value] as const,
+  ([isOps, sid, allowed]) => {
+    if (isOps && sid && allowed) opsNavStore.ensure(sid)
   },
   { immediate: true },
 )
