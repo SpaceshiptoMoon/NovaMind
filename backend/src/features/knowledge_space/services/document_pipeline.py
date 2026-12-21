@@ -6,6 +6,7 @@ e_context；解析全文经 persist_parsed_text 入 MinIO 并立即落库。对 
 import asyncio
 import re
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -1669,29 +1670,41 @@ _VLM_COVERAGE_PASS = 0.95
 
 async def _upload_vlm_page_images(
     document: Document,
-    pages: list[tuple[bytes, int]],
+    pages: Iterator[tuple[bytes, int]],
     _logger,
-) -> None:
-    """把 VLM 转写线的页图持久化到 MinIO（{base}_pages/page_NNNN.jpg）。
+) -> int:
+    """流式消费页图迭代器，逐页持久化到 MinIO（{base}_pages/page_NNNN.jpg）。
 
     页图是辅助产物（重解析/审计用）：storage 无 minio 锚点时告警跳过，
     不阻断解析主链（失败方向安全：产物缺失 ≠ 解析失败）。每页的 MinIO
     地址写入 document.storage["pages"]（page + object_name 清单），MySQL
     侧可直接按页定位，不依赖命名约定反推；目录锚点 pages_object_dir 保留。
 
+    M-08：页图源为流式渲染产出，此处逐页拉取（渲染重活在 to_thread）→
+    上传 → 再拉下一页，渲染位图随产出即释放，无全量渲染列表二次驻留；
+    迭代器由本函数耗尽（无锚点降级路径同样耗尽——调用方收集侧依赖流动
+    产出，渲染器持有的 PDF 句柄也须走完 finally 释放）。
+
     Args:
         document: 文档行（storage 携带 minio_object_name 锚点）。
-        pages: [(页图 JPEG 字节, 页号从 1 起)]。
+        pages: [(页图 JPEG 字节, 页号从 1 起)] 迭代器。
         _logger: 结构化日志器。
+
+    Returns:
+        页数（含上传失败页），供日志与文字层真值对账。
     """
     storage = dict(document.storage or {})
     base = storage.get("minio_object_name")
+    page_source = iter(pages)
+    total = 0
     if not base:
+        while await asyncio.to_thread(next, page_source, None) is not None:
+            total += 1
         _logger.warning(
             "VLM 页图未持久化：文档缺少 MinIO 锚点",
             document_id=document.id,
         )
-        return
+        return total
     from novamind.engines.document.contracts import page_image_object_name as _obj_name
     from novamind.shared.storage.client_factory import ClientFactory
 
@@ -1700,7 +1713,12 @@ async def _upload_vlm_page_images(
     # 不依赖命名约定反推（页图目录仍保留作前缀锚点）
     page_records: list[dict[str, Any]] = []
     uploaded = 0
-    for page_bytes, page_number in pages:
+    while True:
+        item = await asyncio.to_thread(next, page_source, None)
+        if item is None:
+            break
+        page_bytes, page_number = item
+        total += 1
         object_name = _obj_name(base, page_number)
         try:
             await minio_client.upload_file(object_name, page_bytes, "image/jpeg")
@@ -1722,8 +1740,9 @@ async def _upload_vlm_page_images(
         "VLM 页图已持久化",
         document_id=document.id,
         uploaded=uploaded,
-        total=len(pages),
+        total=total,
     )
+    return total
 
 
 async def _parse_pdf_with_vlm_static(
@@ -1759,7 +1778,8 @@ async def _parse_pdf_with_vlm_static(
         PptConversionError,
         convert_ppt_to_pdf,
     )
-    from novamind.engines.document.media.ocr.qwen import render_pdf_page_images
+    from novamind.engines.document.media.ocr.qwen import OcrFileInvalidError
+    from novamind.setting.yaml_config.loader import get_config
 
     file_type = (document.file_type or "pdf").lower()
     if file_path:
@@ -1798,24 +1818,47 @@ async def _parse_pdf_with_vlm_static(
                 document_id=document.id,
                 error_message=f"PPT 视觉化失败（不可重试）：{exc}",
             ) from exc
+    # M-08 流式渲染：逐页钳制像素预算→逐页上传→逐页收集待转写（转写阶段
+    # 仍需全量页图，但渲染位图随产出释放，无整本渲染列表先驻留）。渲染侧
+    # 错误在产出包装层归一为 OcrFileInvalidError，经调用方映射终态失败
+    # （与原整本渲染失败语义对齐）；存储侧故障与页图上传失败不在此列，
+    # 保持原语义（可重试 / 逐页跳过不阻断）
+    render_budget = int(getattr(get_config().ocr, "render_max_page_pixels", 0) or 0)
+    pages: list[tuple[bytes, int]] = []
+
+    def _stream_pages_1based() -> Iterator[tuple[bytes, int]]:
+        """产出即收集：页图进待转写列表，同时把渲染错误归一为载荷无效。"""
+        from novamind.engines.document.media.ocr import qwen as qwen_mod
+
+        page_iter = qwen_mod.iter_render_pdf_page_images(
+            content, 144, max_page_pixels=render_budget
+        )
+        while True:
+            try:
+                blob, idx = next(page_iter)
+            except StopIteration:
+                return
+            except Exception as exc:
+                raise OcrFileInvalidError(f"PDF 页渲染失败: {exc}") from exc
+            pages.append((blob, idx + 1))
+            yield blob, idx + 1
+
     try:
-        rendered = await asyncio.to_thread(render_pdf_page_images, content, 144)
-    except Exception as exc:
+        page_count = await _upload_vlm_page_images(
+            document, _stream_pages_1based(), _logger
+        )
+    except OcrFileInvalidError as exc:
         raise PermanentProcessingError(
             document_id=document.id,
             error_message=f"PDF 页渲染失败（不可重试）：{exc}",
         ) from exc
-    # render 返回 [(bytes, 0基页号)] → 统一 1 基
-    pages = [(blob, idx + 1) for blob, idx in rendered]
     _logger.info(
         "VLM 转写视觉化完成",
         document_id=document.id,
         file_type=file_type,
-        page_count=len(pages),
+        page_count=page_count,
         vlm_model=vlm_model_name,
     )
-    # 页图持久化（辅助产物，失败不阻断）
-    await _upload_vlm_page_images(document, pages, _logger)
 
     # 覆盖率自检真值：视觉化所用的 PDF（含 ppt 转出的 PDF）逐页文字层；
     # 纯图片页（扫描件/图片型 PDF，文字层全空）→ DeepDoc OCR 对页图独立
@@ -1823,7 +1866,7 @@ async def _parse_pdf_with_vlm_static(
     # 兜底；OCR 不可用/无文字 → 哨兵模式（覆盖率 None，只查空产出）
     from novamind.engines.document.media.ocr.qwen import extract_pdf_page_texts
     truth_texts = await asyncio.to_thread(extract_pdf_page_texts, content)
-    if len(truth_texts) != len(pages):
+    if len(truth_texts) != page_count:
         truth_texts = None  # 页数不一致（异常防御）：退化为哨兵模式
         coverage_source = "none"
     coverage_pass = _VLM_COVERAGE_PASS

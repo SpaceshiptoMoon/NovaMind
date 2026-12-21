@@ -8,10 +8,12 @@ from io import BytesIO, StringIO
 from pathlib import Path
 
 import pandas as pd
+from lxml.etree import LxmlError
 from novamind.engines.document.exceptions import EncryptedDocumentError
 from novamind.engines.document.integrations.deepdoc.compat import (
     decode_text_binary,
     guard_office_zip,
+    safe_fromstring,
 )
 from novamind.engines.document.integrations.deepdoc.core.document_model import (
     document_salt,
@@ -586,6 +588,11 @@ class RAGFlowExcelParser:
         file_like_object = BytesIO(fnm) if not isinstance(fnm, str) else fnm
         # 内容绑定盐：占位符防正文同形伪造（见 document_model 协议注释）
         raw = fnm if not isinstance(fnm, str) else Path(fnm).read_bytes()
+        # M-06：批注预读是 zip 级旁路，守卫必须先于它——解压炸弹不能在
+        # 预读阶段就把 RSS 拉爆（openpyxl 入口守卫在 _load_excel_to_workbook，
+        # 晚于本处执行）；CSV 等无 PK 头载荷不适用
+        if raw.startswith(b"PK\x03\x04"):
+            guard_office_zip(raw, "xlsx")
         figure_salt = document_salt(raw)
         # openpyxl 视野外的内容（文本框/不可解码图片/新式批注）：zip 级解析，
         # 与 openpyxl 加载解耦（read_only 降级路径同样可用），失败静默降级
@@ -1192,7 +1199,6 @@ class RAGFlowExcelParser:
         """
         import io
         import posixpath
-        import xml.etree.ElementTree as ET
         import zipfile
 
 
@@ -1211,9 +1217,9 @@ class RAGFlowExcelParser:
         with zf:
             names = set(zf.namelist())
             try:
-                wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
-                wb_rels = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
-            except (KeyError, ET.ParseError):
+                wb_root = safe_fromstring(zf.read("xl/workbook.xml"))
+                wb_rels = safe_fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            except (KeyError, LxmlError):
                 return annotations, threaded_notes
             rel_targets = {
                 rel.get("Id"): rel.get("Target", "")
@@ -1233,8 +1239,8 @@ class RAGFlowExcelParser:
                 if rels_path not in names:
                     continue
                 try:
-                    part_rels = ET.fromstring(zf.read(rels_path))
-                except ET.ParseError:
+                    part_rels = safe_fromstring(zf.read(rels_path))
+                except LxmlError:
                     continue
                 drawing_path = None
                 tc_paths = []
@@ -1270,22 +1276,21 @@ class RAGFlowExcelParser:
         解码图片（xdr:pic 引用的 EMF/WMF/SVG media）。
         """
         import posixpath
-        import xml.etree.ElementTree as ET
 
         try:
-            root = ET.fromstring(zf.read(part_path))
-        except ET.ParseError:
+            root = safe_fromstring(zf.read(part_path))
+        except LxmlError:
             return []
         base = posixpath.dirname(part_path)
         media_targets: dict[str, str] = {}
         rels_path = f"{base}/_rels/{posixpath.basename(part_path)}.rels"
         if rels_path in names:
             try:
-                for rel in ET.fromstring(zf.read(rels_path)):
+                for rel in safe_fromstring(zf.read(rels_path)):
                     media_targets[rel.get("Id")] = posixpath.normpath(
                         posixpath.join(base, rel.get("Target", ""))
                     )
-            except ET.ParseError:
+            except LxmlError:
                 pass
         entries: list[dict] = []
         for anchor in root:
@@ -1339,24 +1344,22 @@ class RAGFlowExcelParser:
         personId；输出与旧式批注一致的 [note(作者): 文本] 内联形态，回复按
         part 内文档序拼接。
         """
-        import xml.etree.ElementTree as ET
-
         from openpyxl.utils.cell import coordinate_to_tuple
 
         try:
-            root = ET.fromstring(zf.read(part_path))
-        except ET.ParseError:
+            root = safe_fromstring(zf.read(part_path))
+        except LxmlError:
             return []
         persons: dict[str, str] = {}
         persons_path = "xl/persons/person.xml"
         if persons_path in names:
             try:
-                for el in ET.fromstring(zf.read(persons_path)).iter():
+                for el in safe_fromstring(zf.read(persons_path)).iter():
                     if el.get("personId"):
                         persons[el.get("personId")] = (
                             el.get("displayName") or el.get("personId")
                         )
-            except ET.ParseError:
+            except LxmlError:
                 pass
         out: list[tuple[int, int, str]] = []
         for tc in root.iter():

@@ -362,6 +362,7 @@ def create_config_from_dict(data: dict[str, Any]) -> AppConfig:
         dashscope_base_url=ocr.get("dashscope_base_url", "https://dashscope.aliyuncs.com/api/v1"),
         model=ocr.get("model", "qwen3.5-ocr"),
         render_dpi=ocr.get("render_dpi", 300),
+        render_max_page_pixels=ocr.get("render_max_page_pixels", 40_000_000),
         timeout=ocr.get("timeout", 120),
     )
 

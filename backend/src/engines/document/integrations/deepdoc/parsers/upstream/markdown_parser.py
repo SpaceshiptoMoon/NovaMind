@@ -50,13 +50,14 @@ class RAGFlowMarkdownParser:
             return new_text
 
         if "|" in markdown_text:  # for optimize performance
+            # 本地补丁（与上游差异）：管道间段 .*?→[^\n|]*?（不越过管道）、行尾段 .*?\n→[^\n]*+（占有量词禁回溯），消除管道符×N 时三段惰性量词的立方级回溯（进程冻结级）；match span 已两组 fuzz 对照上游验证全等。
             # Standard Markdown table
             border_table_pattern = re.compile(
                 r"""
                 (?:\n|^)
-                (?:\|.*?\|.*?\|.*?\n)
-                (?:\|(?:\s*[:-]+[-| :]*\s*)\|.*?\n)
-                (?:\|.*?\|.*?\|.*?\n)+
+                (?:\|[^\n|]*?\|[^\n|]*?\|[^\n]*+\n)
+                (?:\|(?:\s*[:-]+[-| :]*\s*)\|[^\n]*+\n)
+                (?:\|[^\n|]*?\|[^\n|]*?\|[^\n]*+\n)+
             """,
                 re.VERBOSE,
             )
@@ -66,9 +67,9 @@ class RAGFlowMarkdownParser:
             no_border_table_pattern = re.compile(
                 r"""
                 (?:\n|^)
-                (?:\S.*?\|.*?\n)
-                (?:(?:\s*[:-]+[-| :]*\s*).*?\n)
-                (?:\S.*?\|.*?\n)+
+                (?:\S[^\n|]*?\|[^\n]*+\n)
+                (?:(?:\s*[:-]+[-| :]*\s*)[^\n]*+\n)
+                (?:\S[^\n|]*?\|[^\n]*+\n)+
                 """,
                 re.VERBOSE,
             )

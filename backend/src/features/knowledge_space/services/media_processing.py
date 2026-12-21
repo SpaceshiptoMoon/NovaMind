@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -243,6 +242,7 @@ def build_engine_ocr_config() -> "OcrEngineConfig":
         openai_base_url=ocr.openai_base_url,
         dashscope_base_url=ocr.dashscope_base_url,
         render_dpi=ocr.render_dpi,
+        max_page_pixels=ocr.render_max_page_pixels,
         timeout=ocr.timeout,
     )
 

@@ -18,6 +18,7 @@ from dataclasses import dataclass
 
 from novamind.engines.document.media.ocr.blocks import OcrResult
 from novamind.engines.document.media.ocr.qwen import (
+    DEFAULT_MAX_PAGE_PIXELS,
     DEFAULT_RENDER_DPI,
     MIME_BY_EXT,
     OcrEngineConfig,
@@ -44,6 +45,8 @@ class OcrRoute:
     base_url: str | None = None  # 按 protocol 取 openai_base_url / dashscope_base_url
     ocr_task: str = "multi_lan"  # document_parsing / multi_lan
     render_dpi: int = DEFAULT_RENDER_DPI  # 仅 dashscope + PDF 输入时消费
+    # 单页渲染像素预算（M-08 防 OOM）；仅 dashscope + PDF（multi_lan 渲页路径）消费
+    max_page_pixels: int = DEFAULT_MAX_PAGE_PIXELS
 
 
 class OcrConnector:
@@ -97,6 +100,7 @@ class OcrConnector:
                 protocol="dashscope", model=config.model, api_key=config.api_key,
                 base_url=config.dashscope_base_url, ocr_task=task,
                 render_dpi=config.render_dpi,
+                max_page_pixels=config.max_page_pixels,
             )
         if ext in MIME_BY_EXT:
             if ocr_task not in (None, "multi_lan"):
@@ -161,33 +165,50 @@ class OcrConnector:
         # 经模块属性取用：延迟绑定让测试可 monkeypatch 渲染与识别两个符号
         from novamind.engines.document.media.ocr import qwen as qwen_mod
 
-        pages = await asyncio.to_thread(qwen_mod.render_pdf_page_images, file_content, route.render_dpi)
+        # M-08 流式逐页拉取：渲染一页→识别一页→释放，页图不整本驻留
+        # （渲染重活在 to_thread；生成器被串行推进，跨线程调用安全）
+        page_iter = qwen_mod.iter_render_pdf_page_images(
+            file_content, route.render_dpi, max_page_pixels=route.max_page_pixels,
+        )
         merged_blocks = []
         raw_pages: list[str] = []
+        page_count = 0
+        recognized = 0
         failures = 0
         last_error: Exception | None = None
-        for png_bytes, page_num in pages:
-            try:
-                page_result = await _recognize(
-                    image_bytes=png_bytes, mime_type="image/png", config=config
-                )
-            except OcrRequestError as exc:
-                # 失败方向安全：单页缺失优于整单失败；全败才上抛
-                failures += 1
-                last_error = exc
-                logger.warning("OCR multi_lan 第 %d 页识别失败，跳过: %s", page_num + 1, exc)
-                continue
-            for block in page_result.blocks:
-                merged_blocks.append(
-                    type(block)(block_type=block.block_type, page_num=page_num,
-                                bbox=block.bbox, text=block.text, markdown=block.markdown)
-                )
-            raw_pages.append(page_result.blocks[0].text if page_result.blocks else "")
-        if failures == len(pages) and pages:
-            raise OcrRequestError(f"OCR multi_lan 全部 {len(pages)} 页均失败: {last_error}")
+        try:
+            while True:
+                item = await asyncio.to_thread(next, page_iter, None)
+                if item is None:
+                    break
+                png_bytes, page_num = item
+                page_count += 1
+                try:
+                    page_result = await _recognize(
+                        image_bytes=png_bytes, mime_type="image/png", config=config
+                    )
+                except OcrRequestError as exc:
+                    # 失败方向安全：单页缺失优于整单失败；全败才上抛
+                    failures += 1
+                    last_error = exc
+                    logger.warning("OCR multi_lan 第 %d 页识别失败，跳过: %s", page_num + 1, exc)
+                    continue
+                recognized += 1
+                for block in page_result.blocks:
+                    merged_blocks.append(
+                        type(block)(block_type=block.block_type, page_num=page_num,
+                                    bbox=block.bbox, text=block.text, markdown=block.markdown)
+                    )
+                raw_pages.append(page_result.blocks[0].text if page_result.blocks else "")
+        finally:
+            close = getattr(page_iter, "close", None)
+            if close is not None:
+                close()
+        if recognized == 0 and page_count:
+            raise OcrRequestError(f"OCR multi_lan 全部 {page_count} 页均失败: {last_error}")
         return OcrResult(
             blocks=merged_blocks,
-            page_count=len(pages),
+            page_count=page_count,
             model=route.model,
             protocol=route.protocol,
             raw_pages=raw_pages,
