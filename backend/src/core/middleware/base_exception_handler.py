@@ -280,16 +280,18 @@ async def global_exception_handler(request: Request, exc: Exception) -> JSONResp
     全局未捕获异常处理器
 
     捕获所有未被特定处理器处理的异常
-    支持业务异常（具有 code/message 属性）自动映射状态码；
-    对 BaseAPIError 子类优先使用其声明的 http_status_code。
+    业务异常只认 BaseAPIError 子类（isinstance 精确判定），自动映射状态码；
+    BaseAPIError 子类优先使用其声明的 http_status_code。
     """
     trace_id = getattr(request.state, "trace_id", "no-trace")
 
-    # 检测业务异常（具有 code 和 message 属性的异常）
-    error_code = getattr(exc, "code", None)
-    error_message = getattr(exc, "message", None) or str(exc)
+    # 业务异常判定必须 isinstance(BaseAPIError)，不得用 hasattr(code) 鸭子判定：
+    # SQLAlchemy DBAPI 异常带类属性 code（OperationalError='e3q8' 等），鸭子判定
+    # 会把它误判成业务异常，把含完整 SQL 与绑定参数的 str(exc) 直出响应体（审计 N-04）。
+    if isinstance(exc, BaseAPIError):
+        error_code = exc.code
+        error_message = exc.message
 
-    if error_code:
         # 仅当异常类自身显式声明 http_status_code 时才优先使用；
         # 不继承 BaseAPIError 默认 500，避免覆盖 error_code 映射。
         status_code = exc.__class__.__dict__.get("http_status_code")

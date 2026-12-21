@@ -171,3 +171,41 @@ async def test_auth_error_through_dependency_returns_401_not_500():
     assert r401.json()["error"]["code"] == "AUTHENTICATION_FAILED"
     assert r401b.status_code == 401
     assert r401b.json()["error"]["code"] == "AUTHENTICATION_REVOKED"
+
+
+# ==================== N-04：鸭子判定误判第三方异常，SQL 直出响应体 ====================
+
+
+class _FakeDBAPIError(Exception):
+    """模拟 SQLAlchemy DBAPI 异常形态：带类属性 code（OperationalError='e3q8'）。"""
+
+    code = "e3q8"
+
+    def __init__(self) -> None:
+        super().__init__(
+            '(sqlite3.OperationalError) no such table: t\n[SQL: SELECT secret, token FROM t WHERE id = ?]\n[parameters: (42,)]'
+        )
+
+
+@pytest.mark.asyncio
+async def test_third_party_exception_with_code_attr_is_sanitized(fake_request):
+    """带 code 类属性的第三方异常不走业务分支：500 脱敏响应体不含 SQL（N-04 正例）。"""
+    exc = _FakeDBAPIError()
+    response = await global_exception_handler(fake_request, exc)
+    assert response.status_code == 500
+    body = json.loads(response.body)
+    assert body["error"]["code"] == "INTERNAL_ERROR"
+    assert body["error"]["message"] == "服务器内部错误"
+    assert "SELECT" not in response.body.decode()
+    assert "parameters" not in response.body.decode()
+
+
+@pytest.mark.asyncio
+async def test_base_api_error_still_mapped_by_error_code_suffix(fake_request):
+    """反例：BaseAPIError 子类（未声明 http_status_code）仍按 error_code 后缀映射 404（现状不回归）。"""
+    exc = UserNotFoundError("用户未找到")
+    response = await global_exception_handler(fake_request, exc)
+    assert response.status_code == 404
+    body = json.loads(response.body)
+    assert body["error"]["code"] == "USER_NOT_FOUND"
+    assert body["error"]["message"] == "用户未找到"
