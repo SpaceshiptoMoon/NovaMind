@@ -343,7 +343,9 @@ class AuthService:
 
         # 验证用户状态
         # - DELETED 用户：完全拒绝
-        # - INACTIVE/BANNED 用户：管理员可刷新，普通用户拒绝
+        # - 非活跃（INACTIVE/BANNED）用户：一律拒绝（N-03，不再按 admin 角色豁免）；
+        #   超管不可被停用由 user_service._ensure_not_super_admin 守卫保证，
+        #   若未来需「停用的超管处理紧急事务」，按 is_super_admin 标记显式豁免
         if get_user_func:
             user = await get_user_func(user_id)
             if not user:
@@ -358,8 +360,8 @@ class AuthService:
             if user_status == UserStatus.DELETED:
                 cls._logger.warning("用户已被删除", user_id=user_id)
                 return None
-            if user_status != UserStatus.ACTIVE and not is_admin:
-                cls._logger.warning("用户已被禁用", user_id=user_id)
+            if user_status != UserStatus.ACTIVE:
+                cls._logger.warning("用户非活跃，refresh 拒绝", user_id=user_id)
                 return None
             # 从数据库获取最新的用户信息
             email = user.get("email", "")

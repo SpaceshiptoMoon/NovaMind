@@ -69,7 +69,9 @@ async def ws_authenticate(
         return None, WS_CLOSE_UNAUTHENTICATED
     if user.get("is_deleted"):
         return None, WS_CLOSE_FORBIDDEN
-    if not user.get("is_active") and not user.get("is_admin"):
+    # 非活跃一律拒绝（N-03）：不按 admin 角色豁免——超管不可被停用由
+    # user_service._ensure_not_super_admin 守卫保证
+    if not user.get("is_active"):
         return None, WS_CLOSE_FORBIDDEN
 
     return (
