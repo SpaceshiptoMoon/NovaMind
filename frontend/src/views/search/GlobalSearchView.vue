@@ -174,7 +174,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Search, Setting } from '@element-plus/icons-vue'
+import { Search } from '@element-plus/icons-vue'
 import { searchApi } from '@/api/knowledge'
 import { SearchAnswerPanel, SearchResultCard } from '@/components/knowledge'
 import EmptyState from '@/components/common/EmptyState.vue'

@@ -279,7 +279,7 @@ describe('api/index', () => {
       send(): void {
         this.status = FakeXhr.response?.status ?? 0
         this.responseText = FakeXhr.response?.responseText ?? ''
-        this.responseHeaders = { ...(FakeXhr.response?.headers ?? {}) }
+        this.responseHeaders = { ...FakeXhr.response?.headers }
         this.onload?.()
       }
     }
