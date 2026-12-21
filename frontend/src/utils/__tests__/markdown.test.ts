@@ -79,9 +79,33 @@ describe('renderMarkdown math (KaTeX)', () => {
   it('falls back to raw text when KaTeX fails to parse', () => {
     const html = renderMarkdown('$\\unknowncmd{x}$')
 
-    // 解析失败回退：原文保留，不产生红色报错块
+    // 解析失败回退：原文保留（经 marked 处理），不产生红色报错块
     expect(html).toContain('$\\unknowncmd{x}$')
     expect(html).not.toContain('katex-error')
+  })
+
+  it('routes failed inline math back through DOMPurify (no XSS after sanitize)', () => {
+    // 失败公式的不可信原文必须走 marked + DOMPurify 通道，不得经消毒后回填进页面
+    const html = renderMarkdown('$\\notacommand <img src=x onerror="alert(1)">$')
+
+    expect(html).not.toContain('onerror')
+    expect(html).toContain('<img src="x">')
+  })
+
+  it('routes failed display math back through DOMPurify (no XSS after sanitize)', () => {
+    const html = renderMarkdown('$$\\notacommand <img src=x onerror="alert(1)">$$')
+
+    expect(html).not.toContain('onerror')
+    expect(html).toContain('<img src="x">')
+  })
+
+  it('keeps surrounding text intact when inline math fails to render', () => {
+    // 失败回退不能吞 lead 捕获组："有$x$公式"的"有"必须保留
+    const html = renderMarkdown('有$\\notacommand{x}$公式')
+
+    expect(html).toContain('有')
+    expect(html).toContain('公式')
+    expect(html).toContain('\\notacommand')
   })
 
   it('strips math HTML in toc text but keeps it in the heading', () => {
