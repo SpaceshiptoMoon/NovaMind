@@ -116,20 +116,16 @@ def pipeline_env(monkeypatch):
     """隔离环境：假渲染/假客户端/假 MinIO/假 PromptManager。"""
     captured: dict[str, Any] = {"uploads": [], "render_called": 0}
 
-    def fake_render(content, dpi=300):
+    def fake_render(content, dpi=300, max_page_pixels=None):
         captured["render_called"] += 1
-        return [(b"jpg-page-1", 0), (b"jpg-page-2", 1)]
+        yield (b"jpg-page-1", 0)
+        yield (b"jpg-page-2", 1)
 
     from novamind.engines.document.media.ocr import qwen as qwen_mod
 
-    monkeypatch.setattr(qwen_mod, "render_pdf_page_images", fake_render)
+    monkeypatch.setattr(qwen_mod, "iter_render_pdf_page_images", fake_render)
     monkeypatch.setattr(
         qwen_mod, "extract_pdf_page_texts", lambda content: ["第一页真值", "第二页真值"]
-    )
-    monkeypatch.setattr(
-        "novamind.features.knowledge_space.services.document_pipeline.render_pdf_page_images",
-        fake_render,
-        raising=False,
     )
 
     class _FakeMinio:
@@ -423,7 +419,11 @@ class TestScanOcrProxyTruth:
         monkeypatch.setattr(
             qwen_mod, "extract_pdf_page_texts", lambda content: ["", ""]
         )  # 纯扫描件：文字层全空
-        monkeypatch.setattr(qwen_mod, "render_pdf_page_images", lambda content, dpi=144: [(b"jpg1", 0), (b"jpg2", 1)])
+        monkeypatch.setattr(
+            qwen_mod,
+            "iter_render_pdf_page_images",
+            lambda content, dpi=144, max_page_pixels=None: iter([(b"jpg1", 0), (b"jpg2", 1)]),
+        )
 
         proxy_calls = {"n": 0}
         monkeypatch.setattr(
@@ -487,7 +487,11 @@ class TestScanOcrProxyTruth:
                 calls["n"] += 1
                 return "扫描件 VLM 转写"
 
-        monkeypatch.setattr(qwen_mod, "render_pdf_page_images", lambda content, dpi=144: [(b"jpg1", 0)])
+        monkeypatch.setattr(
+            qwen_mod,
+            "iter_render_pdf_page_images",
+            lambda content, dpi=144, max_page_pixels=None: iter([(b"jpg1", 0)]),
+        )
 
 
         class _Mcs:

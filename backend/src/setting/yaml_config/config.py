@@ -319,6 +319,8 @@ class OcrConfig:
     model: str = "qwen3.5-ocr"
     # PDF 渲页 DPI（multi_lan 路径逐页识别用）
     render_dpi: int = 300
+    # 单页渲染像素预算（防 OOM：按页面几何折算 dpi 上限）；0 = 不限（不推荐）
+    render_max_page_pixels: int = 40_000_000
     timeout: int = 120
 
 

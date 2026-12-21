@@ -229,6 +229,8 @@ ocr:
   model: "qwen3.5-ocr"
   # PDF 渲页 DPI（multi_lan 路径逐页识别用）；300dpi 对公式识别显著优于 200dpi
   render_dpi: 300
+  # 单页渲染像素预算（防 OOM：按页面几何折算 dpi 上限）；0 = 不限（不推荐）
+  render_max_page_pixels: 40000000
   timeout: 120
 
 mineru:
