@@ -6,13 +6,12 @@ Ollama 原生 Embedding 客户端
 
 
 import httpx
-from novamind.shared.ai_models.base_model import BaseEmbedding
+from novamind.shared.ai_models.base_model import BaseEmbedding, InstanceRetryStop
 from novamind.shared.ai_models.constants import OLLAMA_DEFAULT_BASE_URL
 from novamind.shared.logging import get_logger
 from tenacity import (
     retry,
     retry_if_exception_type,
-    stop_after_attempt,
     wait_exponential,
 )
 
@@ -87,7 +86,7 @@ class OllamaEmbedding(BaseEmbedding):
                 )
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=InstanceRetryStop(),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type((httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError, OSError)),
         reraise=True,

@@ -20,12 +20,6 @@ from novamind.shared.ai_models.base_model import (
 from novamind.shared.ai_models.errors import translate_provider_error
 from novamind.shared.ai_models.llm.quirks import LLMQuirks
 from novamind.shared.logging import get_logger
-from tenacity import (
-    retry,
-    retry_if_exception_type,
-    stop_after_attempt,
-    wait_exponential,
-)
 
 logger = get_logger(__name__)
 
@@ -288,12 +282,41 @@ class AnthropicLLM(BaseLLM):
             "cache_write_tokens": getattr(usage, "cache_creation_input_tokens", 0) or 0,
         }
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type((ConnectionError, TimeoutError, OSError)),
-        reraise=True,
-    )
+    def _resolve_thinking_value(
+        self,
+        thinking: bool | None,
+        enable_thinking: bool,
+        max_tokens: int,
+    ) -> dict[str, Any] | None:
+        """统一思考开关 → anthropic thinking 请求对象；None=省略字段。
+
+        语义：None/False=省略 thinking 字段（省略即不开思考）；True=enabled +
+        预算 max(1024, max_tokens//2)（既有行为保持）。
+
+        Anthropic 硬约束 budget_tokens ≥ 1024 且 < max_tokens：max_tokens ≤ 1024
+        时两约束不可能同时成立，此时省略 thinking（失败方向安全——能力缺失
+        优于违约 400）。
+
+        Args:
+            thinking: 统一思考开关；None 时回退 enable_thinking 布尔别名。
+            enable_thinking: 旧布尔参数，视作 thinking 的别名。
+            max_tokens: 本次请求最大生成 token 数（思考预算的封顶基数）。
+
+        Returns:
+            thinking 请求对象；省略字段时为 None。
+        """
+        value = thinking if thinking is not None else (True if enable_thinking else None)
+        if not value:
+            return None
+        if max_tokens <= 1024:
+            logger.debug(
+                "max_tokens 不足以容纳 thinking 最小预算（1024），本次请求省略 thinking",
+                model=self.model,
+                max_tokens=max_tokens,
+            )
+            return None
+        return {"type": "enabled", "budget_tokens": max(1024, max_tokens // 2)}
+
     async def generate_text(
         self,
         prompt: str | list,
@@ -306,7 +329,7 @@ class AnthropicLLM(BaseLLM):
         enable_thinking: bool = False,
     ) -> str:
         """
-        生成文本（带重试和并发控制）
+        生成文本（带并发控制；重试由 anthropic SDK 按 max_retries 负责）
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
@@ -326,7 +349,11 @@ class AnthropicLLM(BaseLLM):
             if stop_sequences:
                 kwargs["stop_sequences"] = stop_sequences
 
-            response = await self.client.messages.create(**kwargs)
+            try:
+                response = await self.client.messages.create(**kwargs)
+            except Exception as e:
+                logger.warning("Anthropic 文本生成请求失败", model=self.model, error=str(e)[:200])
+                raise translate_provider_error(e, model=self.model) from e
 
             # 记录 Token 用量
             if response.usage:
@@ -388,9 +415,14 @@ class AnthropicLLM(BaseLLM):
             if stop_sequences:
                 kwargs["stop_sequences"] = stop_sequences
 
-            async with self.client.messages.stream(**kwargs) as stream:
-                async for text in stream.text_stream:
-                    yield text
+            # async generator 整块包裹安全：except Exception 不吞 GeneratorExit（BaseException）
+            try:
+                async with self.client.messages.stream(**kwargs) as stream:
+                    async for text in stream.text_stream:
+                        yield text
+            except Exception as e:
+                logger.warning("Anthropic 流式文本请求失败", model=self.model, error=str(e)[:200])
+                raise translate_provider_error(e, model=self.model) from e
 
     async def generate_with_tools(
         self,
@@ -437,8 +469,9 @@ class AnthropicLLM(BaseLLM):
                 kwargs["top_p"] = top_p
             if converted_tools:
                 kwargs["tools"] = converted_tools
-            if enable_thinking:
-                kwargs["thinking"] = {"type": "enabled", "budget_tokens": max(1024, max_tokens // 2)}
+            thinking_obj = self._resolve_thinking_value(None, enable_thinking, max_tokens)
+            if thinking_obj:
+                kwargs["thinking"] = thinking_obj
 
             try:
                 response = await self.client.messages.create(**kwargs)
@@ -516,8 +549,9 @@ class AnthropicLLM(BaseLLM):
                 kwargs["top_p"] = top_p
             if converted_tools:
                 kwargs["tools"] = converted_tools
-            if enable_thinking:
-                kwargs["thinking"] = {"type": "enabled", "budget_tokens": max(1024, max_tokens // 2)}
+            thinking_obj = self._resolve_thinking_value(None, enable_thinking, max_tokens)
+            if thinking_obj:
+                kwargs["thinking"] = thinking_obj
 
             active_tools: dict[int, dict] = {}
             usage_data: dict[str, int] | None = None
@@ -614,8 +648,9 @@ class AnthropicLLM(BaseLLM):
                 kwargs["system"] = system_prompt
             if top_p is not None:
                 kwargs["top_p"] = top_p
-            if enable_thinking:
-                kwargs["thinking"] = {"type": "enabled", "budget_tokens": max(1024, max_tokens // 2)}
+            thinking_obj = self._resolve_thinking_value(None, enable_thinking, max_tokens)
+            if thinking_obj:
+                kwargs["thinking"] = thinking_obj
 
             try:
                 response = await self.client.messages.create(**kwargs)
@@ -665,8 +700,9 @@ class AnthropicLLM(BaseLLM):
                 kwargs["system"] = system_prompt
             if top_p is not None:
                 kwargs["top_p"] = top_p
-            if enable_thinking:
-                kwargs["thinking"] = {"type": "enabled", "budget_tokens": max(1024, max_tokens // 2)}
+            thinking_obj = self._resolve_thinking_value(None, enable_thinking, max_tokens)
+            if thinking_obj:
+                kwargs["thinking"] = thinking_obj
 
             try:
                 async with self.client.messages.stream(**kwargs) as stream:
@@ -683,7 +719,10 @@ class AnthropicLLM(BaseLLM):
                     # 时截断语义（max_tokens→length）会在下游被兜底成 stop
                     final_message = getattr(stream, "get_final_message", None)
                     if final_message is not None:
-                        stop_reason = getattr(final_message(), "stop_reason", None)
+                        # get_final_message 是协程函数（anthropic SDK），漏 await
+                        # 只拿到协程对象 → stop_reason 恒 None，截断语义丢失
+                        final = await final_message()
+                        stop_reason = getattr(final, "stop_reason", None)
                     else:
                         stop_reason = None
                     yield StreamChunk(
