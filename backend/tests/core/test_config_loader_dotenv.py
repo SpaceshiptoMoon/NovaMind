@@ -116,3 +116,56 @@ def test_valid_utf8_dotenv_not_raising(env_yaml: Path, monkeypatch: pytest.Monke
 
     loader = ConfigLoader(config_dir=env_yaml)
     loader._load_dotenv()  # 不应抛异常
+
+
+# ==================== 占位符 → bool 归一（L-04 DB_SSL 旋钮） ====================
+
+
+@pytest.fixture()
+def db_ssl_yaml(tmp_path: Path) -> Path:
+    """构造与 default.example 同形的 database 段（带引号占位符 + 基线默认值）。"""
+    (tmp_path / "default.yaml").write_text(
+        "database:\n"
+        '  host: "${DB_HOST:127.0.0.1}"\n'
+        '  ssl: "${DB_SSL:false}"\n',
+        encoding="utf-8",
+    )
+    return tmp_path
+
+
+def test_db_ssl_placeholder_default_false_when_env_unset(
+    db_ssl_yaml: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """正例：模板写带引号占位符、env 未设 DB_SSL → 占位符基线默认值归一为 False。
+
+    引号是 YAML 语法层，剥离后整串仍是单个占位符——归一不得被引号破坏。
+    """
+    monkeypatch.delenv("DB_SSL", raising=False)
+    loader = ConfigLoader(config_dir=db_ssl_yaml)
+    data = loader.load()
+    assert data["database"]["ssl"] is False
+    assert data["database"]["host"] == "127.0.0.1"
+
+
+def test_db_ssl_env_true_normalizes_to_bool(
+    db_ssl_yaml: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """反例相邻场景：env 设 DB_SSL=true → 归一为 True（TLS 开启路径可达）。"""
+    monkeypatch.setenv("DB_SSL", "true")
+    loader = ConfigLoader(config_dir=db_ssl_yaml)
+    data = loader.load()
+    assert data["database"]["ssl"] is True
+
+
+def test_db_ssl_unquoted_placeholder_also_normalizes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """相邻场景：不带引号的裸占位符同样归一（模板两种写法都不破坏 bool 语义）。"""
+    (tmp_path / "default.yaml").write_text(
+        "database:\n"
+        "  ssl: ${DB_SSL:false}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("DB_SSL", raising=False)
+    loader = ConfigLoader(config_dir=tmp_path)
+    assert loader.load()["database"]["ssl"] is False

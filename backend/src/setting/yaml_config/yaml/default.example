@@ -34,6 +34,8 @@ database:
   pool_timeout: 30
   pool_recycle: 3600
   pool_pre_ping: true
+  # 后端→MySQL 走 TLS（跨主机/公网部署开启；compose 内网容器互通保持 false）
+  ssl: "${DB_SSL:false}"
 
 redis:
   enabled: "${REDIS_ENABLED:true}"
