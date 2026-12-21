@@ -1,6 +1,11 @@
 """用户业务服务：创建/认证/更新/软删除编排，密码哈希在此层落地。"""
 from typing import Any
 
+from novamind.core.auth.login_throttle import (
+    clear_login_failures,
+    is_login_throttled,
+    register_login_failure,
+)
 from novamind.core.middleware.structured_logging import get_logger
 from novamind.features.user.exceptions import (
     AuthenticationError,
@@ -356,7 +361,15 @@ class UserService:
 
         Returns:
             dict: 包含 access_token, refresh_token 和用户信息的字典
+
+        Raises:
+            AuthenticationError: 凭证错误，或该账户登录失败次数已达节流阈值（L-07）
         """
+        # L-07 账户维度节流：窗口内失败达阈值后，正确密码也拒绝（多 IP 低速爆破防护）
+        if await is_login_throttled(username):
+            self.logger.warning("登录触发账户节流", username=username)
+            raise AuthenticationError("登录失败次数过多，请稍后再试")
+
         try:
             user = await self.authenticate_user(username, password)
             if user:
@@ -375,6 +388,9 @@ class UserService:
                 # 更新登录信息（最后登录时间、IP、登录次数）
                 if ip_address:
                     await self.user_repository.update_login_info(user.id, ip_address)
+
+                # 登录成功清零失败计数（窗口内成功即重置爆破进度）
+                await clear_login_failures(username)
 
                 # 记录登录成功（关键业务事件）
                 self.logger.info("用户登录成功", user_id=user.id)
@@ -395,6 +411,8 @@ class UserService:
                 }
 
         except AuthenticationError:
+            # 凭证错误计入账户维度失败计数（仅认证失败计数，基础设施异常不计）
+            await register_login_failure(username)
             raise
         except Exception as e:
             self.logger.error("登录失败", username=username, error=str(e))

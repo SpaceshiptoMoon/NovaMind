@@ -249,11 +249,15 @@ class AdminConfig:
 
 @dataclass
 class SecurityConfig:
-    """security 段：JWT 签名密钥与算法、access token 有效期、数据加密密钥（API Key 加密用）。"""
+    """security 段：JWT 签名密钥与算法、access token 有效期、数据加密密钥（API Key 加密用）、登录失败账户维度节流（L-07）。"""
     secret_key: str = ""
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 30
     encryption_key: str = ""
+    # 登录失败账户维度节流：同账户名窗口内失败达 login_fail_limit 次后，
+    # 正确密码也拒绝直至窗口过期（多 IP 低速爆破防护）；0 = 禁用
+    login_fail_limit: int = 5
+    login_fail_window_seconds: int = 900
 
 
 @dataclass
