@@ -465,6 +465,7 @@ class UserService:
         *,
         allow_super_admin_reset: bool = False,
         operator_id: int | None = None,
+        operator_is_admin: bool = False,
     ) -> UserModel | None:
         """
         更新用户信息
@@ -475,6 +476,8 @@ class UserService:
                 的 YAML 授权通道；API 路径不得传 True）
             operator_id: 操作者用户 ID（API 路径传入，供状态变更守卫拦「改自己」；
             启动期 YAML 重置路径不传）
+            operator_is_admin: 操作者是否管理员（API 路径传入；管理员经本接口
+                重置密码免验旧密码，M-04）
 
         Returns:
             User: 更新后的用户对象，如果用户不存在则返回None
@@ -482,6 +485,7 @@ class UserService:
             UserNotFoundError: 如果用户不存在
             UserAlreadyExistsError: 如果新用户名/邮箱/手机号已被占用
             PermissionDeniedError: 状态变更命中守卫（对超管操作/操作者改自己/已删除用户）
+            AuthenticationError: 非管理员修改密码未提供/提供错误的当前密码
         """
         update_data = user_update.model_dump(exclude_unset=True)
 
@@ -527,12 +531,26 @@ class UserService:
         # 密码哈希在 Service 层处理（不在 Repository 层）
         password_changed = False
         if "password" in update_data and update_data["password"]:
-            # 管理员经 PUT /users/{id} 携带 password 修改他人密码时，不可对最高管理员操作
+            # 超管保护在前：目标是超管时整体操作直接拒绝（403），不泄露改密守卫细节
             # （本人走 change-password 流程；启动期 YAML 重置走 allow_super_admin_reset）
+            target = None
             if not allow_super_admin_reset:
-                await self._ensure_not_super_admin(
-                    await self.user_repository.get_user_by_id(user_id, use_cache=False)
-                )
+                target = await self.user_repository.get_user_by_id(user_id, use_cache=False)
+                await self._ensure_not_super_admin(target)
+            # M-04 凭证确认：非管理员经本接口修改密码必须验证当前密码——
+            # 「持 token ≠ 本人意愿」，被盗 access token 不得改密锁出原主人。
+            # 复核修正：同时豁免 allow_super_admin_reset——startup.py 启动期重置
+            # 只传 allow_super_admin_reset 不传 operator_is_admin，守卫若不豁免
+            # 会要求 old_password 直接崩。管理员重置他人密码不受影响。
+            if not operator_is_admin and not allow_super_admin_reset:
+                from novamind.core.auth.hashing import verify_password_async
+
+                if not update_data.get("old_password"):
+                    raise AuthenticationError("修改密码需提供当前密码")
+                if not target or not await verify_password_async(
+                    update_data["old_password"], target.password_hash
+                ):
+                    raise AuthenticationError("当前密码错误")
             from novamind.core.auth.hashing import get_password_hash_async
             user_update.password = await get_password_hash_async(update_data["password"])
             password_changed = True

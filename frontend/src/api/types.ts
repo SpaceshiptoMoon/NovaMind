@@ -80,6 +80,8 @@ export interface UpdateUserRequest {
   // null 表示显式清空手机号；undefined 才是"不提交该字段"（后端 exclude_unset 语义）
   phone?: string | null
   password?: string
+  /** 当前密码；非管理员经 PUT /users/{id} 修改密码时必填（M-04 凭证确认） */
+  old_password?: string
   is_admin?: boolean
   status?: number
 }
