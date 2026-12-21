@@ -172,9 +172,14 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
         # token 数浮动，如 DashScope 同一模型观测到 20 与 25 两个值）。
         self._learned_batch_limit: int | None = None
 
+        # 连接槽必须用兜底后的实例字段而非原始参数：max_concurrent=0 时
+        # Semaphore 已兜到 1，若此处仍按 0 构造 Limits(max_connections=0)，
+        # 请求永远等不到连接槽、挂起依旧（复核修正）。
+        max_connections = self._max_concurrent * 2
+        assert max_connections >= 2  # _sanitize_max_concurrent 保证 >= 1，结构上恒真
         http_client = build_openai_http_client(
             timeout=timeout,
-            max_connections=max_concurrent * 2,
+            max_connections=max_connections,
         )
         self.client = AsyncOpenAI(
             api_key=self.api_key,

@@ -111,6 +111,24 @@ def build_openai_http_client(
     )
 
 
+def _sanitize_max_concurrent(value: int | None) -> int:
+    """并发上限的构造层不变量兜底：合法域是正整数，非法值一律落 1。
+
+    asyncio.Semaphore 的合法域是正整数——0 会构造出永久挂起的信号量
+    （六条客户端线首步 `async with self._get_semaphore()`，计数 0 永久等待、
+    零请求零日志）。schema 层 validator 是第一道闸，本函数是构造层第二道。
+
+    Args:
+        value: 构造器传入的并发上限；None/bool/非 int/小于 1 均视为非法。
+
+    Returns:
+        合法并发上限（>= 1）。
+    """
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return value
+    return 1
+
+
 @dataclass
 class StreamChunk:
     """流式输出统一块——thinking 模式适配层（中转站）的核心类型
@@ -214,7 +232,7 @@ class BaseLLM(ABC):
         self.timeout = timeout
         self.max_retries = max_retries
         self._semaphore = None
-        self._max_concurrent = max_concurrent
+        self._max_concurrent = _sanitize_max_concurrent(max_concurrent)
         # 影响输出分布的构造级配置（子类按需追加，如归一化开关），进结果缓存签名
         self._cache_sig_extra: dict[str, Any] = {}
 
@@ -433,7 +451,7 @@ class BaseEmbedding(ABC):
         self.timeout = timeout
         self.max_retries = max_retries
         self._semaphore = None
-        self._max_concurrent = max_concurrent
+        self._max_concurrent = _sanitize_max_concurrent(max_concurrent)
         self._http_client_lock = None
         # 影响向量输出的构造级配置（子类按需追加，如归一化开关），进结果缓存签名
         self._cache_sig_extra: dict[str, Any] = {}
@@ -520,7 +538,7 @@ class BaseRerank(ABC):
         self.timeout = timeout
         self.max_retries = max_retries
         self._semaphore = None
-        self._max_concurrent = max_concurrent
+        self._max_concurrent = _sanitize_max_concurrent(max_concurrent)
         self._http_client = None
         self._http_client_lock = None
 

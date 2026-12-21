@@ -130,9 +130,14 @@ class OpenAICompatibleLLM(BaseLLM):
         self.quirks = quirks if quirks is not None else resolve_quirks(base_url, model_name)
 
         # OpenAI 客户端：禁用 SDK 内置重试，由 tenacity 统一管理重试。
+        # 连接槽必须用兜底后的实例字段而非原始参数：max_concurrent=0 时
+        # Semaphore 已兜到 1，若此处仍按 0 构造 Limits(max_connections=0)，
+        # 请求永远等不到连接槽、挂起依旧（复核修正）。
+        max_connections = self._max_concurrent * 2
+        assert max_connections >= 2  # _sanitize_max_concurrent 保证 >= 1，结构上恒真
         http_client = build_openai_http_client(
             timeout=timeout,
-            max_connections=max_concurrent * 2,
+            max_connections=max_connections,
         )
         self.client = AsyncOpenAI(
             api_key=self.api_key,
