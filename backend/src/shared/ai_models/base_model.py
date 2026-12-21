@@ -237,8 +237,25 @@ class BaseLLM(ABC):
         self._cache_sig_extra: dict[str, Any] = {}
 
     def cache_signature(self) -> str:
-        """结果缓存键用的配置指纹（提供商/模型/子类追加的输出配置）。"""
-        return client_cache_signature(self.base_url, self.model, self._cache_sig_extra)
+        """结果缓存键用的配置指纹（提供商/模型/子类追加的输出配置）。
+
+        quirks 中真正改变输出分布的字段（think/num_ctx/thinking_budget_ratio）
+        一并注入：同一 base_url+model 的配置行改写这些键后签名轮换，600s TTL
+        内不再命中旧 quirks 生成的改写缓存（串键修复）。stream_only/supports_*
+        等不影响输出分布的字段不进签名，避免稀释缓存命中。
+
+        getattr duck-typing 访问 quirks（不 import llm 包，避免撞环，同
+        resolve_capabilities 先例）；缺字段的 quirks 声明与无 quirks 属性的
+        基类（如 BaseEmbedding）零行为变化，存量缓存键不失效。
+        """
+        sig_extra = dict(self._cache_sig_extra)
+        quirks = getattr(self, "quirks", None)
+        if quirks is not None:
+            for name in ("think", "num_ctx", "thinking_budget_ratio"):
+                value = getattr(quirks, name, None)
+                if value is not None:
+                    sig_extra[f"quirks.{name}"] = value
+        return client_cache_signature(self.base_url, self.model, sig_extra)
 
     def _get_semaphore(self) -> asyncio.Semaphore:
         """延迟创建 Semaphore，确保在事件循环内初始化"""
