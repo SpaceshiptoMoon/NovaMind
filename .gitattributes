@@ -1,0 +1,3 @@
+# L-24: 钉死曾 CRLF/LF 混用的两个模型文件，防止行尾回退
+backend/src/features/knowledge_space/models/document_task.py text eol=lf
+backend/src/features/knowledge_space/models/document_task_batch.py text eol=lf
