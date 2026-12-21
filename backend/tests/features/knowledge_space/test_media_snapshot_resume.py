@@ -31,11 +31,18 @@ PIPELINE_MODULE = SRC_ROOT / "features" / "knowledge_space" / "services" / "docu
 
 
 def test_video_branch_has_snapshot_resume():
-    """视频入口：抽帧前必须有快照命中检查 + resume 尾。"""
+    """视频入口：抽帧前必须有快照命中检查 + resume 尾。
+
+    六段拆分后快照命中检查位于 _try_video_snapshot_resume 段内，
+    门禁扫描 _VideoStageContext 起至 process_video_document 止的全部
+    视频阶段函数，删除任一段的快照接线仍会触发本断言。
+    """
     src = MEDIA_MODULE.read_text(encoding="utf-8")
+    stage_pos = src.find("class _VideoStageContext")
     fn_pos = src.find("async def process_video_document")
     fn_end = src.find("\nasync def ", fn_pos + 10)
-    body = src[fn_pos:fn_end]
+    start = stage_pos if stage_pos != -1 and stage_pos < fn_pos else fn_pos
+    body = src[start:fn_end]
     assert "load_parse_snapshot" in body, "视频分支未接 load_parse_snapshot（快照只写不读）"
     assert "snapshot_fingerprint" in body, "视频分支未做指纹命中检查"
     assert "_video_resume_tail" in body, "视频分支缺少 resume 尾接线"

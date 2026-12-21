@@ -5,7 +5,8 @@
 指纹匹配即续跑；只有 REPROCESS 语义（配置可能已变）保留全量清理，
 且新增 ``{base}_artifacts/``（管道快照）前缀与 storage 快照指针清空。
 
-测试直接对 ``process_document_task`` 内联的重置判定逻辑做行为验证：
+重置判定与清理序列已从 ``process_document_task`` 拆出为
+``_resolve_force_full_reset`` / ``_reprocess_full_reset``，测试直调真实函数：
 mock 仓储/客户端/管道入口，断言各模式下 ES 删除与 MinIO 前缀删除的调用次数。
 """
 
@@ -37,22 +38,20 @@ def _make_task(process_mode: int, batch_id=None, status=0):
 
 
 def evaluate_reset(task, batch_repo_result):
-    """镜像 process_document_task 的重置判定（重构后行为）。
+    """直调真实判定 ``_resolve_force_full_reset``（拆分前判定内联无法单独调用，
+    曾以逐行镜像替代；拆分后镜像撤销，测试直接锁定真实实现防行为漂移）。
 
-    真实逻辑内联在 try 块中无法单独调用；此函数逐行镜像该判定，
-    若源码判定变更，本测试的 expect 断言会暴露行为漂移。
+    batch_repo_result 沿用原约定传批次对象或 None，此处包一层最小仓储桩。
     """
-    from novamind.features.knowledge_space.models.document_task import TaskProcessMode
-    from novamind.features.knowledge_space.models.document_task_batch import BatchAction
+    from novamind.features.knowledge_space.tasks.document_tasks import (
+        _resolve_force_full_reset,
+    )
 
-    force_full_reset = False
-    if task.process_mode == TaskProcessMode.REPROCESS:
-        force_full_reset = True
-    elif task.batch_id:
-        batch = batch_repo_result
-        if batch and batch.action == BatchAction.REPROCESS:
-            force_full_reset = True
-    return force_full_reset
+    class _Repo:
+        async def get_by_id(self, batch_id):
+            return batch_repo_result
+
+    return asyncio.run(_resolve_force_full_reset(task, _Repo()))
 
 
 def test_reprocess_mode_triggers_full_reset():
@@ -117,11 +116,18 @@ def test_completed_history_does_not_reset():
     assert TaskStatus.COMPLETED is not None  # 引用存在，但判定不用它（见 evaluate_reset 实现）
 
 
-def test_reprocess_cleans_artifacts_prefix_and_snapshot_state():
+def test_reprocess_cleans_artifacts_prefix_and_snapshot_state(monkeypatch):
     """REPROCESS 清理清单包含 {base}_artifacts/ 前缀，并清空 storage 快照指针。
 
-    模拟 process_document_task force_full_reset 分支的 MinIO 清理序列。
+    直调真实 ``_reprocess_full_reset``（拆分前清理序列内联无法单独调用，
+    曾以重演前缀列表的模拟替代）；wiki 清洗/ES/MinIO 客户端全部桩掉，
+    断言真实实现按序删除四个前缀并清空快照指针。
     """
+    import novamind.features.knowledge_space.tasks.wiki_tasks as wiki_tasks_module
+    import novamind.shared.storage.client_factory as client_factory_module
+    from novamind.features.knowledge_space.tasks.document_tasks import (
+        _reprocess_full_reset,
+    )
 
     deleted_prefixes = []
 
@@ -129,6 +135,27 @@ def test_reprocess_cleans_artifacts_prefix_and_snapshot_state():
         async def delete_objects_by_prefix(self, bucket, prefix):
             deleted_prefixes.append(prefix)
             return 3
+
+    class FakeES:
+        async def delete_document_chunks(self, space_id, document_id):
+            return None
+
+    async def fake_get_minio(cls):
+        return FakeMinio()
+
+    async def fake_get_es(cls):
+        return FakeES()
+
+    async def fake_scrub(session, document_id, reason):
+        return None
+
+    monkeypatch.setattr(
+        client_factory_module.ClientFactory, "get_minio_client", classmethod(fake_get_minio),
+    )
+    monkeypatch.setattr(
+        client_factory_module.ClientFactory, "get_elasticsearch_client", classmethod(fake_get_es),
+    )
+    monkeypatch.setattr(wiki_tasks_module, "scrub_pending_wiki_ingest", fake_scrub)
 
     doc = SimpleNamespace(
         id=9,
@@ -143,23 +170,17 @@ def test_reprocess_cleans_artifacts_prefix_and_snapshot_state():
         },
     )
 
-    async def run_reset(session):
-        minio_client = FakeMinio()
-        base = doc.get_storage_info()["minio_object_name"]
-        bucket = doc.get_storage_info()["minio_bucket"]
-        for prefix in ("_frames/", "_figures/", "_parsed/", "_artifacts/"):
-            await minio_client.delete_objects_by_prefix(bucket, f"{base}{prefix}")
-        if doc.storage and doc.storage.get("pipeline_snapshots"):
-            doc.storage = {**doc.storage, "pipeline_snapshots": {}}
-            await session.commit()
-
-    session = SimpleNamespace(commits=0)
-
     class _S:
-        async def commit(self):
-            session.commits += 1
+        def __init__(self):
+            self.commits = 0
 
-    asyncio.run(run_reset(_S()))
+        async def commit(self):
+            self.commits += 1
+
+    session = _S()
+    asyncio.run(_reprocess_full_reset(
+        session, doc, document_id=9, space_id=1, job_id="job-x",
+    ))
 
     assert deleted_prefixes == [
         "spaces/1/kb/2/docs/9/report.pdf_frames/",
@@ -168,7 +189,8 @@ def test_reprocess_cleans_artifacts_prefix_and_snapshot_state():
         "spaces/1/kb/2/docs/9/report.pdf_artifacts/",
     ]
     assert doc.storage["pipeline_snapshots"] == {}
-    assert session.commits == 1
+    # 两次 commit：wiki 清洗后一次 + 快照指针清空后一次（真实函数的完整序列）
+    assert session.commits == 2
 
 
 def test_retry_does_not_clean_anything():
