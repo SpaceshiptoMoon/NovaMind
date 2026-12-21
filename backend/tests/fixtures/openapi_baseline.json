@@ -442,18 +442,15 @@
       "Body_generate_video_narrative_api_v1_spaces__space_id__knowledge_bases__kb_id__documents__document_id__narrative_post": {
         "properties": {
           "llm_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "合成用 LLM 模型（留空=上传者默认 LLM）",
-            "title": "Llm Model"
+            "description": "合成用 LLM 模型（必填；取知识库视频解析配置的叙事合成模型）",
+            "minLength": 1,
+            "title": "Llm Model",
+            "type": "string"
           }
         },
+        "required": [
+          "llm_model"
+        ],
         "title": "Body_generate_video_narrative_api_v1_spaces__space_id__knowledge_bases__kb_id__documents__document_id__narrative_post",
         "type": "object"
       },
@@ -16026,7 +16023,8 @@
                 "$ref": "#/components/schemas/Body_generate_video_narrative_api_v1_spaces__space_id__knowledge_bases__kb_id__documents__document_id__narrative_post"
               }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {

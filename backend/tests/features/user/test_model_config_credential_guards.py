@@ -138,21 +138,12 @@ class TestExtraConfigNumericRanges:
                 extra_config={key: value},
             )
 
-    def test_update_and_instance_schemas_same_guard(self):
-        """Update 与实例级请求同样拦截（六个带 extra_config 的模型一致生效）。"""
-        from novamind.features.user.schemas.model_config_schema import (
-            AddInstanceModelRequest,
-            ModelInstanceCreate,
-            ModelInstanceUpdate,
-        )
-        for schema, payload in (
-            (ModelConfigUpdate, {}),
-            (ModelInstanceCreate, {"provider": "openai", "name": "n"}),
-            (ModelInstanceUpdate, {}),
-            (AddInstanceModelRequest, {"model_type": "llm", "model": "m"}),
-        ):
-            with pytest.raises(ValidationError, match="须为整数"):
-                schema(**payload, extra_config={"timeout": None})
+    def test_update_schema_same_guard(self):
+        """Update 请求同样拦截（实例层已退场，仅余 Update 一个带 extra_config 的更新入口）。"""
+        from novamind.features.user.schemas.model_config_schema import ModelConfigUpdate
+
+        with pytest.raises(ValidationError, match="须为整数"):
+            ModelConfigUpdate(extra_config={"timeout": None})
 
 
 class TestServiceBoundedKnob:

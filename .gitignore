@@ -143,3 +143,8 @@ test.http
 # 本地部署实验（deploy/paddleocr-vl 等，含 .env 凭证，勿提交）
 # ========================================
 /deploy/
+
+# GUI 测试与设计产物（本地生成，不入库）
+gui-test-screenshots/
+.oil-ui/
+architecture-demo.svg

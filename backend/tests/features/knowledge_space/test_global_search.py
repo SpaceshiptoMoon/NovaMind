@@ -565,7 +565,9 @@ def test_route_requires_auth():
 
     app = FastAPI()
     app.include_router(gs_router, prefix="/api/v1/search")
-    route = app.routes[-1]
+    # starlette 1.x：include_router 产出 _IncludedRouter 包装（无 .endpoint），
+    # 真实 APIRoute 挂在其 original_router.routes 下——取末条路由的语义不变
+    route = app.routes[-1].original_router.routes[-1]
     params = inspect.signature(route.endpoint).parameters
     auth_param = params.get("user_id")
     assert auth_param is not None and auth_param.default is not None, "全局检索必须依赖 get_current_user_id"
