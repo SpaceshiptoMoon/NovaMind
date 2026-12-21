@@ -397,22 +397,38 @@ class ElasticsearchClient:
     async def delete_document_chunks(self, space_id: int, document_id: int) -> int:
         """delete_by_query 清空文档全部分块，返回实际删除数。
 
+        两态语义（审计 N-07）：索引不存在按"无可清理"降级返回 0；其余失败
+        原样抛出——索引前清理/重处理前清理的"必须中止"守卫依赖真实异常，
+        折叠成 0 会让守卫成死代码（残留旧 chunk 进检索的错误结果方向）。
+
         Args:
             space_id: 空间 ID。
             document_id: 文档 ID。
 
         Returns:
-            实际删除的分块数（异常降级返回 0）。
+            实际删除的分块数；索引不存在（能力缺失方向）返回 0。
+
+        Raises:
+            Exception: delete_by_query 真实失败或响应报告部分失败时原样抛出。
         """
         index_name = self.generate_index_name(space_id)
         try:
             result = await self.es_client.delete_by_query(
                 index=index_name, body={"query": {"term": {self._schema.field_names.document_id: document_id}}}
             )
-            return result.get("deleted", 0)
+        except NotFoundError:
+            # ES 9.x NotFoundError 已不是 TransportError 子类，单独降级；
+            # 能力缺失（索引尚未建）≠ 真失败
+            logger.info("删除文档分块：索引不存在，按无可清理处理", document_id=document_id)
+            return 0
         except Exception as e:
             logger.error("删除文档分块失败", document_id=document_id, error=str(e))
-            return 0
+            raise
+        # delete_by_query 的部分失败（conflicts 等）经响应内 failures 报告而非
+        # 异常——不检查会折叠成"全删干净"的假成功
+        if result.get("failures"):
+            raise RuntimeError(f"delete_by_query 部分失败: {result['failures'][:3]}")
+        return result.get("deleted", 0)
 
     async def chunk_exists(self, space_id: int, chunk_id: str) -> bool:
         """检查指定 chunk 是否存在于空间索引中（测评归因的索引存在性探测）。
