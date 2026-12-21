@@ -69,6 +69,20 @@ detect_local_gpu() {
 ensure_env() {
   if [[ -f .env ]]; then
     info ".env already exists"
+    # 占位值守卫（M-05）：已存在的 .env 若仍含模板公开占位值，密钥等同公开。
+    # 不做静默替换（避免覆盖用户已改过的其余值），报错退出让人工替换。
+    local leaked=""
+    for placeholder in your-mysql-password your-minio-access-key your-minio-secret-key \
+                       your-jwt-secret-key your-aes256-encryption-key your-admin-password; do
+      if grep -q "$placeholder" .env; then
+        leaked="$leaked $placeholder"
+      fi
+    done
+    if [[ -n "$leaked" ]]; then
+      error ".env still contains template placeholder values:$leaked"
+      error "These are public repository values (credentials effectively leaked). Replace them with strong random values in .env, then re-run."
+      exit 1
+    fi
     return
   fi
 

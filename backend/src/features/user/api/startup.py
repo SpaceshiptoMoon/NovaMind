@@ -2,6 +2,7 @@
 from novamind.core.authorization.permission_codes import PRESET_ROLE_PERMISSIONS, SystemPermission
 from novamind.core.database.database import get_db_session
 from novamind.core.middleware.structured_logging import get_logger
+from novamind.core.security.config_validator import TEMPLATE_PLACEHOLDER_VALUES
 from novamind.features.user.models.role import Permission, Role, RolePermission
 from novamind.features.user.models.user import UserStatus
 from novamind.features.user.repository.user_repository import UserRepository
@@ -23,6 +24,15 @@ async def create_admin_user() -> None:
     if not admin_config.create_on_startup:
         logger.info("跳过创建管理员账户（配置设置）")
         return
+
+    # 占位密码守卫（M-05）：照模板部署时 ADMIN_PASSWORD 是仓库公开值，
+    # 以它创建/重置管理员等同公开凭据，必须拒绝（fail-fast 阻断启动）
+    admin_password = admin_config.password or ""
+    if not admin_password or admin_password in TEMPLATE_PLACEHOLDER_VALUES:
+        raise ValueError(
+            "ADMIN_PASSWORD 为空或为模板占位值，拒绝以公开密码创建/重置管理员；"
+            "请在仓库根 .env 设置强密码（8-30 位，含大小写字母/数字/特殊字符）"
+        )
 
     try:
         async with get_db_session() as db:
@@ -277,10 +287,9 @@ async def _sync_local_whisper_models(db) -> None:
     本地档位是基础设施供给：由 YAML/部署决定并下载，此处仅负责把已下载档位
     注册为每个用户的模型行。注册/建用户入口也会即时供给新用户。
     """
-    from sqlalchemy import select
-
     from novamind.features.user.models.user import User as UserModel
     from novamind.features.user.services.model_config_service import ModelConfigService
+    from sqlalchemy import select
 
     user_ids = (await db.execute(select(UserModel.id))).scalars().all()
     if not user_ids:
@@ -301,11 +310,10 @@ async def _sync_local_whisper_models(db) -> None:
 
 async def _migrate_legacy_protocol_values(db) -> None:
     """存量模型行协议改名 + 类型重分类（幂等数据迁移，全部命中零行时零写入）。"""
-    from sqlalchemy import text
-
     from novamind.features.user.repository.model_config_repository import (
         MODEL_TYPE_MAP,
     )
+    from sqlalchemy import text
 
     for type_key, old_value, new_value, reason in _PROTOCOL_VALUE_RENAMES:
         model_type = MODEL_TYPE_MAP[type_key].value

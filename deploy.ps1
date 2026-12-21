@@ -110,6 +110,28 @@ function New-RandomHex([int]$Bytes = 16) {
 function Ensure-EnvFile {
     if (Test-Path ".env") {
         Write-Info ".env already exists"
+        # 占位值守卫（M-05）：已存在的 .env 若仍含模板公开占位值，密钥等同公开。
+        # 不做静默替换（避免覆盖用户已改过的其余值），报错退出让人工替换。
+        # 占位串是纯 ASCII，任何编码下按序读取都逐字节可匹配。
+        $placeholders = @(
+            "your-mysql-password",
+            "your-minio-access-key",
+            "your-minio-secret-key",
+            "your-jwt-secret-key",
+            "your-aes256-encryption-key",
+            "your-admin-password"
+        )
+        $leaked = @()
+        foreach ($p in $placeholders) {
+            if (Select-String -Path (Join-Path $RootDir ".env") -Pattern $p -SimpleMatch -Quiet) {
+                $leaked += $p
+            }
+        }
+        if ($leaked.Count -gt 0) {
+            throw (".env still contains template placeholder values: " + ($leaked -join ", ") +
+                ". These are public repository values (credentials effectively leaked). " +
+                "Replace them with strong random values in .env, then re-run.")
+        }
         return
     }
 
