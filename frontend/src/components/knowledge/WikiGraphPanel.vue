@@ -135,6 +135,7 @@
           <template v-else-if="drawerPage">
             <div v-if="drawerPage.summary" class="dsum">{{ drawerPage.summary }}</div>
             <!-- 正文：[[slug|title]] 预处理为站内链接后渲染，点击代理跳对应节点 -->
+            <!-- eslint-disable-next-line vue/no-v-html -- 产物经 renderMarkdown 消毒（utils/markdown.ts 安全契约）；基线豁免，禁止新增裸点位 -->
             <div class="dcontent markdown-body" v-html="drawerHtml" @click="onDrawerContentClick" />
             <div class="pb-cap">互链页面 · {{ drawerPage.out_links.length + drawerPage.in_links.length }}</div>
             <template v-if="drawerPage.out_links.length">

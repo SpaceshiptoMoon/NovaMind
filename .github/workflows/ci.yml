@@ -79,6 +79,11 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      - name: Audit production dependencies
+        working-directory: frontend
+        # L-29 依赖审计门禁：生产依赖出现 high 及以上公告即失败（H-01 清零后启用 high 档）
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Run type check
         working-directory: frontend
         run: npm run type-check

@@ -1,4 +1,5 @@
 <template>
+  <!-- eslint-disable-next-line vue/no-v-html -- 产物经 renderMarkdown 消毒（utils/markdown.ts 安全契约）；基线豁免，禁止新增裸点位 -->
   <div class="markdown-body" v-html="rendered" />
 </template>
 

@@ -93,11 +93,13 @@
                       <span class="page-type-badge" :data-type="item.page_type">{{
                         typeLabel(item.page_type)
                       }}</span>
+                      <!-- eslint-disable vue/no-v-html -- 产物经 renderMarkdown 消毒后手动转义关键词高亮片段（utils/markdown.ts 安全契约）；基线豁免，禁止新增裸点位（v-html 属性独占一行，disable-next-line 压不到属性行，故用紧贴本元素的 disable/enable 对） -->
                       <span
                         v-if="searchSnippetHtml(item)"
                         class="page-snippet"
                         v-html="searchSnippetHtml(item)"
                       ></span>
+                      <!-- eslint-enable vue/no-v-html -->
                     </button>
                     <p v-if="!searchResults.length" class="empty-hint">无匹配页面</p>
                   </div>
@@ -225,11 +227,13 @@
                       </div>
 
                       <!-- 正文：[[slug|title]] 链接预处理后渲染 -->
+                      <!-- eslint-disable vue/no-v-html -- 产物经 renderMarkdown 消毒（utils/markdown.ts 安全契约）；基线豁免，禁止新增裸点位（v-html 属性独占一行，disable-next-line 压不到属性行，故用紧贴本元素的 disable/enable 对） -->
                       <div
                         class="page-body markdown-body"
                         v-html="renderedContent"
                         @click="onContentClick"
                       ></div>
+                      <!-- eslint-enable vue/no-v-html -->
 
                       <!-- 相关页面：互链 + 反链提升为阅读流内的自助导航（HelpView/Docusaurus 模式） -->
                       <div v-if="relatedItems.length" class="related-block">

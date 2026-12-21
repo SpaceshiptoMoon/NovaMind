@@ -29,6 +29,17 @@ export default defineConfigWithVueTs(
   ...pluginOxlint.buildFromOxlintConfigFile('.oxlintrc.json'),
 
   {
+    // 必须位于上方 oxlint spread 之后：oxlint 映射块按顺序覆盖同名规则，
+    // 放在其前会被关闭。v-html 产物一律经 renderMarkdown 消毒后才允许挂载，
+    // 存量 4 处已行内豁免，新增裸点位直接 lint 报错（L-29）。
+    name: 'no-new-v-html',
+    files: ['**/*.vue'],
+    rules: {
+      'vue/no-v-html': 'error',
+    },
+  },
+
+  {
     name: 'allow-common-component-names',
     files: ['src/components/common/*.vue'],
     rules: {
