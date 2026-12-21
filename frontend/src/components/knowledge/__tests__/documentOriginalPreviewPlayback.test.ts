@@ -39,7 +39,13 @@ beforeEach(() => {
   window.URL.revokeObjectURL = vi.fn() as typeof window.URL.revokeObjectURL
 })
 
-async function mountAndFlush(props: Record<string, unknown>) {
+type PreviewProps = {
+  spaceId: number
+  kbId: number
+  document: DocType | null
+}
+
+async function mountAndFlush(props: PreviewProps) {
   const wrapper = mount(DocumentOriginalPreview, { props })
   await flushPromises()
   return wrapper
