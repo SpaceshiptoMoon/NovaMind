@@ -2,7 +2,7 @@
 import traceback
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from novamind.core.middleware import metrics as pipeline_metrics
@@ -16,6 +16,13 @@ from novamind.shared.utils.time_utils import now_china
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = get_logger(__name__)
+
+if TYPE_CHECKING:
+    from novamind.features.knowledge_space.models.document import Document
+    from novamind.features.knowledge_space.models.document_task import DocumentTask
+    from novamind.features.knowledge_space.repository.document_task_batch_repository import (
+        DocumentTaskBatchRepository,
+    )
 
 
 def _get_task_queue_max_tries() -> int:
@@ -195,8 +202,7 @@ async def process_document_task(
             断裂，异步解析日志只能靠 document_id 人工串联（批次 5 贯通）。
     """
     from novamind.core.database.database import get_db_session
-    from novamind.features.knowledge_space.models.document_task import TaskProcessMode, TaskStatus
-    from novamind.features.knowledge_space.models.document_task_batch import BatchAction
+    from novamind.features.knowledge_space.models.document_task import TaskStatus
     from novamind.features.knowledge_space.repository.document_repository import DocumentRepository
     from novamind.features.knowledge_space.repository.document_task_batch_repository import (
         DocumentTaskBatchRepository,
@@ -288,165 +294,23 @@ async def process_document_task(
             # RETRY/PROCESS/arq 自动重试/孤儿恢复不再预删任何产物——由管道指纹决定
             # 续跑（指纹匹配复用快照）或失效重建（指纹不匹配时管道内级联失效），
             # 保证 embedding 阶段失败的重试不重跑已成功的昂贵解析（VLM/OCR/ASR）。
-            force_full_reset = False
-
-            if task.process_mode == TaskProcessMode.REPROCESS:
-                force_full_reset = True
-            elif task.batch_id:
-                batch = await batch_repo.get_by_id(task.batch_id)
-                if batch and batch.action == BatchAction.REPROCESS:
-                    force_full_reset = True
+            force_full_reset = await _resolve_force_full_reset(task, batch_repo)
 
             if force_full_reset:
-                # reparse 队列卫生（对齐 WeKnora scrubWikiPendingIngest）：
-                # 取消本文档 pending/running 的 wiki 生成（含 arq 层 job 键
-                # 手术），防旧分块触发的生成烧 LLM。不写墓碑不删页——页面
-                # 去留由解析成功后新一轮 ingest 的合并更新接管。
-                try:
-                    from novamind.features.knowledge_space.tasks.wiki_tasks import (
-                        scrub_pending_wiki_ingest,
-                    )
-
-                    await scrub_pending_wiki_ingest(
-                        session, document_id, "文档重新解析，取消本轮 wiki 生成",
-                    )
-                    await session.commit()
-                except Exception as wiki_scrub_err:
-                    logger.warning(
-                        "reparse 前清洗 pending wiki 生成失败（不阻断）",
-                        document_id=document_id, error=str(wiki_scrub_err),
-                    )
-
-                try:
-                    from novamind.features.knowledge_space.exceptions import (
-                        PermanentProcessingError,
-                    )
-                    from novamind.shared.storage.client_factory import ClientFactory
-                    es_client = await ClientFactory.get_elasticsearch_client()
-                    await es_client.delete_document_chunks(
-                        space_id=space_id,
-                        document_id=document_id,
-                    )
-                    logger.info("重新处理前已清除旧 ES 分块", document_id=document_id, job_id=job_id)
-                except PermanentProcessingError:
-                    raise
-                except Exception as cleanup_err:
-                    # REPROCESS 语义 = 全量重建。旧 ES 分块清不掉就不能进管道：
-                    # 若新解析分块数变少，旧 chunk 残留进检索且无人再清（错误结果
-                    # 方向）。永久错误终判 FAILED，可手动 RETRY（重试同样走
-                    # REPROCESS 全量清理），与"失败方向必须安全"一致。
-                    logger.error(
-                        "重新处理前清除旧 ES 分块失败，任务置失败（可手动 RETRY）",
-                        document_id=document_id, error=str(cleanup_err),
-                    )
-                    raise PermanentProcessingError(
-                        document_id=document_id,
-                        error_message=f"重处理前清理旧 ES 分块失败: {cleanup_err}",
-                    ) from cleanup_err
-
-                # 清理 MinIO 旧帧目录（{base_object}_frames/ 前缀）：视频重处理时帧数/idx 可能
-                # 变化，主对象覆盖但高序号旧帧成孤儿；delete_document_chunks 只清 ES 不清 MinIO。
-                try:
-                    from novamind.shared.storage.client_factory import ClientFactory
-                    frame_storage_info = document.get_storage_info()
-                    frame_bucket = frame_storage_info.get("minio_bucket")
-                    frame_base = frame_storage_info.get("minio_object_name")
-                    if frame_bucket and frame_base:
-                        minio_client = await ClientFactory.get_minio_client()
-                        deleted = await minio_client.delete_objects_by_prefix(
-                            frame_bucket, f"{frame_base}_frames/",
-                        )
-                        if deleted:
-                            logger.info(
-                                "重处理前已清理旧视频帧", document_id=document_id,
-                                deleted_frames=deleted,
-                            )
-                        # 同时清理 PDF figure 图片目录（{base_object}_figures/ 前缀）
-                        deleted_figures = await minio_client.delete_objects_by_prefix(
-                            frame_bucket, f"{frame_base}_figures/",
-                        )
-                        if deleted_figures:
-                            logger.info(
-                                "重处理前已清理旧 PDF figure 图片", document_id=document_id,
-                                deleted_figures=deleted_figures,
-                            )
-                        # 同步清理解析全文目录（{base_object}_parsed/ 前缀）：
-                        # 重处理会重新生成 full_text.md，清理避免旧解析产物残留。
-                        deleted_parsed = await minio_client.delete_objects_by_prefix(
-                            frame_bucket, f"{frame_base}_parsed/",
-                        )
-                        if deleted_parsed:
-                            logger.info(
-                                "重处理前已清理旧解析全文", document_id=document_id,
-                                deleted_parsed=deleted_parsed,
-                            )
-                        # 清理管道快照目录（{base_object}_artifacts/ 前缀）+ storage 快照指针：
-                        # REPROCESS 全量重做，旧切分/向量快照不应残留。
-                        from novamind.engines.document.contracts import artifacts_dir_name
-
-                        deleted_artifacts = await minio_client.delete_objects_by_prefix(
-                            frame_bucket, f"{artifacts_dir_name(frame_base)}/",
-                        )
-                        if deleted_artifacts:
-                            logger.info(
-                                "重处理前已清理旧管道快照", document_id=document_id,
-                                deleted_artifacts=deleted_artifacts,
-                            )
-                        if document.storage and document.storage.get("pipeline_snapshots"):
-                            document.storage = {
-                                **document.storage,
-                                "pipeline_snapshots": {},
-                            }
-                            await session.commit()
-                except Exception as frame_cleanup_err:
-                    logger.warning(
-                        "重处理前清理旧视频帧/figure 图片失败", document_id=document_id, error=str(frame_cleanup_err),
-                    )
-
-            # 3. 从 MinIO 流式下载到本地临时文件（8MB 分块写盘，不进内存）。
-            # 大视频（2GB 级）整包 download_document 会把 worker 内存打穿；
-            # 管道按 file_path 消费（视频透传路径/图像音频按需 read_bytes/
-            # 文本直接复用），临时文件 finally 统一清理。
-            from novamind.features.knowledge_space.exceptions import (
-                DocumentProcessingError,
-                PermanentProcessingError,
-            )
-            storage_info = document.get_storage_info()
-            # 边界守卫：无 MinIO 定位信息（桶/对象键）时下载必然失败，且重试
-            # 不会让键名长出来——判永久性错误直接终判，而非把 None 透传给
-            # MinIO SDK 换来正则匹配 TypeError 的隐晦堆栈。
-            if not storage_info.get("minio_bucket") or not storage_info.get("minio_object_name"):
-                raise PermanentProcessingError(
-                    document_id=document_id,
-                    error_message=(
-                        f"文档 {document.filename} 缺少对象存储定位信息"
-                        "（storage.minio_bucket/minio_object_name），无法下载解析"
-                    ),
+                await _reprocess_full_reset(
+                    session, document,
+                    document_id=document_id, space_id=space_id, job_id=job_id,
                 )
 
-            from novamind.shared.storage.client_factory import ClientFactory
-            minio_client = await ClientFactory.get_minio_client()
+            # 3. 从 MinIO 流式下载到本地临时文件 + 4. 执行核心 pipeline。
+            # 下载与 pipeline 共用本 except：对象丢失（NoSuchKey/NoSuchBucket）直接
+            # 永久终判给直达文案，非 S3 错误原样 re-raise，MemoryError 池重建等
+            # 下游分流不受影响。
+            downloaded_path: str | None = None
+            from novamind.features.knowledge_space.exceptions import PermanentProcessingError
 
-            import tempfile as _tempfile
-
-            from novamind.setting.yaml_config import get_config as _get_config
-            download_dir = _get_config().knowledge_base.parsing.download_tmp_dir or None
-            _dl_tmp = _tempfile.NamedTemporaryFile(
-                suffix=f".{document.file_type or 'bin'}", delete=False, dir=download_dir,
-            )
-            downloaded_path = _dl_tmp.name
-            _dl_tmp.close()
             try:
-                downloaded_bytes = await minio_client.download_document_to_file(
-                    bucket_name=storage_info.get("minio_bucket"),
-                    object_name=storage_info.get("minio_object_name"),
-                    dest_path=downloaded_path,
-                )
-                if downloaded_bytes <= 0:
-                    raise DocumentProcessingError(
-                        document_id=document_id,
-                        error_message=f"文档 {document.filename} 下载内容为空（0 字节）",
-                    )
+                downloaded_path = await _download_document_to_tmp(document)
 
                 # 4. 执行核心 pipeline
                 # worker 入口点构造具体 ModelConfigService 作为 ModelConfigPort 注入
@@ -466,10 +330,8 @@ async def process_document_task(
                 # 对象丢失（DB 记录在、MinIO 对象不在，如存储被清理）：重试不可能
                 # 让键名长出来——直接永久终判给直达文案，不烧 arq 重试次数
                 #（doc 96 实测：NoSuchKey 被当可重试错误，白烧 max_tries 次）。
-                # 与上方「缺定位信息」守卫同款永久语义。getattr 判定避开 S3Error
+                # 与「缺定位信息」守卫同款永久语义。getattr 判定避开 S3Error
                 # 的模块级 import（本文件下载段为懒 import 风格）。
-                # 注意：下载与 pipeline 共用本 except，非 S3 错误原样 re-raise，
-                # MemoryError 池重建等下游分流不受影响。
                 if getattr(dl_exc, "code", None) in ("NoSuchKey", "NoSuchBucket"):
                     raise PermanentProcessingError(
                         document_id=document_id,
@@ -480,64 +342,17 @@ async def process_document_task(
                     ) from dl_exc
                 raise
             finally:
-                Path(downloaded_path).unlink(missing_ok=True)
+                # 下载中途失败时临时文件由 _download_document_to_tmp 自行清理
+                # （此时 downloaded_path 仍为 None，此处跳过）
+                if downloaded_path is not None:
+                    Path(downloaded_path).unlink(missing_ok=True)
 
-            # 5. 成功：标记任务完成
-            pipeline_metrics.inc("documents_completed")
-            task.mark_completed(result)
-            await session.commit()
-            if task.batch_id:
-                await batch_repo.refresh_summary(task.batch_id)
-                await session.commit()
-
-            # 6. 失效搜索缓存（旁路入口统一走 search_cache；失败在 helpers 层
-            #    告警 + TTL 兜底，此处仅在确有删除时报成功，不误报）
-            deleted = await invalidate_kb_search_cache(kb_id)
-            if deleted:
-                logger.info("搜索缓存已失效", kb_id=kb_id, deleted=deleted)
-
-            # 7. 移除追踪映射（任务已 COMMIT 成功，unbind 失败不应让 arq 把
-            #    已完成的 job 标记为失败；残留映射由活跃检查自愈）
-            await _unbind_job_safely(document_id, job_id=job_id)
-            logger.info("arq 任务完成：文档处理成功", document_id=document_id, job_id=job_id)
-            # 终态通知上传者（commit 后）
-            await _notify_document_terminal(
-                "completed",
-                **notify_ctx,
+            # 5-9. 成功收尾：标记完成/批次摘要/缓存失效/解绑/通知/下游触发
+            await _finalize_document_success(
+                session, task, batch_repo, result,
+                document_id=document_id, kb_id=kb_id, space_id=space_id, job_id=job_id,
+                notify_ctx=notify_ctx,
             )
-
-            # 8. Wiki 生成触发（KB 开启 wiki 才入队；失败不影响文档任务终态）
-            try:
-                await _trigger_wiki_ingest_if_enabled(
-                    kb_id=kb_id, space_id=space_id, document_id=document_id,
-                )
-            except Exception as wiki_err:
-                logger.warning(
-                    "wiki 生成入队失败（不影响文档任务）",
-                    document_id=document_id, kb_id=kb_id, error=str(wiki_err),
-                )
-
-            # 8b. 视频叙事合成触发（KB 开启 narrative_synthesis 且为视频族才入队）
-            try:
-                await _trigger_narrative_if_enabled(
-                    kb_id=kb_id, space_id=space_id, document_id=document_id,
-                )
-            except Exception as narrative_err:
-                logger.warning(
-                    "视频叙事合成入队失败（不影响文档任务）",
-                    document_id=document_id, kb_id=kb_id, error=str(narrative_err),
-                )
-
-            # 9. kb-ops 新版识别（B2 旁路：判定失败不影响上传；只建议不自动）
-            try:
-                await detect_new_version_suggestions(
-                    space_id=space_id, kb_id=kb_id, new_doc_id=document_id,
-                )
-            except Exception as nv_err:
-                logger.warning(
-                    "新版识别判定异常（已忽略）",
-                    document_id=document_id, kb_id=kb_id, error=str(nv_err),
-                )
 
         except DocumentCancelledError:
             # 用户主动取消
@@ -740,6 +555,280 @@ async def process_document_task(
                 from arq import Retry
                 pipeline_metrics.inc("retries_scheduled")
                 raise Retry(retry_delay_seconds)
+
+
+async def _resolve_force_full_reset(task: "DocumentTask", batch_repo: "DocumentTaskBatchRepository") -> bool:
+    """判定是否 REPROCESS 全量清理。
+
+    任务级 process_mode=REPROCESS，或所属批次 action=REPROCESS 时成立；
+    RETRY/PROCESS 一律返回 False（续跑/失效由管道指纹接管）。
+    """
+    from novamind.features.knowledge_space.models.document_task import TaskProcessMode
+    from novamind.features.knowledge_space.models.document_task_batch import BatchAction
+
+    if task.process_mode == TaskProcessMode.REPROCESS:
+        return True
+    if task.batch_id:
+        batch = await batch_repo.get_by_id(task.batch_id)
+        if batch and batch.action == BatchAction.REPROCESS:
+            return True
+    return False
+
+
+async def _reprocess_full_reset(
+    session: AsyncSession,
+    document: "Document",
+    *,
+    document_id: int,
+    space_id: int,
+    job_id: str,
+) -> None:
+    """REPROCESS 全量清理：wiki 生成清洗 + ES 分块删除 + MinIO 旧产物清理。
+
+    wiki 清洗与 MinIO 前缀清理失败仅告警不阻断（能力缺失方向安全）；
+    ES 分块清不掉即抛永久错误终判——旧块残留进检索是错误结果方向。
+
+    Raises:
+        PermanentProcessingError: 旧 ES 分块清理失败（可手动 RETRY 重走清理）。
+    """
+    # reparse 队列卫生（对齐 WeKnora scrubWikiPendingIngest）：
+    # 取消本文档 pending/running 的 wiki 生成（含 arq 层 job 键
+    # 手术），防旧分块触发的生成烧 LLM。不写墓碑不删页——页面
+    # 去留由解析成功后新一轮 ingest 的合并更新接管。
+    try:
+        from novamind.features.knowledge_space.tasks.wiki_tasks import (
+            scrub_pending_wiki_ingest,
+        )
+
+        await scrub_pending_wiki_ingest(
+            session, document_id, "文档重新解析，取消本轮 wiki 生成",
+        )
+        await session.commit()
+    except Exception as wiki_scrub_err:
+        logger.warning(
+            "reparse 前清洗 pending wiki 生成失败（不阻断）",
+            document_id=document_id, error=str(wiki_scrub_err),
+        )
+
+    try:
+        from novamind.features.knowledge_space.exceptions import (
+            PermanentProcessingError,
+        )
+        from novamind.shared.storage.client_factory import ClientFactory
+        es_client = await ClientFactory.get_elasticsearch_client()
+        await es_client.delete_document_chunks(
+            space_id=space_id,
+            document_id=document_id,
+        )
+        logger.info("重新处理前已清除旧 ES 分块", document_id=document_id, job_id=job_id)
+    except PermanentProcessingError:
+        raise
+    except Exception as cleanup_err:
+        # REPROCESS 语义 = 全量重建。旧 ES 分块清不掉就不能进管道：
+        # 若新解析分块数变少，旧 chunk 残留进检索且无人再清（错误结果
+        # 方向）。永久错误终判 FAILED，可手动 RETRY（重试同样走
+        # REPROCESS 全量清理），与"失败方向必须安全"一致。
+        logger.error(
+            "重新处理前清除旧 ES 分块失败，任务置失败（可手动 RETRY）",
+            document_id=document_id, error=str(cleanup_err),
+        )
+        raise PermanentProcessingError(
+            document_id=document_id,
+            error_message=f"重处理前清理旧 ES 分块失败: {cleanup_err}",
+        ) from cleanup_err
+
+    # 清理 MinIO 旧帧目录（{base_object}_frames/ 前缀）：视频重处理时帧数/idx 可能
+    # 变化，主对象覆盖但高序号旧帧成孤儿；delete_document_chunks 只清 ES 不清 MinIO。
+    try:
+        from novamind.shared.storage.client_factory import ClientFactory
+        frame_storage_info = document.get_storage_info()
+        frame_bucket = frame_storage_info.get("minio_bucket")
+        frame_base = frame_storage_info.get("minio_object_name")
+        if frame_bucket and frame_base:
+            minio_client = await ClientFactory.get_minio_client()
+            deleted = await minio_client.delete_objects_by_prefix(
+                frame_bucket, f"{frame_base}_frames/",
+            )
+            if deleted:
+                logger.info(
+                    "重处理前已清理旧视频帧", document_id=document_id,
+                    deleted_frames=deleted,
+                )
+            # 同时清理 PDF figure 图片目录（{base_object}_figures/ 前缀）
+            deleted_figures = await minio_client.delete_objects_by_prefix(
+                frame_bucket, f"{frame_base}_figures/",
+            )
+            if deleted_figures:
+                logger.info(
+                    "重处理前已清理旧 PDF figure 图片", document_id=document_id,
+                    deleted_figures=deleted_figures,
+                )
+            # 同步清理解析全文目录（{base_object}_parsed/ 前缀）：
+            # 重处理会重新生成 full_text.md，清理避免旧解析产物残留。
+            deleted_parsed = await minio_client.delete_objects_by_prefix(
+                frame_bucket, f"{frame_base}_parsed/",
+            )
+            if deleted_parsed:
+                logger.info(
+                    "重处理前已清理旧解析全文", document_id=document_id,
+                    deleted_parsed=deleted_parsed,
+                )
+            # 清理管道快照目录（{base_object}_artifacts/ 前缀）+ storage 快照指针：
+            # REPROCESS 全量重做，旧切分/向量快照不应残留。
+            from novamind.engines.document.contracts import artifacts_dir_name
+
+            deleted_artifacts = await minio_client.delete_objects_by_prefix(
+                frame_bucket, f"{artifacts_dir_name(frame_base)}/",
+            )
+            if deleted_artifacts:
+                logger.info(
+                    "重处理前已清理旧管道快照", document_id=document_id,
+                    deleted_artifacts=deleted_artifacts,
+                )
+            if document.storage and document.storage.get("pipeline_snapshots"):
+                document.storage = {
+                    **document.storage,
+                    "pipeline_snapshots": {},
+                }
+                await session.commit()
+    except Exception as frame_cleanup_err:
+        logger.warning(
+            "重处理前清理旧视频帧/figure 图片失败", document_id=document_id, error=str(frame_cleanup_err),
+        )
+
+
+async def _download_document_to_tmp(document: "Document") -> str:
+    """从 MinIO 流式下载文档到本地临时文件（8MB 分块写盘，不进内存）。
+
+    大视频（2GB 级）整包 download_document 会把 worker 内存打穿；
+    管道按 file_path 消费（视频透传路径/图像音频按需 read_bytes/文本直接
+    复用）。成功返回临时文件路径，由调用方 finally 统一清理；下载中途
+    失败由本函数自行清理不留半截文件。
+
+    Raises:
+        PermanentProcessingError: storage 缺少 MinIO 定位信息（重试无益）。
+        DocumentProcessingError: 下载内容为空（0 字节）。
+    """
+    from novamind.features.knowledge_space.exceptions import (
+        DocumentProcessingError,
+        PermanentProcessingError,
+    )
+    storage_info = document.get_storage_info()
+    # 边界守卫：无 MinIO 定位信息（桶/对象键）时下载必然失败，且重试
+    # 不会让键名长出来——判永久性错误直接终判，而非把 None 透传给
+    # MinIO SDK 换来正则匹配 TypeError 的隐晦堆栈。
+    if not storage_info.get("minio_bucket") or not storage_info.get("minio_object_name"):
+        raise PermanentProcessingError(
+            document_id=document.id,
+            error_message=(
+                f"文档 {document.filename} 缺少对象存储定位信息"
+                "（storage.minio_bucket/minio_object_name），无法下载解析"
+            ),
+        )
+
+    from novamind.shared.storage.client_factory import ClientFactory
+    minio_client = await ClientFactory.get_minio_client()
+
+    import tempfile as _tempfile
+
+    from novamind.setting.yaml_config import get_config as _get_config
+    download_dir = _get_config().knowledge_base.parsing.download_tmp_dir or None
+    _dl_tmp = _tempfile.NamedTemporaryFile(
+        suffix=f".{document.file_type or 'bin'}", delete=False, dir=download_dir,
+    )
+    downloaded_path = _dl_tmp.name
+    _dl_tmp.close()
+    try:
+        downloaded_bytes = await minio_client.download_document_to_file(
+            bucket_name=storage_info.get("minio_bucket"),
+            object_name=storage_info.get("minio_object_name"),
+            dest_path=downloaded_path,
+        )
+    except Exception:
+        # 下载失败不留半截临时文件（异常继续上抛，与原内联 finally 清理同效）
+        Path(downloaded_path).unlink(missing_ok=True)
+        raise
+    if downloaded_bytes <= 0:
+        Path(downloaded_path).unlink(missing_ok=True)
+        raise DocumentProcessingError(
+            document_id=document.id,
+            error_message=f"文档 {document.filename} 下载内容为空（0 字节）",
+        )
+    return downloaded_path
+
+
+async def _finalize_document_success(
+    session: AsyncSession,
+    task: "DocumentTask",
+    batch_repo: "DocumentTaskBatchRepository",
+    result: dict[str, Any],
+    *,
+    document_id: int,
+    kb_id: int,
+    space_id: int,
+    job_id: str,
+    notify_ctx: dict[str, Any],
+) -> None:
+    """成功收尾：标记完成 → 批次摘要 → 失效缓存 → 解绑 → 通知 → 下游触发。
+
+    各下游触发（wiki/叙事/新版识别）失败均只告警，不影响已完成的任务终态。
+    """
+    # 5. 成功：标记任务完成
+    pipeline_metrics.inc("documents_completed")
+    task.mark_completed(result)
+    await session.commit()
+    if task.batch_id:
+        await batch_repo.refresh_summary(task.batch_id)
+        await session.commit()
+
+    # 6. 失效搜索缓存（旁路入口统一走 search_cache；失败在 helpers 层
+    #    告警 + TTL 兜底，此处仅在确有删除时报成功，不误报）
+    deleted = await invalidate_kb_search_cache(kb_id)
+    if deleted:
+        logger.info("搜索缓存已失效", kb_id=kb_id, deleted=deleted)
+
+    # 7. 移除追踪映射（任务已 COMMIT 成功，unbind 失败不应让 arq 把
+    #    已完成的 job 标记为失败；残留映射由活跃检查自愈）
+    await _unbind_job_safely(document_id, job_id=job_id)
+    logger.info("arq 任务完成：文档处理成功", document_id=document_id, job_id=job_id)
+    # 终态通知上传者（commit 后）
+    await _notify_document_terminal(
+        "completed",
+        **notify_ctx,
+    )
+
+    # 8. Wiki 生成触发（KB 开启 wiki 才入队；失败不影响文档任务终态）
+    try:
+        await _trigger_wiki_ingest_if_enabled(
+            kb_id=kb_id, space_id=space_id, document_id=document_id,
+        )
+    except Exception as wiki_err:
+        logger.warning(
+            "wiki 生成入队失败（不影响文档任务）",
+            document_id=document_id, kb_id=kb_id, error=str(wiki_err),
+        )
+
+    # 8b. 视频叙事合成触发（KB 开启 narrative_synthesis 且为视频族才入队）
+    try:
+        await _trigger_narrative_if_enabled(
+            kb_id=kb_id, space_id=space_id, document_id=document_id,
+        )
+    except Exception as narrative_err:
+        logger.warning(
+            "视频叙事合成入队失败（不影响文档任务）",
+            document_id=document_id, kb_id=kb_id, error=str(narrative_err),
+        )
+
+    # 9. kb-ops 新版识别（B2 旁路：判定失败不影响上传；只建议不自动）
+    try:
+        await detect_new_version_suggestions(
+            space_id=space_id, kb_id=kb_id, new_doc_id=document_id,
+        )
+    except Exception as nv_err:
+        logger.warning(
+            "新版识别判定异常（已忽略）",
+            document_id=document_id, kb_id=kb_id, error=str(nv_err),
+        )
 
 
 async def _mark_retrying(
