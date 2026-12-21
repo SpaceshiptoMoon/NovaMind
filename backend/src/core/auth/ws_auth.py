@@ -8,7 +8,10 @@ from __future__ import annotations
 from fastapi import WebSocket
 from novamind.core.auth.blacklist import check_auth_blacklists
 from novamind.core.auth.token import decode_access_token
+from novamind.core.middleware.structured_logging import get_logger
 from novamind.features.user.services.user_service import UserService
+
+logger = get_logger(__name__)
 
 _BEARER_PREFIX = "bearer."
 
@@ -66,7 +69,9 @@ async def ws_authenticate(
         return None, WS_CLOSE_UNAUTHENTICATED
     if user.get("is_deleted"):
         return None, WS_CLOSE_FORBIDDEN
-    if not user.get("is_active") and not user.get("is_admin"):
+    # 非活跃一律拒绝（N-03）：不按 admin 角色豁免——超管不可被停用由
+    # user_service._ensure_not_super_admin 守卫保证
+    if not user.get("is_active"):
         return None, WS_CLOSE_FORBIDDEN
 
     return (
@@ -82,9 +87,39 @@ async def ws_authenticate(
     )
 
 
+async def ws_recheck_blacklists(websocket: WebSocket) -> int | None:
+    """连接保活 ping 时的黑名单轻量复查（M-02，不含 DB 查询）。
+
+    DB 侧状态变更（停用/删除）由会话吊销统一入口的 ``disconnect_user`` 主动
+    断开覆盖；本复查只补黑名单维度的时效性（登出/改密后旧 access token 撑到
+    自然过期前仍可维持 WS）。失败方向安全：Redis 故障按命中处理断开连接
+    （fail-close，与用户级黑名单查询语义一致）。
+
+    Returns:
+        应当断开时返回 close code（4401）；健康返回 None。
+    """
+    token = ws_extract_token(websocket)
+    claims = decode_access_token(token) if token else None
+    if not claims or not claims.user_id:
+        return WS_CLOSE_UNAUTHENTICATED
+    try:
+        token_revoked, user_blacklisted = await check_auth_blacklists(
+            claims.jti, claims.user_id, token_iat=claims.iat
+        )
+    except Exception as e:
+        logger.warning(
+            "WS ping 黑名单复查失败（安全策略：fail-close，断开连接）", error=str(e)
+        )
+        return WS_CLOSE_UNAUTHENTICATED
+    if token_revoked or user_blacklisted:
+        return WS_CLOSE_UNAUTHENTICATED
+    return None
+
+
 __all__ = [
     "ws_extract_token",
     "ws_authenticate",
+    "ws_recheck_blacklists",
     "WS_CLOSE_UNAUTHENTICATED",
     "WS_CLOSE_FORBIDDEN",
     "bearer_token_from_subprotocols",

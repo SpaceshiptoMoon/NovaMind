@@ -364,7 +364,12 @@ async def update_user(
             if field in update_data:
                 raise PermissionDeniedError(message=f"无权修改 {field} 字段，需要管理员权限")
 
-    user = await user_service.update_user(user_id, user_update, operator_id=current_user["id"])
+    user = await user_service.update_user(
+        user_id,
+        user_update,
+        operator_id=current_user["id"],
+        operator_is_admin=is_admin,
+    )
 
     return user
 
@@ -398,8 +403,9 @@ async def delete_user(
     success = await user_service.soft_delete_user(user_id)
 
     if success:
-        # 软删除后立即使用户所有 Token 失效
-        await AuthService.blacklist_all_user_tokens(user_id)
+        # 软删除后走统一会话吊销入口（refresh 逐 jti 撤销 + iat 黑名单墙），
+        # 立即失效该用户全部凭证
+        await AuthService.revoke_all_user_sessions(user_id)
         return UserMessageResponse(message="用户已删除")
     else:
         raise UserNotFoundError(user_id=user_id)
@@ -433,9 +439,9 @@ async def deactivate_user(
 
     success, new_status = await user_service.toggle_user_status(user_id)
     if success:
-        # 停用后立即使用户所有 Token 失效
+        # 停用后走统一会话吊销入口（含 refresh 逐 jti 撤销），立即失效全部凭证
         if new_status == UserStatus.INACTIVE:
-            await AuthService.blacklist_all_user_tokens(user_id)
+            await AuthService.revoke_all_user_sessions(user_id)
         elif new_status == UserStatus.ACTIVE:
             # 重新激活时清除用户级黑名单，允许用户正常使用
             await AuthService.clear_user_blacklist(user_id)
@@ -473,11 +479,10 @@ async def logout_all_sessions(
     if target is not None and getattr(target, "is_super_admin", False):
         raise PermissionDeniedError(message="最高管理员账户不可强制下线")
 
-    # 1. 撤销登记在案的 refresh token（jti 黑名单 + 删除 user_tokens 记录）
-    revoked_count = await AuthService.logout_all_sessions(user_id)
-    # 2. 设置用户级黑名单（iat 比较）：未登记的 access token 也立即失效，
-    #    不留"access token 存活至自然过期"的窗口
-    await AuthService.blacklist_all_user_tokens(user_id)
+    # 统一会话吊销入口：撤销登记在案的 refresh token（jti 黑名单 + 删除
+    # user_tokens 记录）+ 用户级 iat 黑名单墙（未登记的 access token 也立即
+    # 失效，不留"access token 存活至自然过期"的窗口）。只调一次，勿连调
+    revoked_count = await AuthService.revoke_all_user_sessions(user_id)
     return LogoutAllSessionsResponse(
         message=f"已撤销用户 {user_id} 的所有会话",
         revoked_count=revoked_count,

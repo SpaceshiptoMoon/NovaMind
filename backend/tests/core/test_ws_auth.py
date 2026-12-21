@@ -1,11 +1,13 @@
-"""WebSocket 认证单测：``novamind.core.auth.ws_auth.ws_authenticate``。
+"""WebSocket 认证单测：``novamind.core.auth.ws_auth.ws_authenticate`` 与
+``ws_recheck_blacklists``（M-02 ping 复查）。
 
 ws_authenticate 返回 ``(user, close_code)``，不在内部 close（由 handler accept 后
-close 确保 code 精准传到客户端）。覆盖 4 条路径：
+close 确保 code 精准传到客户端）。覆盖路径：
 1. 有效 token + 活跃用户 → (user_dict, None)，不 close
 2. 无 subprotocol token → (None, 4401)
 3. 无效 token（解码失败）→ (None, 4401)
 4. 用户已删除（is_deleted=True）→ (None, 4403)
+5. ws_recheck_blacklists：拉黑/过期 → 4401；有效 → None；Redis 故障 fail-close → 4401
 
 JWT 解码走真实 ``decode_access_token`` —— 通过 monkeypatch ``token.get_config``
 注入已知 secret_key，避免依赖 YAML 配置文件。黑名单查询 ``is_user_blacklisted``
@@ -18,7 +20,7 @@ from unittest.mock import AsyncMock
 
 import jwt
 import pytest
-from novamind.core.auth.ws_auth import ws_authenticate
+from novamind.core.auth.ws_auth import ws_authenticate, ws_recheck_blacklists
 
 pytestmark = pytest.mark.unit
 
@@ -182,3 +184,74 @@ async def test_user_deleted(fake_config, no_blacklist):
     assert user is None
     assert close_code == 4403
     ws.close.assert_not_called()
+
+
+# ===== M-02：ping 时黑名单轻量复查 =====
+
+
+@pytest.mark.asyncio
+async def test_recheck_healthy_token_returns_none(fake_config, no_blacklist):
+    """有效 token 复查返回 None（连接保持）"""
+    token = _make_jwt(user_id=3, username="alive")
+    ws = FakeWS({"sec-websocket-protocol": f"bearer.{token}"})
+
+    assert await ws_recheck_blacklists(ws) is None
+
+
+@pytest.mark.asyncio
+async def test_recheck_blacklisted_token_returns_4401(fake_config, monkeypatch):
+    """token 级或用户级黑名单命中 → 4401"""
+    import novamind.core.auth.ws_auth as ws_mod
+
+    token = _make_jwt(user_id=4, username="revoked")
+    ws = FakeWS({"sec-websocket-protocol": f"bearer.{token}"})
+
+    for check_result in [(True, False), (False, True)]:
+        async def _check(jti, user_id, token_iat=None, _r=check_result):
+            return _r
+
+        monkeypatch.setattr(ws_mod, "check_auth_blacklists", _check)
+        assert await ws_recheck_blacklists(ws) == 4401
+
+
+@pytest.mark.asyncio
+async def test_recheck_expired_token_returns_4401(fake_config):
+    """过期 token 解码失败 → 4401"""
+    payload = {
+        "sub": "old",
+        "user_id": 5,
+        "username": "old",
+        "email": "old@x.com",
+        "is_admin": False,
+        "status": 1,
+        "type": "access",
+        "jti": "expired-jti",
+        "iat": 1000,
+        "exp": 2000,  # 远早于当前时间
+    }
+    expired = jwt.encode(payload, _TEST_SECRET, algorithm=_TEST_ALGORITHM)
+    ws = FakeWS({"sec-websocket-protocol": f"bearer.{expired}"})
+
+    assert await ws_recheck_blacklists(ws) == 4401
+
+
+@pytest.mark.asyncio
+async def test_recheck_no_token_returns_4401(fake_config):
+    """subprotocol 缺失 → 4401"""
+    ws = FakeWS({})
+    assert await ws_recheck_blacklists(ws) == 4401
+
+
+@pytest.mark.asyncio
+async def test_recheck_redis_failure_fails_closed(fake_config, monkeypatch):
+    """Redis 故障 fail-close：返回 4401 断开连接，不吞成放行"""
+    import novamind.core.auth.ws_auth as ws_mod
+
+    async def _boom(jti, user_id, token_iat=None):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(ws_mod, "check_auth_blacklists", _boom)
+    token = _make_jwt(user_id=6, username="any")
+    ws = FakeWS({"sec-websocket-protocol": f"bearer.{token}"})
+
+    assert await ws_recheck_blacklists(ws) == 4401

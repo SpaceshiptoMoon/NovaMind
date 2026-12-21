@@ -3,7 +3,11 @@
 """
 from fastapi import APIRouter, Depends, Query, WebSocket, WebSocketDisconnect
 from novamind.core.auth import get_user_status_resolver
-from novamind.core.auth.ws_auth import ws_authenticate, ws_extract_token
+from novamind.core.auth.ws_auth import (
+    ws_authenticate,
+    ws_extract_token,
+    ws_recheck_blacklists,
+)
 from novamind.core.ws import envelope, send_event
 from novamind.core.ws.connection_manager import manager as ws_manager
 from novamind.features.knowledge_space.api.dependencies import get_current_user_id
@@ -115,9 +119,10 @@ async def notification_ws(
 
     认证：subprotocol ``bearer.<jwt>``（ws_authenticate 校验，失败 close 4401/4403）。
     连接注册进 per-user ConnectionManager（同一用户多标签页 = 多连接，推送全达）。
-    客户端保活：定期发 ``{"action": "ping"}``，服务端回 ``pong``。服务端经此通道
-    推送 ``notification.new`` 事件（完整通知对象，前端直接 prepend 不回源）。
-    断连静默：DB 是事实源，30s 轮询兜底收敛。
+    客户端保活：定期发 ``{"action": "ping"}``，服务端回 ``pong``——回 pong 前先
+    轻量复查黑名单（ws_recheck_blacklists），命中则 close 4401 不再保活（M-02）。
+    服务端经此通道推送 ``notification.new`` 事件（完整通知对象，前端直接 prepend
+    不回源）。断连静默：DB 是事实源，30s 轮询兜底收敛。
     """
     user, close_code = await ws_authenticate(websocket, resolver)
     token = ws_extract_token(websocket)
@@ -132,6 +137,10 @@ async def notification_ws(
         while True:
             msg = await websocket.receive_json()
             if isinstance(msg, dict) and msg.get("action") == "ping":
+                recheck_code = await ws_recheck_blacklists(websocket)
+                if recheck_code is not None:
+                    await websocket.close(code=recheck_code)
+                    break
                 await send_event(websocket, envelope("pong", {}))
     except WebSocketDisconnect:
         pass

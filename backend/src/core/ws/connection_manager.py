@@ -58,6 +58,30 @@ class ConnectionManager:
             if not conns:
                 self._connections.pop(user_id, None)
 
+    async def disconnect_user(self, user_id: int, close_code: int = 4401) -> int:
+        """断开指定用户的全部活跃连接（吊销事件接线用，M-02）。
+
+        会话吊销统一入口尾部调用：改密/停用/删除后，被盗 token 建立的长连接
+        立即断开，不再存活至 TCP 自然超时。连接关闭失败按死连接处理静默摘除。
+
+        Args:
+            user_id: 用户 ID。
+            close_code: WS close code，默认 4401（凭证失效，前端按语义不重连）。
+
+        Returns:
+            断开的连接数；用户无连接返回 0。
+        """
+        async with self._lock:
+            conns = self._connections.pop(user_id, None)
+        if not conns:
+            return 0
+        for websocket in list(conns):
+            try:
+                await websocket.close(code=close_code)
+            except Exception as e:
+                logger.debug("通知 WS 断开失败（连接或已死）", user_id=user_id, error=str(e))
+        return len(conns)
+
     async def send_to_user(self, user_id: int, event: dict) -> bool:
         """向用户的所有活跃连接推送事件。
 
