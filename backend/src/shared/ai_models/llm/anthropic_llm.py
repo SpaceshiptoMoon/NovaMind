@@ -671,7 +671,10 @@ class AnthropicLLM(BaseLLM):
                     # 时截断语义（max_tokens→length）会在下游被兜底成 stop
                     final_message = getattr(stream, "get_final_message", None)
                     if final_message is not None:
-                        stop_reason = getattr(final_message(), "stop_reason", None)
+                        # get_final_message 是协程函数（anthropic SDK），漏 await
+                        # 只拿到协程对象 → stop_reason 恒 None，截断语义丢失
+                        final = await final_message()
+                        stop_reason = getattr(final, "stop_reason", None)
                     else:
                         stop_reason = None
                     yield StreamChunk(
