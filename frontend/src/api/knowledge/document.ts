@@ -1,4 +1,4 @@
-import { request, instance, tokenManager } from '../index'
+import { request, instance } from '../index'
 import type {
   DocumentListResponse,
   UploadDocumentResponse,
@@ -10,6 +10,7 @@ import type {
   DocumentTaskListResponse,
   DocumentTaskItemListResponse,
   DocumentPagesResponse,
+  PlaybackTicketResponse,
   VideoNarrativeResponse,
   VideoNarrativeTriggerResponse,
   DocumentReviewInfo,
@@ -271,16 +272,20 @@ export const documentApi = {
   },
 
   /**
-   * 构造视频流式播放 URL（HTTP Range 端点 + query token 鉴权）。
+   * 获取视频流式播放 URL（H-03：先以头鉴权换短期播放票据，再拼 ?ticket=）。
    *
-   * `<video>` 标签发起的子请求无法携带 Authorization 头，query 传 token 是其
-   * 通行鉴权方式；且整文件 blob 对 GB 级视频不可行，流式端点支持 206 分段与
-   * 进度条拖动。token 过期后播放报错，调用方需提示刷新（刷新登录后重建 URL）。
+   * `<video>` 标签发起的子请求无法携带 Authorization 头，改用 playback-ticket
+   * 端点签发的短期票据（默认 TTL 120 秒、绑定单文档、仅限 stream 端点）替代
+   * 30 分钟全效 access token，避免凭证进访问日志/浏览器历史。票据 TTL 内可
+   * 复用（拖动进度条会发多次 Range 子请求）；票据请求失败抛错，调用方按
+   * 播放失败提示。整文件 blob 对 GB 级视频不可行，流式端点支持 206 分段。
    */
-  getVideoStreamUrl(spaceId: number, kbId: number, docId: number): string {
+  async getVideoStreamUrl(spaceId: number, kbId: number, docId: number): Promise<string> {
     const baseURL = import.meta.env.VITE_API_BASE_URL || '/api/v1'
-    const token = tokenManager.getToken() || ''
-    const qs = `token=${encodeURIComponent(token)}`
+    const { ticket } = await request.post<PlaybackTicketResponse>(
+      `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/playback-ticket`,
+    )
+    const qs = `ticket=${encodeURIComponent(ticket)}`
     return `${baseURL}/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/stream?${qs}`
   },
 

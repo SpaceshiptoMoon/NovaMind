@@ -612,12 +612,17 @@ async function playClip(result: SearchResultItem) {
   const start = Number(meta.start_time)
   const end = Number(meta.end_time ?? start + 30)
   if (result.chunk_type === 'video') {
-    // 视频：不切片（ffmpeg 切视频延迟大），#t= 起止由浏览器在流上 seek
-    if (playingClipUrl.value) window.URL.revokeObjectURL(playingClipUrl.value)
-    const base = documentApi.getVideoStreamUrl(spaceId.value, result.kb_id, result.document_id)
-    playingClipUrl.value = `${base}#t=${start},${end}`
-    playingIsVideo.value = true
-    playingClipKey.value = key
+    // 视频：不切片（ffmpeg 切视频延迟大），#t= 起止由浏览器在流上 seek；
+    // 先取播放票据再拼 URL（H-03），失败提示且不改变当前播放态
+    try {
+      const base = await documentApi.getVideoStreamUrl(spaceId.value, result.kb_id, result.document_id)
+      if (playingClipUrl.value) window.URL.revokeObjectURL(playingClipUrl.value)
+      playingClipUrl.value = `${base}#t=${start},${end}`
+      playingIsVideo.value = true
+      playingClipKey.value = key
+    } catch {
+      ElMessage.error('视频片段获取失败')
+    }
     return
   }
   try {
