@@ -40,7 +40,6 @@ from novamind.features.knowledge_space.exceptions import (
     MemberNotFoundError,
     ParsedTextNotFoundError,
     QuestionGenerationError,
-    RerankError,
     # 检索相关
     SearchError,
     SpaceAccessDeniedError,
@@ -105,7 +104,6 @@ def setup_knowledge_space_exception_handlers(app: FastAPI) -> None:
         EmbeddingError: 400,
         InvalidSearchModeError: 400,
         InvalidSearchWeightError: 400,
-        RerankError: 400,
         QuestionGenerationError: 400,
         # Wiki 相关
         WikiPageNotFoundError: 404,

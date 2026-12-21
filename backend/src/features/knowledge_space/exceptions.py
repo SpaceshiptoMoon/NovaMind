@@ -504,16 +504,6 @@ class InvalidSearchWeightError(KnowledgeSpaceError):
         )
 
 
-class RerankError(KnowledgeSpaceError):
-    """Rerank 重排序错误"""
-
-    def __init__(self, message: str):
-        super().__init__(
-            message=message,
-            code="RERANK_ERROR",
-        )
-
-
 class QuestionGenerationError(KnowledgeSpaceError):
     """问题生成错误"""
 
@@ -634,7 +624,6 @@ __all__ = [
     "EmbeddingError",
     "InvalidSearchModeError",
     "InvalidSearchWeightError",
-    "RerankError",
     "QuestionGenerationError",
     "WikiPageNotFoundError",
     "WikiPageVersionConflictError",
