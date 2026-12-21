@@ -37,11 +37,12 @@ describe('isSafeInternalPath', () => {
 
   it('acts as a type guard narrowing unknown to string', () => {
     const target: unknown = '/home/spaces'
-    if (isSafeInternalPath(target)) {
-      const len: number = target.length
-      expect(len).toBeGreaterThan(0)
-    } else {
-      expect.unreachable('safe path must guard as string')
+    // 守卫失败直接抛错退出；expect 留在顶层避免 no-conditional-expect（oxlint 门禁）
+    if (!isSafeInternalPath(target)) {
+      throw new Error('safe path must guard as string')
     }
+    // len 显式标注 number：仅在 unknown 收窄为 string 时通过编译，即编译期断言
+    const len: number = target.length
+    expect(len).toBeGreaterThan(0)
   })
 })
