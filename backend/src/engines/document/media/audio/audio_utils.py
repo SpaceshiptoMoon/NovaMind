@@ -1298,11 +1298,10 @@ async def transcribe_audio_with_dashscope(
     """
     import uuid
 
-    import dashscope
     from novamind.shared.ai_models.asr import (
         await_transcription_async,
-        configure_dashscope,
         extract_segments,
+        resolve_dashscope_base_address,
         submit_transcription,
     )
 
@@ -1312,14 +1311,15 @@ async def transcribe_audio_with_dashscope(
             "云端 DashScope 转写需要调用方透传 model 与 api_key"
             "（部署级兜底由宿主路由层从 YAML asr 段解析），当前缺失"
         )
-    configure_dashscope(api_key, base_url)
 
     # 通过 Magic Bytes 检测真实音频格式，不再依赖文件扩展名
     ext, _mime = _detect_audio_format(file_content)
     suffix = f".{ext}"
+    # 日志读点打本次调用的归一地址而非进程级全局：全局写入已根除（H-05），
+    # 读全局会恒显 SDK 默认值、失去诊断价值。
     logger.info(
         "DashScope 音频转写: 检测到格式=%s, 文件大小=%d bytes, 模型=%s, base_url=%s",
-        ext, len(file_content), model, dashscope.base_http_api_url,
+        ext, len(file_content), model, resolve_dashscope_base_address(base_url) or "SDK 默认",
     )
 
     # 1. 写入临时文件
@@ -1342,8 +1342,11 @@ async def transcribe_audio_with_dashscope(
         task_response = submit_transcription(
             model=model, file_urls=[uploaded_url], language_hints=language_hints,
             diarization_enabled=diarization_enabled, speaker_count=speaker_count,
+            api_key=api_key, base_url=base_url,
         )
-        output_dict = await await_transcription_async(task_response.output.task_id)
+        output_dict = await await_transcription_async(
+            task_response.output.task_id, api_key=api_key, base_url=base_url,
+        )
         logger.info("DashScope 转写原始结果: %s", str(output_dict)[:2000])
 
         segments = extract_segments(output_dict)

@@ -349,17 +349,32 @@ export const request = {
         const responseText = xhr.responseText || ''
         const contentType = xhr.getResponseHeader('content-type') || ''
         const isJson = contentType.includes('application/json')
-        const payload = isJson && responseText ? JSON.parse(responseText) : responseText
+        // JSON 头但响应体非法 JSON 时兜底为原文——JSON.parse 裸调抛错会让
+        // Promise 永不 settle，上传按钮永久转圈（对齐 uploadChunked 的兜底语义）
+        let payload: unknown
+        try {
+          payload = isJson && responseText ? JSON.parse(responseText) : responseText
+        } catch {
+          // 置 responseText 而非 null——置 null 会让 2xx+非法 JSON resolve null；
+          // 字符串在非 2xx 分支取 .error 得 undefined → 落默认文案，2xx 按原文 resolve，两头语义都对
+          payload = responseText
+        }
 
         if (xhr.status >= 200 && xhr.status < 300) {
           resolve(payload as T)
           return
         }
 
+        // payload 已收窄为 unknown：错误体文案只认这三种形态，其余（含字符串原文）落默认文案
+        const errPayload = payload as {
+          error?: { message?: string }
+          message?: string
+          detail?: string
+        }
         const message =
-          payload?.error?.message ||
-          payload?.message ||
-          payload?.detail ||
+          errPayload?.error?.message ||
+          errPayload?.message ||
+          errPayload?.detail ||
           getDefaultMessage(xhr.status)
         ElMessage.error(message)
         reject(new Error(message))

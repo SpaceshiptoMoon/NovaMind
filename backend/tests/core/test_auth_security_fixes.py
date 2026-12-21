@@ -31,20 +31,28 @@ pytestmark = pytest.mark.unit
 
 
 class _FakeResolver:
-    """返回固定活跃用户的 UserStatusResolver 假实现。"""
+    """返回固定用户的 UserStatusResolver 假实现（活跃状态/角色可指定）。"""
 
-    def __init__(self, must_change_password: bool = False):
+    def __init__(
+        self,
+        must_change_password: bool = False,
+        *,
+        is_active: bool = True,
+        is_admin: bool = False,
+    ):
         self.must_change_password = must_change_password
+        self.is_active = is_active
+        self.is_admin = is_admin
 
     async def get_auth_status(self, user_id: int):
         return {
             "id": user_id,
             "username": "u",
             "email": "u@t.com",
-            "role_code": "viewer",
-            "is_admin": False,
-            "status": 1,
-            "is_active": True,
+            "role_code": "admin" if self.is_admin else "viewer",
+            "is_admin": self.is_admin,
+            "status": 1 if self.is_active else 0,
+            "is_active": self.is_active,
             "is_deleted": False,
             "must_change_password": self.must_change_password,
         }
@@ -128,7 +136,7 @@ async def test_change_password_writes_hash_directly(tmp_db, monkeypatch):
     async def _noop(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(AuthService, "blacklist_all_user_tokens", _noop)
+    monkeypatch.setattr(AuthService, "revoke_all_user_sessions", _noop)
 
     svc = UserService(UserRepository(tmp_db))
     assert await svc.change_password(user.id, "Old@1234", "New@12345") is True
@@ -164,7 +172,7 @@ async def test_admin_reset_password_roundtrip(tmp_db, monkeypatch):
     async def _noop(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(AuthService, "blacklist_all_user_tokens", _noop)
+    monkeypatch.setattr(AuthService, "revoke_all_user_sessions", _noop)
 
     svc = UserService(UserRepository(tmp_db))
     temp_password, uid = await svc.admin_reset_password(user.id)
@@ -302,3 +310,267 @@ async def test_update_role_invalidates_role_users_cache(tmp_db):
     await svc.update_role(role.id, permission_codes=["user.manage"])
 
     assert sorted(checker.invalidated) == sorted(u.id for u in users)
+
+
+# ==================== 5. N-03：非活跃用户一律拒绝（管理员不豁免）====================
+
+
+class _WSFakeConfig:
+    """注入已知 secret_key 的 security 段替身（供真实 decode_access_token 验签）。"""
+
+    class security:
+        secret_key = "n03-test-secret"
+        algorithm = "HS256"
+        access_token_expire_minutes = 30
+
+
+def _ws_jwt(user_id: int, is_admin: bool) -> str:
+    """签发字段与 AuthService.create_access_token 一致的 access token（exp 远未来）。"""
+    import jwt as pyjwt
+
+    payload = {
+        "sub": "u",
+        "user_id": user_id,
+        "username": "u",
+        "email": "u@t.com",
+        "role_code": "admin" if is_admin else "viewer",
+        "is_admin": is_admin,
+        "status": 1,
+        "type": "access",
+        "jti": "n03-jti",
+        "iat": 1000,
+        "exp": 9999999999,
+    }
+    return pyjwt.encode(payload, "n03-test-secret", algorithm="HS256")
+
+
+class _WSStub:
+    """最小 WebSocket 桩：只暴露 ws_authenticate 用到的 headers。"""
+
+    def __init__(self, token: str):
+        self.headers = {"sec-websocket-protocol": f"bearer.{token}"}
+
+
+@pytest.fixture
+def _ws_env(monkeypatch):
+    """WS 用例环境：token 解码可用 + 黑名单复查未命中。"""
+    import novamind.core.auth.token as token_mod
+    import novamind.core.auth.ws_auth as ws_mod
+
+    monkeypatch.setattr(token_mod, "get_config", lambda: _WSFakeConfig())
+
+    async def _ok(jti, user_id, token_iat=None):
+        return False, False
+
+    monkeypatch.setattr(ws_mod, "check_auth_blacklists", _ok)
+
+
+@pytest.fixture
+def _refresh_env(monkeypatch):
+    """refresh 用例环境：黑名单未命中、family 原语按缺失处理、Redis 写桩为内存。"""
+    from novamind.features.user.services import auth_service as auth_mod
+
+    async def _ok_check(jti, user_id, token_iat=None):
+        return False, False
+
+    async def _no_current(fam):
+        return None
+
+    async def _not_revoked(fam):
+        return False
+
+    async def _revoke(jti, expires_seconds=None):
+        return None
+
+    async def _add_token(user_id, jti, ttl):
+        return None
+
+    monkeypatch.setattr(auth_mod, "_core_check_auth_blacklists", _ok_check)
+    monkeypatch.setattr(auth_mod, "_core_family_current_jti", _no_current)
+    monkeypatch.setattr(auth_mod, "_core_is_family_revoked", _not_revoked)
+    monkeypatch.setattr(AuthService, "revoke_token", _revoke)
+    monkeypatch.setattr(AuthService, "_add_user_token", _add_token)
+
+
+@pytest.mark.asyncio
+async def test_inactive_admin_refresh_denied(_refresh_env):
+    """N-03 正例：INACTIVE 管理员经 refresh 不再复活管理权限（返回 None）。"""
+    from novamind.features.user.models.user import UserStatus
+
+    async def _inactive_admin(uid):
+        return {
+            "id": uid,
+            "username": "a",
+            "email": "a@t.com",
+            "role_code": "admin",
+            "is_admin": True,
+            "status": UserStatus.INACTIVE,
+        }
+
+    _, refresh = await AuthService.create_token_pair(
+        user_id=9, username="a", email="a@t.com", role_code="admin",
+    )
+    result = await AuthService.refresh_access_token(refresh, get_user_func=_inactive_admin)
+    assert result is None, "停用管理员不得经 refresh 复活"
+
+
+@pytest.mark.asyncio
+async def test_active_admin_refresh_unaffected(_refresh_env):
+    """N-03 反例：ACTIVE 管理员正常刷新不受影响。"""
+    from novamind.features.user.models.user import UserStatus
+
+    async def _active_admin(uid):
+        return {
+            "id": uid,
+            "username": "a",
+            "email": "a@t.com",
+            "role_code": "admin",
+            "is_admin": True,
+            "status": UserStatus.ACTIVE,
+        }
+
+    _, refresh = await AuthService.create_token_pair(
+        user_id=9, username="a", email="a@t.com", role_code="admin",
+    )
+    result = await AuthService.refresh_access_token(refresh, get_user_func=_active_admin)
+    assert result is not None, "活跃管理员刷新不应被状态检查误拒"
+
+
+@pytest.mark.asyncio
+async def test_inactive_admin_http_auth_denied(monkeypatch):
+    """N-03 正例：INACTIVE 管理员访问受保护端点被 403 拒绝。"""
+    _patch_blacklists(monkeypatch, revoked=False)
+    app = _make_app(_FakeResolver(is_active=False, is_admin=True))
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        token = await _create_token(user_id=11)
+        resp = await client.get("/api/v1/ping", headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_active_admin_http_auth_unaffected(monkeypatch):
+    """N-03 反例：ACTIVE 管理员正常访问不受影响。"""
+    _patch_blacklists(monkeypatch, revoked=False)
+    app = _make_app(_FakeResolver(is_active=True, is_admin=True))
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        token = await _create_token(user_id=11)
+        resp = await client.get("/api/v1/ping", headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_inactive_normal_user_still_denied(monkeypatch):
+    """N-03 现状保持：INACTIVE 普通用户仍被拒绝。"""
+    _patch_blacklists(monkeypatch, revoked=False)
+    app = _make_app(_FakeResolver(is_active=False, is_admin=False))
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        token = await _create_token(user_id=12)
+        resp = await client.get("/api/v1/ping", headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_inactive_admin_ws_handshake_4403(_ws_env):
+    """N-03 正例：INACTIVE 管理员 WS 握手被拒（4403）。"""
+    from unittest.mock import AsyncMock
+
+    from novamind.core.auth.ws_auth import ws_authenticate
+
+    resolver = type("R", (), {})()
+    resolver.get_auth_status = AsyncMock(
+        return_value={
+            "id": 13,
+            "username": "a",
+            "email": "a@t.com",
+            "is_admin": True,
+            "status": 0,
+            "is_active": False,
+            "is_deleted": False,
+        }
+    )
+    ws = _WSStub(_ws_jwt(13, is_admin=True))
+    user, close_code = await ws_authenticate(ws, resolver)
+    assert user is None
+    assert close_code == 4403, "停用管理员 WS 握手不得豁免"
+
+
+@pytest.mark.asyncio
+async def test_active_admin_ws_handshake_unaffected(_ws_env):
+    """N-03 反例：ACTIVE 管理员 WS 握手正常通过。"""
+    from unittest.mock import AsyncMock
+
+    from novamind.core.auth.ws_auth import ws_authenticate
+
+    resolver = type("R", (), {})()
+    resolver.get_auth_status = AsyncMock(
+        return_value={
+            "id": 13,
+            "username": "a",
+            "email": "a@t.com",
+            "is_admin": True,
+            "status": 1,
+            "is_active": True,
+            "is_deleted": False,
+        }
+    )
+    ws = _WSStub(_ws_jwt(13, is_admin=True))
+    user, close_code = await ws_authenticate(ws, resolver)
+    assert close_code is None
+    assert user is not None and user["is_admin"] is True
+
+
+# ==================== 6. N-09：门禁豁免判定用 scope["path"] ====================
+
+
+@pytest.mark.asyncio
+async def test_password_gate_forged_host_not_exempt(monkeypatch):
+    """伪造 Host 头注入豁免路径不能绕过强制改密门禁（非豁免端点仍 403）。"""
+    _patch_blacklists(monkeypatch, revoked=False)
+    app = _make_app(_FakeResolver(must_change_password=True))
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        token = await _create_token(user_id=7)
+        resp = await client.get(
+            "/api/v1/ping",
+            headers={"Authorization": f"Bearer {token}", "Host": "localhost/users/me"},
+        )
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == "PASSWORD_CHANGE_REQUIRED"
+
+
+@pytest.mark.asyncio
+async def test_password_gate_real_path_exempt_with_normal_host(monkeypatch):
+    """反例：正常 Host 下真实豁免路径照常放行（scope["path"] 判定不误伤）。"""
+    _patch_blacklists(monkeypatch, revoked=False)
+    app = _make_app(_FakeResolver(must_change_password=True))
+
+    @app.post("/api/v1/user/users/me/change-password")
+    async def change_pw(user: dict = Depends(get_current_user)):
+        return {"ok": True}
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        token = await _create_token(user_id=7)
+        resp = await client.post(
+            "/api/v1/user/users/me/change-password",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_non_gate_user_normal_host_passes(monkeypatch):
+    """反例：非强制改密用户经正常 Host 访问不受影响。"""
+    _patch_blacklists(monkeypatch, revoked=False)
+    app = _make_app(_FakeResolver(must_change_password=False))
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        token = await _create_token(user_id=7)
+        resp = await client.get(
+            "/api/v1/ping",
+            headers={"Authorization": f"Bearer {token}", "Host": "localhost"},
+        )
+        assert resp.status_code == 200

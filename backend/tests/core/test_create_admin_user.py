@@ -80,7 +80,7 @@ async def test_create_admin_user_when_existing_admin_resets_password_without_rol
             "novamind.features.user.api.startup.UserService", return_value=user_service
         ) as mock_svc_cls,
         patch(
-            "novamind.features.user.api.startup.AuthService.blacklist_all_user_tokens",
+            "novamind.features.user.api.startup.AuthService.revoke_all_user_sessions",
             new_callable=AsyncMock,
         ) as mock_blacklist,
     ):
@@ -155,3 +155,64 @@ async def test_create_admin_user_creates_new_admin_with_role_code(admin_config):
             role_code="admin",
         )
         user_service.update_user.assert_not_called()
+
+
+# ==================== 占位密码守卫（M-05，2026-12） ====================
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_password", ["your-admin-password", "", None])
+async def test_create_admin_user_rejects_placeholder_or_empty_password(bad_password):
+    """正例：ADMIN_PASSWORD 为空/None/模板占位值时拒绝创建管理员（fail-fast）。
+
+    守卫必须先于任何 DB 访问——不进 get_db_session，直接抛 ValueError。
+    """
+    from types import SimpleNamespace
+
+    from novamind.features.user.api.startup import create_admin_user
+
+    cfg = SimpleNamespace(
+        admin=SimpleNamespace(
+            create_on_startup=True,
+            reset_password_if_exists=True,
+            username="admin",
+            email="admin@e.com",
+            password=bad_password,
+            phone=None,
+        )
+    )
+
+    with (
+        patch("novamind.features.user.api.startup.get_config", return_value=cfg),
+        patch(
+            "novamind.features.user.api.startup.get_db_session"
+        ) as mock_db_session_ctx,
+    ):
+        with pytest.raises(ValueError, match="ADMIN_PASSWORD"):
+            await create_admin_user()
+        mock_db_session_ctx.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_create_admin_user_skips_guard_when_creation_disabled():
+    """反例相邻场景：create_on_startup=false 时不读密码，占位值不触发守卫。"""
+    from types import SimpleNamespace
+
+    from novamind.features.user.api.startup import create_admin_user
+
+    cfg = SimpleNamespace(
+        admin=SimpleNamespace(
+            create_on_startup=False,
+            reset_password_if_exists=True,
+            username="admin",
+            email="admin@e.com",
+            password="your-admin-password",
+            phone=None,
+        )
+    )
+
+    with patch(
+        "novamind.features.user.api.startup.get_config", return_value=cfg
+    ):
+        # 不抛异常、不触碰 DB
+        await create_admin_user()

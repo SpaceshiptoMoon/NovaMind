@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -60,6 +60,7 @@ from novamind.features.knowledge_space.services.pipeline_snapshots import (
     snapshots_enabled,
 )
 from novamind.features.knowledge_space.services.pipeline_steps import (
+    PipelineContext,
     TailInputs,
     begin_step,
     check_document_cancelled,
@@ -243,6 +244,7 @@ def build_engine_ocr_config() -> "OcrEngineConfig":
         openai_base_url=ocr.openai_base_url,
         dashscope_base_url=ocr.dashscope_base_url,
         render_dpi=ocr.render_dpi,
+        max_page_pixels=ocr.render_max_page_pixels,
         timeout=ocr.timeout,
     )
 
@@ -788,31 +790,75 @@ async def _video_resume_tail(
     )
 
 
+def _assemble_timeline(
+    descs: list[tuple[str, float, float, list[int]]],
+    skip_empty_anchor: bool = False,
+) -> tuple[str, dict[int, list[int]], dict[int, tuple[float | None, float | None]], int]:
+    """四元组 (desc, start, end, anchor_idx) 统一组装为全文/组映射/时间轴。
 
-async def process_video_document(
-    document: Document,
-    file_content: bytes | None,
-    session: AsyncSession,
-    logger,
-    task: DocumentTask | None = None,
-    model_config_port: ModelConfigService | None = None,
-    file_path: str | None = None,
-) -> None:
+    段落真实 end 直达时间轴，不再经帧时间轴近似（组首帧到下组首帧会把段
+    区间截短，末段更是 None）；skip_empty_anchor 时跳过未覆盖任何场景帧的
+    片段（video_native 均分兜底片，无锚点可挂）。
     """
-    视频文档处理管道
+    lines: list[str] = []
+    frame_groups: dict[int, list[int]] = {}
+    timeline_input: list[tuple[str, float, float | None, int]] = []
+    for desc, start_ts, end_ts, idx_list in descs:
+        if skip_empty_anchor and not idx_list:
+            continue
+        anchor_idx = idx_list[0]
+        lines.append(f"{format_time_anchor(start_ts, anchor_idx)} {desc}")
+        frame_groups[anchor_idx] = idx_list
+        timeline_input.append((desc, start_ts, end_ts, anchor_idx))
+    full_text = "\n\n".join(lines)
+    return full_text, frame_groups, build_frame_timeline_map(timeline_input), len(descs)
 
-    1. 提取关键帧（按 pipeline 配置的间隔和最大帧数）
-    2. 逐帧调 VLM 生成描述
-    3. MD 拼接全文 → 上传 MinIO
-    4. 统一文本切分
-    5. Embedding → ES 索引
 
-    批次 5b：model_config_port 由调用方（execute_document_pipeline）注入，
-    不再内部自建 ModelConfigService。
+@dataclass
+class _VideoStageContext:
+    """process_video_document 六段拆分的共享上下文（video 子配置解析结果）。
 
-    大文件路径：file_path 给出时抽帧直接吃文件路径（引擎 *_from_path 变体），
-    file_content 仅在 file_path 缺席时使用（二者由 execute_document_pipeline
-    互斥保证至少一个在场）。
+    各阶段函数经 stage 引用读取配置旋钮，避免长参数表；字段语义见
+    _resolve_video_stage_context 赋值处注释。
+    """
+
+    ctx: PipelineContext
+    pipeline_config: dict[str, Any]
+    parsing_config: dict[str, Any]
+    splitting_config: dict[str, Any]
+    video_config: dict[str, Any]
+    strategy: str
+    frame_interval: Any
+    max_frames: Any
+    vlm_skip_on_quota_error: bool
+    vlm_concurrency: int
+    scene_threshold: Any
+    scene_min_interval: Any
+    dedup_similarity_threshold: Any
+    group_size: Any
+    frame_seq_chunk_frames: Any
+    video_native_chunk_sec: Any
+    video_native_min_tail_sec: Any
+    video_native_concurrency: Any
+    video_native_fallback_to_frame_seq: bool
+
+
+async def _resolve_video_stage_context(
+    document: Document,
+    session: AsyncSession,
+    task: DocumentTask | None,
+    model_config_port: ModelConfigService | None,
+) -> _VideoStageContext:
+    """配置解析段：加载管道上下文并解析 video 子配置的全部旋钮。
+
+    Args:
+        document: 视频文档 ORM 实例。
+        session: 数据库会话。
+        task: 处理任务（可空，步骤推进用）。
+        model_config_port: 调用方注入的模型配置服务。
+
+    Returns:
+        各阶段共享的 _VideoStageContext。
     """
     ctx = await load_pipeline_context(session, document, task)
     pipeline_config = ctx.pipeline_config
@@ -845,93 +891,159 @@ async def process_video_document(
     video_native_fallback_to_frame_seq = bool(
         video_config.get("video_native_fallback_to_frame_seq", True)
     )
-
-    # 批次 5b：用注入的 ModelConfigService
-    mcs = model_config_port
-
-    # 1. 提取帧（按 strategy 路由：scene 场景抽帧，其余固定间隔）
-    logger.info(
-        "视频帧提取开始", document_id=document.id,
-        strategy=strategy, interval=frame_interval, max_frames=max_frames,
+    return _VideoStageContext(
+        ctx=ctx,
+        pipeline_config=pipeline_config,
+        parsing_config=parsing_config,
+        splitting_config=splitting_config,
+        video_config=video_config,
+        strategy=strategy,
+        frame_interval=frame_interval,
+        max_frames=max_frames,
+        vlm_skip_on_quota_error=vlm_skip_on_quota_error,
+        vlm_concurrency=vlm_concurrency,
+        scene_threshold=scene_threshold,
+        scene_min_interval=scene_min_interval,
+        dedup_similarity_threshold=dedup_similarity_threshold,
+        group_size=group_size,
+        frame_seq_chunk_frames=frame_seq_chunk_frames,
+        video_native_chunk_sec=video_native_chunk_sec,
+        video_native_min_tail_sec=video_native_min_tail_sec,
+        video_native_concurrency=video_native_concurrency,
+        video_native_fallback_to_frame_seq=video_native_fallback_to_frame_seq,
     )
-    if task:
-        await begin_step(session, task, "frames_extracted")
 
-    # ===== 解析快照命中检查（审计 P1#2：此前音视频快照只写不读，RETRY 时
-    # VLM 描述全量白烧）。指纹匹配即复用快照全文/时间线/帧路径，跳过抽帧+VLM。
-    video_parse_fp = ""
-    if snapshots_enabled():
-        try:
-            video_parse_fp = compute_parse_fingerprint(
-                parsing_config,
-                file_hash=document.file_hash or "",
-                file_type=document.file_type or "",
+
+async def _try_video_snapshot_resume(
+    *,
+    document: Document,
+    session: AsyncSession,
+    task: DocumentTask | None,
+    logger,
+    model_config_port: ModelConfigService | None,
+    stage: _VideoStageContext,
+    parse_fingerprint: str,
+) -> dict[str, Any] | None:
+    """快照 resume 段：解析指纹匹配即复用快照全文走 resume 尾。
+
+    Returns:
+        命中并完成 resume 尾时返回其结果；未命中/不可用返回 None
+        （调用方继续全量抽帧+VLM）。
+    """
+    if not (parse_fingerprint and snapshot_fingerprint(document, "parse") == parse_fingerprint):
+        return None
+    snap = await load_parse_snapshot(document, await _snap_minio(), logger)
+    if snap and payload_fingerprint_matches(snap, "parse_fingerprint", parse_fingerprint):
+        snap_text = str(snap.get("full_text") or "")
+        if snap_text.strip():
+            logger.info(
+                "视频解析快照命中，复用帧描述（跳过抽帧+VLM）",
+                document_id=document.id, char_count=len(snap_text),
             )
-        except Exception as fp_exc:
-            logger.warning("视频解析指纹计算失败，不启用快照", document_id=document.id, error=str(fp_exc))
-
-    if video_parse_fp and snapshot_fingerprint(document, "parse") == video_parse_fp:
-        snap = await load_parse_snapshot(document, await _snap_minio(), logger)
-        if snap and payload_fingerprint_matches(snap, "parse_fingerprint", video_parse_fp):
-            snap_text = str(snap.get("full_text") or "")
-            if snap_text.strip():
-                logger.info(
-                    "视频解析快照命中，复用帧描述（跳过抽帧+VLM）",
-                    document_id=document.id, char_count=len(snap_text),
-                )
-                if task:
-                    await finish_step_committed(session, task, "frames_extracted", metrics={"resumed": True, "frame_count": None})
-                    await begin_step(session, task, "descriptions_generated")
-                return await _video_resume_tail(
-                    document=document, session=session, task=task, logger=logger,
-                    model_config_port=model_config_port, ctx=ctx,
-                    splitting_config=splitting_config,
-                    full_text=snap_text,
-                    snap=snap, parse_fingerprint=video_parse_fp,
-                    pipeline_config=pipeline_config,
-                )
-        logger.info("视频解析快照未命中/不可用，走全量抽帧+VLM", document_id=document.id)
-
-    # ===== c3 音轨 ASR 融合（旁白）：ffmpeg 提取原始视频音轨 → ASR 转写。
-    # 在 VLM 描述前执行——本地 ASR 忙碌上抛重入队时不白烧 VLM 配额；
-    # 凭证缺失/提取失败/转写失败告警跳过（能力缺失方向安全，帧描述独立可用）。
-    # transcribe_audio 开关与 asr_model/language 由视频解析配置给出（c4 加
-    # schema 字段；此处直接读 video_config dict，配置未显式开启时零行为变化）。
-    audio_segments: list[dict[str, Any]] = []
-    transcribe_enabled = bool(video_config.get("transcribe_audio", False))
-    if transcribe_enabled:
-        # 视频 audio 子配置结构独立（video.transcribe_audio 开关 + video.asr_model/
-        # video.language），热词沿用同一视频子配置，留空 = 不注入；引擎参数
-        # （档位/设备/束宽/VAD）与音频文档共用 YAML 全局配置（_build_engine_audio_config）。
-        engine_audio_config = _build_engine_audio_config()
-        # 严格模式：音轨转写已显式启用即必须选择 ASR 模型
-        audio_asr_model = video_config.get("asr_model")
-        if not audio_asr_model:
-            raise PermanentProcessingError(
-                document_id=document.id,
-                error_message=(
-                    f"视频 {document.filename} 已启用旁白转写但未配置 ASR 模型，"
-                    "请在知识库视频解析配置中选择（本地 Whisper 各档位或云端模型）"
-                ),
+            if task:
+                await finish_step_committed(session, task, "frames_extracted", metrics={"resumed": True, "frame_count": None})
+                await begin_step(session, task, "descriptions_generated")
+            return await _video_resume_tail(
+                document=document, session=session, task=task, logger=logger,
+                model_config_port=model_config_port, ctx=stage.ctx,
+                splitting_config=stage.splitting_config,
+                full_text=snap_text,
+                snap=snap, parse_fingerprint=parse_fingerprint,
+                pipeline_config=stage.pipeline_config,
             )
-        audio_segments = await _transcribe_video_audio(
-            document=document,
-            file_path=file_path,
-            file_content=file_content,
-            model_config_port=mcs,
-            asr_model=audio_asr_model,
-            language=video_config.get("language"),
-            engine_audio_config=engine_audio_config,
-            logger=logger,
-            hotwords=video_config.get("hotwords") or None,
+    logger.info("视频解析快照未命中/不可用，走全量抽帧+VLM", document_id=document.id)
+    return None
+
+
+async def _transcribe_video_audio_segments(
+    *,
+    document: Document,
+    file_path: str | None,
+    file_content: bytes | None,
+    model_config_port: ModelConfigService | None,
+    stage: _VideoStageContext,
+    logger,
+) -> list[dict[str, Any]]:
+    """ASR 音轨段：ffmpeg 提取原始视频音轨 → ASR 转写旁白 segments。
+
+    在 VLM 描述前执行——本地 ASR 忙碌上抛重入队时不白烧 VLM 配额。
+    严格模式（transcribe_audio 为用户显式开启）：ASR 模型未配置/凭证缺失/
+    提取失败/ASR 失败一律抛错暴露，不做「告警跳过旁白继续」的静默降级；
+    仅文件本身无音轨（提取产物为空）视为内容属性返回空列表。
+    transcribe_audio 未开启时返回空列表（配置未显式开启时零行为变化，
+    直接读 video_config dict）。
+    """
+    video_config = stage.video_config
+    if not bool(video_config.get("transcribe_audio", False)):
+        return []
+    # 视频 audio 子配置结构独立（video.transcribe_audio 开关 + video.asr_model/
+    # video.language），热词沿用同一视频子配置，留空 = 不注入；引擎参数
+    # （档位/设备/束宽/VAD）与音频文档共用 YAML 全局配置（_build_engine_audio_config）。
+    engine_audio_config = _build_engine_audio_config()
+    # 严格模式：音轨转写已显式启用即必须选择 ASR 模型（不做本地默认档回落）
+    audio_asr_model = video_config.get("asr_model")
+    if not audio_asr_model:
+        raise PermanentProcessingError(
+            document_id=document.id,
+            error_message=(
+                f"视频 {document.filename} 已启用旁白转写但未配置 ASR 模型，"
+                "请在知识库视频解析配置中选择（本地 Whisper 各档位或云端模型）"
+            ),
         )
+    return await _transcribe_video_audio(
+        document=document,
+        file_path=file_path,
+        file_content=file_content,
+        model_config_port=model_config_port,
+        asr_model=audio_asr_model,
+        language=video_config.get("language"),
+        engine_audio_config=engine_audio_config,
+        logger=logger,
+        hotwords=video_config.get("hotwords") or None,
+    )
 
+
+async def _extract_and_persist_video_frames(
+    *,
+    document: Document,
+    session: AsyncSession,
+    task: DocumentTask | None,
+    logger,
+    stage: _VideoStageContext,
+    file_path: str | None,
+    file_content: bytes | None,
+) -> tuple[list[tuple[bytes, float, int]], dict[int, str], Any, str, float | None]:
+    """抽帧+MinIO 持久化段：按 strategy 抽帧、去重并上传帧图到对象存储。
+
+    Args:
+        document: 视频文档 ORM 实例。
+        session: 数据库会话（帧路径持久化到 storage 后提交）。
+        task: 处理任务（可空，frames_extracted 步骤收口用）。
+        logger: 结构化日志器。
+        stage: 配置解析段产物。
+        file_path: 本地文件路径（给出时抽帧吃路径变体）。
+        file_content: 文件字节（file_path 缺席时使用）。
+
+    Returns:
+        (frames, frame_paths, minio_client, base_object, duration_probed)
+        五元组——minio_client/base_object 供 video_native 切片直输复用同一
+        客户端与对象命名空间；duration_probed 为真实时长软探测结果
+        （file_path 缺席或探测失败为 None，各消费点自行决策）。
+
+    Raises:
+        DocumentProcessingError: 抽帧为空或去重后无剩余帧。
+    """
+    strategy = stage.strategy
+    max_frames = stage.max_frames
+    frame_interval = stage.frame_interval
+
+    # ===== 抽帧（按 strategy 路由：scene 场景抽帧，其余固定间隔）
     if strategy in ("scene", "video_native"):
         scene_kwargs: dict[str, Any] = {}
-        if scene_threshold is not None:
-            scene_kwargs["scene_threshold"] = scene_threshold
-        if scene_min_interval is not None:
-            scene_kwargs["min_interval"] = scene_min_interval
+        if stage.scene_threshold is not None:
+            scene_kwargs["scene_threshold"] = stage.scene_threshold
+        if stage.scene_min_interval is not None:
+            scene_kwargs["min_interval"] = stage.scene_min_interval
         if file_path is not None:
             frames = await extract_frames_scene_from_path(file_path, max_frames, **scene_kwargs)
         else:
@@ -969,8 +1081,8 @@ async def process_video_document(
     # 1.5 去重（dedup 策略：相邻帧直方图相似度去重，frame_idx 重映射为连续序号）
     if strategy == "dedup":
         dedup_kwargs: dict[str, Any] = {}
-        if dedup_similarity_threshold is not None:
-            dedup_kwargs["similarity_threshold"] = dedup_similarity_threshold
+        if stage.dedup_similarity_threshold is not None:
+            dedup_kwargs["similarity_threshold"] = stage.dedup_similarity_threshold
         frames = dedup_frame_diff(frames, **dedup_kwargs)
         logger.info(
             "视频帧去重完成", document_id=document.id, kept_frame_count=len(frames),
@@ -1018,15 +1130,56 @@ async def process_video_document(
     if task:
         await finish_step_committed(session, task, "frames_extracted", metrics={"frame_count": len(frames)})
 
-    if task:
-        await begin_step(session, task, "descriptions_generated")
+    return frames, frame_paths, minio_client, base_object, video_duration_probed
+
+
+async def _dispatch_video_vlm_descriptions(
+    *,
+    document: Document,
+    logger,
+    stage: _VideoStageContext,
+    model_config_port: ModelConfigService | None,
+    frames: list[tuple[bytes, float, int]],
+    file_path: str | None,
+    file_content: bytes | None,
+    minio_client: Any,
+    base_object: str,
+    duration_probed: float | None,
+    vlm_stats: dict[str, int],
+) -> tuple[str, dict[int, tuple[float | None, float | None]], dict[int, list[int]] | None, int]:
+    """VLM 策略分派段：装配 VLM client 并按 strategy 五分描述。
+
+    Args:
+        document: 视频文档 ORM 实例。
+        logger: 结构化日志器。
+        stage: 配置解析段产物。
+        model_config_port: 调用方注入的模型配置服务。
+        frames: 抽帧+去重后的帧列表。
+        file_path: 本地文件路径（video_native 切片源，缺席时落临时文件）。
+        file_content: 文件字节（file_path 缺席时切片源兜底）。
+        minio_client: 抽帧段产出的 MinIO 客户端（切片上传/清理复用）。
+        base_object: 文档主对象键（切片 vtmp 命名空间前缀）。
+        duration_probed: 真实时长软探测结果（video_native 聚片边界用）。
+        vlm_stats: VLM 失败帧计数出参（引擎写入 failed 计数，调用方读取透出）。
+
+    Returns:
+        (full_text, frame_timeline_map, frame_groups, descriptions_count)。
+
+    Raises:
+        PermanentProcessingError: VLM 模型未配置/协议不满足/全帧配额类失败。
+        DocumentProcessingError: 全帧描述失败（非配额类）。
+    """
+    mcs = model_config_port
+    strategy = stage.strategy
+    frame_interval = stage.frame_interval
+
     # 2. 装配 VLM client + prompt（features 装配点注入引擎 describe_* 函数）
     # 从视频自身嵌套配置读 vlm_model（video_config = pipeline_config["parsing"]["video"]），
     # 不读扁平 parsing_config["vlm_model"]：build_runtime_parsing_config 把 image.vlm_model
     # 与 video.vlm_model 共写同一扁平 result["vlm_model"]，video 留空时残留 image 的模型，
     # 视频会静默串用图片的 VLM（跨模态污染，且是不可追踪的兜底）。留空即抛错，不回退用户
     # 默认（守"没选不兜底"原则，与图片路径一致）。
-    vlm_model_name = video_config.get("vlm_model")
+    vlm_model_name = stage.video_config.get("vlm_model")
     if not vlm_model_name:
         raise PermanentProcessingError(
             document_id=document.id,
@@ -1049,33 +1202,41 @@ async def process_video_document(
     frame_timeline_map: dict[int, tuple[float | None, float | None]] = {}
     frame_groups: dict[int, list[int]] | None = None
     descriptions_count = 0
-    # VLM 失败帧出参（引擎写入 failed 计数；全失败走异常路径不写）
-    vlm_stats: dict[str, int] = {}
+
+    async def _describe_frame_sequence() -> list[tuple[str, float, float, list[int]]]:
+        """frame_seq 描述全套（prompt/kwargs/fps 构造收敛一处）。
+
+        frame_seq 主策略与 video_native 降级共用；两处各自的协议前置校验
+        （generate_text_from_frames）错误文案不同，留在调用点。
+        """
+        seq_prompt = PromptManager.get_template("video_frame_sequence_description")
+        seq_kwargs: dict[str, Any] = {}
+        if stage.frame_seq_chunk_frames:
+            seq_kwargs["chunk_frames"] = int(stage.frame_seq_chunk_frames)
+        return await describe_frame_sequence(
+            frames, vlm_client, seq_prompt,
+            fps=round(1.0 / max(frame_interval, 1e-6), 4),
+            logger=logger, vlm_model=vlm_model_name,
+            log_context=base_log_ctx, cancelled_check=cancelled_check,
+            stats=vlm_stats, **seq_kwargs,
+        )
 
     try:
         if strategy == "grouped":
             # grouped：每 group_size 帧一组喂 VLM 多图；锚点用组首帧 idx，frame_groups 展开组内所有帧
             grouped_prompt = PromptManager.get_template("video_frame_grouped_description")
             grouped_descs = await describe_grouped(
-                frames, group_size, vlm_client, grouped_prompt,
+                frames, stage.group_size, vlm_client, grouped_prompt,
                 logger=logger, vlm_model=vlm_model_name,
                 is_quota_error=_is_vlm_quota_or_auth_error,
                 log_context=base_log_ctx, cancelled_check=cancelled_check,
-                concurrency=vlm_concurrency, stats=vlm_stats,
+                concurrency=stage.vlm_concurrency, stats=vlm_stats,
             )
-            lines: list[str] = []
-            frame_groups = {}
             # 四元组 (desc, start, end, anchor_idx)：段落真实 end 直达时间轴，
             # 不再经帧时间轴近似（组首帧到下组首帧会把段区间截短，末段更是 None）
-            timeline_input: list[tuple[str, float, float | None, int]] = []
-            for desc, start_ts, end_ts, idx_list in grouped_descs:
-                anchor_idx = idx_list[0]
-                lines.append(f"{format_time_anchor(start_ts, anchor_idx)} {desc}")
-                frame_groups[anchor_idx] = idx_list
-                timeline_input.append((desc, start_ts, end_ts, anchor_idx))
-            full_text = "\n\n".join(lines)
-            frame_timeline_map = build_frame_timeline_map(timeline_input)
-            descriptions_count = len(grouped_descs)
+            full_text, frame_groups, frame_timeline_map, descriptions_count = _assemble_timeline(
+                grouped_descs
+            )
         elif strategy == "frame_seq":
             # frame_seq（S3 帧序列伪视频）：整段帧以 {"type":"video","video":[...],"fps":N}
             # 喂 VLM，模型感知时序；每段 prompt 注入帧时刻表校准时间定位。
@@ -1088,29 +1249,11 @@ async def process_video_document(
                         "请在模型管理中把所选 VLM 模型的协议改为 qwen_video"
                     ),
                 )
-            seq_prompt = PromptManager.get_template("video_frame_sequence_description")
-            seq_kwargs: dict[str, Any] = {}
-            if frame_seq_chunk_frames:
-                seq_kwargs["chunk_frames"] = int(frame_seq_chunk_frames)
-            seq_descs = await describe_frame_sequence(
-                frames, vlm_client, seq_prompt,
-                fps=round(1.0 / max(frame_interval, 1e-6), 4),
-                logger=logger, vlm_model=vlm_model_name,
-                log_context=base_log_ctx, cancelled_check=cancelled_check,
-                stats=vlm_stats, **seq_kwargs,
-            )
-            seq_lines: list[str] = []
-            frame_groups = {}
+            seq_descs = await _describe_frame_sequence()
             # 四元组同 grouped：段描述产物自带 (start, end)，直送时间轴
-            seq_timeline_input: list[tuple[str, float, float | None, int]] = []
-            for desc, start_ts, end_ts, idx_list in seq_descs:
-                anchor_idx = idx_list[0]
-                seq_lines.append(f"{format_time_anchor(start_ts, anchor_idx)} {desc}")
-                frame_groups[anchor_idx] = idx_list
-                seq_timeline_input.append((desc, start_ts, end_ts, anchor_idx))
-            full_text = "\n\n".join(seq_lines)
-            frame_timeline_map = build_frame_timeline_map(seq_timeline_input)
-            descriptions_count = len(seq_descs)
+            full_text, frame_groups, frame_timeline_map, descriptions_count = _assemble_timeline(
+                seq_descs
+            )
         elif strategy == "video_native":
             # video_native（S4 视频直输）：切片直输 VLM，慢切换场景最优。
             # 需 VLM 协议配 qwen_video；切片吃本地路径（file_path 缺席时落临时文件）。
@@ -1133,17 +1276,7 @@ async def process_video_document(
                             "VLM 协议 qwen_video（缺 generate_text_from_frames）"
                         ),
                     )
-                seq_prompt_fb = PromptManager.get_template("video_frame_sequence_description")
-                seq_kwargs_fb: dict[str, Any] = {}
-                if frame_seq_chunk_frames:
-                    seq_kwargs_fb["chunk_frames"] = int(frame_seq_chunk_frames)
-                return await describe_frame_sequence(
-                    frames, vlm_client, seq_prompt_fb,
-                    fps=round(1.0 / max(frame_interval, 1e-6), 4),
-                    logger=logger, vlm_model=vlm_model_name,
-                    log_context=base_log_ctx, cancelled_check=cancelled_check,
-                    stats=vlm_stats, **seq_kwargs_fb,
-                )
+                return await _describe_frame_sequence()
 
             if not getattr(minio_client, "public_endpoint", None):
                 # 能力前提前置判定：外部 VLM 要能下载切片 URL，依赖 minio.public_endpoint；
@@ -1151,7 +1284,7 @@ async def process_video_document(
                 # 400 "URL does not appear to be valid"，不命中 VideoInputNotSupportedError
                 # 判据、走不到异常降级，只会白耗重试与配额后 FAILED。前提不满足就一次
                 # 外部请求都不发：有降级开关直接降，没有直接终判并给直达文案。
-                if not video_native_fallback_to_frame_seq:
+                if not stage.video_native_fallback_to_frame_seq:
                     raise PermanentProcessingError(
                         document_id=document.id,
                         error_message=(
@@ -1169,12 +1302,12 @@ async def process_video_document(
             else:
                 native_prompt = PromptManager.get_template("video_native_description")
                 native_kwargs: dict[str, Any] = {}
-                if video_native_chunk_sec:
-                    native_kwargs["max_segment_sec"] = float(video_native_chunk_sec)
-                if video_native_min_tail_sec is not None:
-                    native_kwargs["min_tail_sec"] = float(video_native_min_tail_sec)
-                if video_native_concurrency:
-                    native_kwargs["concurrency"] = int(video_native_concurrency)
+                if stage.video_native_chunk_sec:
+                    native_kwargs["max_segment_sec"] = float(stage.video_native_chunk_sec)
+                if stage.video_native_min_tail_sec is not None:
+                    native_kwargs["min_tail_sec"] = float(stage.video_native_min_tail_sec)
+                if stage.video_native_concurrency:
+                    native_kwargs["concurrency"] = int(stage.video_native_concurrency)
 
                 # 切片源路径：优先 worker 落盘的 file_path；缺席（旧 bytes 路径/测试）落临时文件
                 native_video_path = file_path
@@ -1192,8 +1325,8 @@ async def process_video_document(
                 # duration 用真实元数据（末帧 ts + 间隔只是近似，会让末片边界错）。
                 # 复用帧提取后的软探测结果；探测不可用（None）时补一次硬探测，
                 # 仍失败才报错——聚片边界质量决定描述质量，此处不可静默近似。
-                if video_duration_probed is not None:
-                    video_duration = video_duration_probed
+                if duration_probed is not None:
+                    video_duration = duration_probed
                 else:
                     from novamind.engines.document.media.video.video_utils import (
                         read_video_metadata,
@@ -1235,7 +1368,7 @@ async def process_video_document(
                         stats=vlm_stats, **native_kwargs,
                     )
                 except AllFrameDescriptionsFailedError as native_exc:
-                    if not video_native_fallback_to_frame_seq:
+                    if not stage.video_native_fallback_to_frame_seq:
                         raise
                     first = native_exc.first_error
                     from novamind.shared.ai_models.llm.openai_compatible_video import (
@@ -1255,20 +1388,10 @@ async def process_video_document(
                         from pathlib import Path as _P
                         _P(tmp_source.name).unlink(missing_ok=True)
 
-            native_lines: list[str] = []
-            frame_groups = {}
             # 四元组同 grouped：片描述产物自带 (start, end)，直送时间轴
-            native_timeline_input: list[tuple[str, float, float | None, int]] = []
-            for desc, start_ts, end_ts, idx_list in native_descs:
-                if not idx_list:
-                    continue  # 片区间未覆盖任何场景帧（均分兜底片），无锚点可挂
-                anchor_idx = idx_list[0]
-                native_lines.append(f"{format_time_anchor(start_ts, anchor_idx)} {desc}")
-                frame_groups[anchor_idx] = idx_list
-                native_timeline_input.append((desc, start_ts, end_ts, anchor_idx))
-            full_text = "\n\n".join(native_lines)
-            frame_timeline_map = build_frame_timeline_map(native_timeline_input)
-            descriptions_count = len(native_descs)
+            full_text, frame_groups, frame_timeline_map, descriptions_count = _assemble_timeline(
+                native_descs, skip_empty_anchor=True,
+            )
         elif strategy == "rewrite":
             # rewrite：逐帧 single 描述 + LLM 重写连贯（保留锚点）；返回 (full_text, descriptions)
             single_prompt = PromptManager.get_template("video_frame_description")
@@ -1290,7 +1413,7 @@ async def process_video_document(
                 logger=logger, vlm_model=vlm_model_name, llm_model=llm_model_name,
                 is_quota_error=_is_vlm_quota_or_auth_error,
                 log_context=base_log_ctx, cancelled_check=cancelled_check,
-                concurrency=vlm_concurrency, stats=vlm_stats,
+                concurrency=stage.vlm_concurrency, stats=vlm_stats,
             )
             frame_timeline_map = build_frame_timeline_map(descriptions)
             descriptions_count = len(descriptions)
@@ -1301,7 +1424,7 @@ async def process_video_document(
                 logger=logger, vlm_model=vlm_model_name,
                 is_quota_error=_is_vlm_quota_or_auth_error,
                 log_context=base_log_ctx, cancelled_check=cancelled_check,
-                concurrency=vlm_concurrency, stats=vlm_stats,
+                concurrency=stage.vlm_concurrency, stats=vlm_stats,
             )
             full_text_lines = [f"{format_time_anchor(ts, idx)} {desc}" for desc, ts, idx in descriptions]
             full_text = "\n\n".join(full_text_lines)
@@ -1310,7 +1433,7 @@ async def process_video_document(
     except AllFrameDescriptionsFailedError as e:
         # 全帧/全组描述均失败：按 vlm_skip_on_quota_error 决策写占位描述或抛业务异常
         all_quota = e.total_frames > 0 and e.quota_failures == e.total_frames
-        if all_quota and not vlm_skip_on_quota_error:
+        if all_quota and not stage.vlm_skip_on_quota_error:
             # 全部帧均为配额/鉴权类失败且未配置跳过：永久错误直接终判——
             # 额度耗尽不会自愈，按可重试白烧 max_tries-1 次 VLM 调用（红队
             # 多模态审查实测：403 额度错误重试 2 次每次同败）
@@ -1318,7 +1441,7 @@ async def process_video_document(
                 document_id=document.id,
                 error_message=f"视频 VLM 描述失败（全部帧为配额/鉴权类错误）: {e.first_error}",
             ) from e
-        if vlm_skip_on_quota_error and all_quota:
+        if stage.vlm_skip_on_quota_error and all_quota:
             logger.warning(
                 "视频所有帧VLM描述均失败（配额/鉴权），已按配置跳过并写占位描述",
                 document_id=document.id, frame_count=e.total_frames,
@@ -1341,6 +1464,51 @@ async def process_video_document(
                 document_id=document.id,
                 error_message=f"视频 {document.filename} 所有帧的VLM描述均失败{detail}{hint}",
             )
+
+    return full_text, frame_timeline_map, frame_groups, descriptions_count
+
+
+async def _merge_and_finalize_video(
+    *,
+    document: Document,
+    session: AsyncSession,
+    task: DocumentTask | None,
+    logger,
+    model_config_port: ModelConfigService | None,
+    stage: _VideoStageContext,
+    audio_segments: list[dict[str, Any]],
+    full_text: str,
+    frame_timeline_map: dict[int, tuple[float | None, float | None]],
+    frame_groups: dict[int, list[int]] | None,
+    vlm_stats: dict[str, int],
+    descriptions_count: int,
+    frames: list[tuple[bytes, float, int]],
+    frame_paths: dict[int, str],
+    video_parse_fp: str,
+    duration_probed: float | None,
+) -> None:
+    """归并收尾段：双轨归并 → 步骤综合 → 持久化/快照 → 尾段切分索引 → 终态。
+
+    Args:
+        document: 视频文档 ORM 实例。
+        session: 数据库会话。
+        task: 处理任务（可空，步骤推进与终态结果用）。
+        logger: 结构化日志器。
+        model_config_port: 调用方注入的模型配置服务（尾段注入用）。
+        stage: 配置解析段产物。
+        audio_segments: ASR 音轨段产出的旁白 segments。
+        full_text: VLM 分派段产出的帧描述全文。
+        frame_timeline_map: 帧时间线（frame_idx → (start, end)）。
+        frame_groups: 分组策略的锚点展开（grouped/frame_seq/native 有值）。
+        vlm_stats: VLM 失败帧计数（分派段出参，metrics 透出用）。
+        descriptions_count: 描述条目数。
+        frames: 抽帧+去重后的帧列表。
+        frame_paths: frame_idx → MinIO 帧图路径。
+        video_parse_fp: 解析指纹（快照保存与尾段续跑指针用）。
+        duration_probed: 真实时长软探测结果（快照与终态透出用）。
+    """
+    mcs = model_config_port
+    frame_interval = stage.frame_interval
 
     # ===== c3 双轨归并：ASR 旁白 segments 注入帧描述行（画面+旁白同锚点）。
     # 归并计数进 task metrics（audio_segments_total/merged/dropped），旁白
@@ -1365,9 +1533,10 @@ async def process_video_document(
     # 双层覆盖率校验（帧层全覆盖；旁白已归并进锚点行，帧覆盖即旁白覆盖）；
     # 失败/缺口重试 1 次后降级 None（帧级 chunks 保留，文档不失败）。
     steps_items: list[tuple[str, dict[str, Any]]] | None = None
-    if bool(video_config.get("steps_enabled", False)):
-        # 严格模式：步骤综合已启用即必须显式配置 LLM，缺失直接失败暴露
-        steps_llm_name = video_config.get("steps_llm_model")
+    if bool(stage.video_config.get("steps_enabled", False)):
+        # 严格模式：步骤综合已启用即必须显式配置 LLM，缺失/装配失败直接失败
+        # 暴露，不回落默认档、不跳过步骤 chunks（帧级 chunks 保留不受影响）
+        steps_llm_name = stage.video_config.get("steps_llm_model")
         if not steps_llm_name:
             raise PermanentProcessingError(
                 document_id=document.id,
@@ -1376,76 +1545,63 @@ async def process_video_document(
                     "请在知识库视频解析配置中选择综合 LLM"
                 ),
             )
-        steps_ok = bool(steps_llm_name)
-        if steps_llm_name:
-            # 严格模式：客户端装配失败直接失败暴露，不再跳过步骤 chunks
-            steps_llm_client = await mcs.get_llm_client_by_model(document.uploader_id, steps_llm_name)
-        if steps_ok and steps_llm_name:
-            max_steps = int(video_config.get("steps_max_steps") or 30)
-            steps = await _synthesize_steps(
-                document=document,
-                full_text=full_text,
-                frame_timeline_map=frame_timeline_map,
-                frame_groups=frame_groups,
-                llm_client=steps_llm_client,
-                max_steps=max_steps,
-                logger=logger,
-            )
-            if steps:
-                # 步骤条目带首帧锚点进 chunk：对齐后获得 start/end/frame_indices，
-                # 锚点被剥离，section 标记步骤类型供前端区分展示
-                steps_items = []
-                for step in steps:
-                    anchor = format_time_anchor(
-                        frame_timeline_map[step["start_frame_idx"]][0] or 0.0,
-                        step["start_frame_idx"],
-                    )
-                    title = step["title"] or f"步骤 {step['no']}"
-                    body = f"{title}\n{step['body']}"[:2000]
-                    steps_items.append((f"{anchor} {body}", {"section": "steps"}))
-                logger.info(
-                    "步骤 chunks 构造完成", document_id=document.id, step_count=len(steps_items),
+        steps_llm_client = await mcs.get_llm_client_by_model(document.uploader_id, steps_llm_name)
+        max_steps = int(stage.video_config.get("steps_max_steps") or 30)
+        steps = await _synthesize_steps(
+            document=document,
+            full_text=full_text,
+            frame_timeline_map=frame_timeline_map,
+            frame_groups=frame_groups,
+            llm_client=steps_llm_client,
+            max_steps=max_steps,
+            logger=logger,
+        )
+        if steps:
+            # 步骤条目带首帧锚点进 chunk：对齐后获得 start/end/frame_indices，
+            # 锚点被剥离，section 标记步骤类型供前端区分展示
+            steps_items = []
+            for step in steps:
+                anchor = format_time_anchor(
+                    frame_timeline_map[step["start_frame_idx"]][0] or 0.0,
+                    step["start_frame_idx"],
                 )
+                title = step["title"] or f"步骤 {step['no']}"
+                body = f"{title}\n{step['body']}"[:2000]
+                steps_items.append((f"{anchor} {body}", {"section": "steps"}))
+            logger.info(
+                "步骤 chunks 构造完成", document_id=document.id, step_count=len(steps_items),
+            )
 
     # 帧描述全文 MD 持久化到 MinIO（立刻 commit 落库）
     await persist_parsed_text(document, full_text, session, logger)
 
-    # 断点续跑：计算解析指纹 + 保存带 time_alignment/frame_paths 的解析快照
-    # （音视频解析产物含时间对齐/帧路径，resume 时据此免重跑 VLM 描述）。
-    video_parse_fp = ""
-    if snapshots_enabled():
-        try:
-            video_parse_fp = compute_parse_fingerprint(
-                parsing_config,
-                file_hash=document.file_hash or "",
-                file_type=document.file_type or "",
-            )
-        except Exception as fp_exc:
-            logger.warning("视频解析指纹计算失败，不启用快照", document_id=document.id, error=str(fp_exc))
-        if video_parse_fp:
-            from novamind.shared.storage.client_factory import ClientFactory as _CF
+    # 断点续跑：复用开头已计算的解析指纹（实参相同，重复计算是纯冗余），
+    # 保存带 time_alignment/frame_paths 的解析快照（resume 时据此免重跑 VLM 描述）。
+    # video_parse_fp 为空 = 快照未启用或指纹计算失败（开头已告警），不保存。
+    if video_parse_fp:
+        from novamind.shared.storage.client_factory import ClientFactory as _CF
 
-            try:
-                snap_minio = await _CF.get_minio_client()
-                await save_parse_snapshot(
-                    document, session, logger,
-                    minio_client=snap_minio,
+        try:
+            snap_minio = await _CF.get_minio_client()
+            await save_parse_snapshot(
+                document, session, logger,
+                minio_client=snap_minio,
+                parse_fingerprint=video_parse_fp,
+                payload=build_parse_snapshot_payload(
                     parse_fingerprint=video_parse_fp,
-                    payload=build_parse_snapshot_payload(
-                        parse_fingerprint=video_parse_fp,
-                        full_text=full_text,
-                        parse_metadata=None,
-                        time_alignment={
-                            "timeline_map": frame_timeline_map,
-                            "is_video": True,
-                            **({"frame_groups": frame_groups} if frame_groups is not None else {}),
-                        },
-                        frame_paths=frame_paths,
-                        duration_seconds=video_duration_probed,
-                    ),
-                )
-            except Exception as snap_exc:
-                logger.warning("视频解析快照保存失败（不影响主流程）", document_id=document.id, error=str(snap_exc))
+                    full_text=full_text,
+                    parse_metadata=None,
+                    time_alignment={
+                        "timeline_map": frame_timeline_map,
+                        "is_video": True,
+                        **({"frame_groups": frame_groups} if frame_groups is not None else {}),
+                    },
+                    frame_paths=frame_paths,
+                    duration_seconds=duration_probed,
+                ),
+            )
+        except Exception as snap_exc:
+            logger.warning("视频解析快照保存失败（不影响主流程）", document_id=document.id, error=str(snap_exc))
 
     if task:
         desc_metrics: dict[str, Any] = {"description_count": descriptions_count}
@@ -1468,9 +1624,9 @@ async def process_video_document(
         model_config_port=model_config_port,
         logger=logger,
         chunk_type=ChunkType.VIDEO,
-        embedding_config=ctx.embedding_config,
-        pipeline_config=pipeline_config,
-        splitting_config=splitting_config,
+        embedding_config=stage.ctx.embedding_config,
+        pipeline_config=stage.pipeline_config,
+        splitting_config=stage.splitting_config,
         full_text=full_text,
         steps_items=steps_items,
         frame_paths=frame_paths,
@@ -1487,8 +1643,8 @@ async def process_video_document(
     if task:
         # 展示透出：优先真实探测时长；探测不可用时退末帧 ts + 间隔近似（与
         # video_native 聚片兜底同方向，展示用途可接受）
-        if video_duration_probed and video_duration_probed > 0:
-            video_duration_out = round(video_duration_probed, 2)
+        if duration_probed and duration_probed > 0:
+            video_duration_out = round(duration_probed, 2)
         else:
             video_duration_out = round(max(ts for _, ts, _ in frames) + frame_interval, 2)
         task.mark_completed(result={
@@ -1503,6 +1659,112 @@ async def process_video_document(
     logger.info(
         "视频文档处理完成", document_id=document.id,
         chunks=tail_result["chunk_count"], frames=len(frames), frame_paths=len(frame_paths),
+    )
+
+
+async def process_video_document(
+    document: Document,
+    file_content: bytes | None,
+    session: AsyncSession,
+    logger,
+    task: DocumentTask | None = None,
+    model_config_port: ModelConfigService | None = None,
+    file_path: str | None = None,
+) -> None:
+    """
+    视频文档处理管道
+
+    1. 提取关键帧（按 pipeline 配置的间隔和最大帧数）
+    2. 逐帧调 VLM 生成描述
+    3. MD 拼接全文 → 上传 MinIO
+    4. 统一文本切分
+    5. Embedding → ES 索引
+
+    批次 5b：model_config_port 由调用方（execute_document_pipeline）注入，
+    不再内部自建 ModelConfigService。
+
+    大文件路径：file_path 给出时抽帧直接吃文件路径（引擎 *_from_path 变体），
+    file_content 仅在 file_path 缺席时使用（二者由 execute_document_pipeline
+    互斥保证至少一个在场）。
+    """
+    # ===== 六段拆分编排：配置解析 → 快照 resume → ASR 音轨 → 抽帧持久化
+    # → VLM 策略分派 → 归并收尾。各段为模块级私有函数，共享配置经
+    # _VideoStageContext 传递；对外行为/日志/异常与本函数拆分前逐行等价。
+    stage = await _resolve_video_stage_context(document, session, task, model_config_port)
+    mcs = model_config_port
+
+    # 1. 提取帧（按 strategy 路由：scene 场景抽帧，其余固定间隔）。
+    # 步骤标记与开始日志先于快照检查（resume 命中也会收口 frames_extracted 步骤）。
+    logger.info(
+        "视频帧提取开始", document_id=document.id,
+        strategy=stage.strategy, interval=stage.frame_interval, max_frames=stage.max_frames,
+    )
+    if task:
+        await begin_step(session, task, "frames_extracted")
+
+    # ===== 解析快照命中检查（审计 P1#2：此前音视频快照只写不读，RETRY 时
+    # VLM 描述全量白烧）。指纹计算结果同时供归并收尾段保存快照/尾段续跑指针复用。
+    video_parse_fp = ""
+    if snapshots_enabled():
+        try:
+            video_parse_fp = compute_parse_fingerprint(
+                stage.parsing_config,
+                file_hash=document.file_hash or "",
+                file_type=document.file_type or "",
+            )
+        except Exception as fp_exc:
+            logger.warning("视频解析指纹计算失败，不启用快照", document_id=document.id, error=str(fp_exc))
+
+    resume_result = await _try_video_snapshot_resume(
+        document=document, session=session, task=task, logger=logger,
+        model_config_port=model_config_port, stage=stage,
+        parse_fingerprint=video_parse_fp,
+    )
+    if resume_result is not None:
+        return resume_result
+
+    # ===== c3 音轨 ASR 融合（旁白）
+    audio_segments = await _transcribe_video_audio_segments(
+        document=document, file_path=file_path, file_content=file_content,
+        model_config_port=mcs, stage=stage, logger=logger,
+    )
+
+    # 1-1.5 抽帧 + 去重 + MinIO 帧图持久化（含 cancelled 检查点与空帧终判）
+    frames, frame_paths, minio_client, base_object, video_duration_probed = (
+        await _extract_and_persist_video_frames(
+            document=document, session=session, task=task, logger=logger,
+            stage=stage, file_path=file_path, file_content=file_content,
+        )
+    )
+
+    if task:
+        await begin_step(session, task, "descriptions_generated")
+
+    # 2. VLM 策略分派（装配 client + 五分描述 + 全帧失败处理，vlm_stats 出参回传）
+    vlm_stats: dict[str, int] = {}
+    full_text, frame_timeline_map, frame_groups, descriptions_count = (
+        await _dispatch_video_vlm_descriptions(
+            document=document, logger=logger, stage=stage, model_config_port=mcs,
+            frames=frames, file_path=file_path, file_content=file_content,
+            minio_client=minio_client, base_object=base_object,
+            duration_probed=video_duration_probed, vlm_stats=vlm_stats,
+        )
+    )
+
+    # 3-5. 双轨归并 + 步骤综合 + 全文/快照持久化 + 尾段切分索引 + 终态
+    await _merge_and_finalize_video(
+        document=document, session=session, task=task, logger=logger,
+        model_config_port=model_config_port, stage=stage,
+        audio_segments=audio_segments,
+        full_text=full_text,
+        frame_timeline_map=frame_timeline_map,
+        frame_groups=frame_groups,
+        vlm_stats=vlm_stats,
+        descriptions_count=descriptions_count,
+        frames=frames,
+        frame_paths=frame_paths,
+        video_parse_fp=video_parse_fp,
+        duration_probed=video_duration_probed,
     )
 
 

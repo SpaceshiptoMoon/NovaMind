@@ -35,13 +35,20 @@ def _clean_manager():
 
 @pytest.fixture
 def client_with_auth(monkeypatch):
-    """合法认证：ws_authenticate 返回假用户"""
+    """合法认证：ws_authenticate 返回假用户，ping 复查健康（None）"""
 
     async def _ok(websocket, resolver):
         return dict(_FAKE_USER), None
 
     monkeypatch.setattr(
         "novamind.features.notification.api.routes.ws_authenticate", _ok,
+    )
+    # 连接未携带真实 token，黑名单复查桩为健康，保持 ping/pong 行为可测
+    async def _healthy(websocket):
+        return None
+
+    monkeypatch.setattr(
+        "novamind.features.notification.api.routes.ws_recheck_blacklists", _healthy,
     )
     # resolver 依赖照常解析（不会被触达，因为 ws_authenticate 已被换）
     app = _make_app()
@@ -94,3 +101,40 @@ def test_ws_multi_tab_multiple_connections(client_with_auth):
             assert ws2.receive_json() == {"type": "pong", "data": {}}
         assert ws_manager.connections_count(7) == 1
     assert ws_manager.connections_count(7) == 0
+
+
+# ==================== M-02：ping 时黑名单复查 ====================
+
+
+def _patch_recheck(monkeypatch, code: int | None):
+    """替换路由命名空间内的 ws_recheck_blacklists 为受控桩。"""
+
+    async def _recheck(websocket):
+        return code
+
+    monkeypatch.setattr(
+        "novamind.features.notification.api.routes.ws_recheck_blacklists", _recheck,
+    )
+
+
+@pytest.mark.unit
+def test_ws_ping_recheck_hit_closes_4401(client_with_auth, monkeypatch):
+    """ping 复查命中黑名单：close 4401，不回 pong，连接从注册表摘除"""
+    _patch_recheck(monkeypatch, 4401)
+
+    with pytest.raises(Exception):
+        with client_with_auth.websocket_connect("/api/v1/notifications/ws") as ws:
+            ws.send_json({"action": "ping"})
+            ws.receive_json()
+    assert ws_manager.connections_count(7) == 0, "复查断开后注册表应清空"
+
+
+@pytest.mark.unit
+def test_ws_ping_recheck_healthy_replies_pong(client_with_auth, monkeypatch):
+    """复查健康（None）：照常回 pong，连接保持"""
+    _patch_recheck(monkeypatch, None)
+
+    with client_with_auth.websocket_connect("/api/v1/notifications/ws") as ws:
+        ws.send_json({"action": "ping"})
+        assert ws.receive_json() == {"type": "pong", "data": {}}
+        assert ws_manager.connections_count(7) == 1

@@ -60,13 +60,18 @@
       </audio>
     </div>
 
-    <!-- 视频内联播放：Range 流式端点直连（整文件 blob 对 GB 级视频不可行，
-         206 分段支持进度条拖动，内存峰值与文件大小解耦） -->
-    <div v-if="category === 'video' && videoStreamUrl" class="preview-section video-inline">
+    <!-- 视频内联播放：先取播放票据再直连 Range 流式端点（整文件 blob 对 GB 级
+         视频不可行，206 分段支持进度条拖动，内存峰值与文件大小解耦）；
+         票据请求失败时 section 仍渲染，只显示错误提示 -->
+    <div
+      v-if="category === 'video' && (videoStreamUrl || videoLoadFailed)"
+      class="preview-section video-inline"
+    >
       <div class="preview-section-header">
         <h4>原文播放</h4>
       </div>
       <video
+        v-if="videoStreamUrl"
         :key="videoStreamUrl"
         :src="videoStreamUrl"
         controls
@@ -76,7 +81,7 @@
       >
         您的浏览器不支持视频播放
       </video>
-      <p v-if="videoLoadFailed" class="video-error">视频加载失败——若登录已过期请刷新页面后重试</p>
+      <p v-if="videoLoadFailed" class="video-error">视频加载失败——票据可能已过期，请关闭后重新打开预览</p>
     </div>
 
     <!-- 查看原文：居中固定模态窗，半透明遮罩锁背景，固定尺寸，顶部固定内容滚动 -->
@@ -237,17 +242,34 @@ let searchTimer: ReturnType<typeof setTimeout> | null = null
 // 带认证的预览 Blob URL（图片/音频通过 fetch + token 获取后创建）
 const previewUrl = ref('')
 
-// 视频流式播放 URL：不走 blob（GB 级视频整文件进内存不可行），直连 Range
-// 端点 + query token；token 过期时 <video> 触发 error，提示刷新页面
+// 视频流式播放 URL：不走 blob（GB 级视频整文件进内存不可行），先取播放票据
+// 再拼 ?ticket= 直连 Range 端点（H-03）；票据请求失败或 <video> 触发 error
+// 时置 videoLoadFailed 提示
 const videoLoadFailed = ref(false)
-const videoStreamUrl = computed(() => {
-  if (!props.document || category.value !== 'video') return ''
-  return documentApi.getVideoStreamUrl(props.spaceId, props.kbId, props.document.id)
-})
+const videoStreamUrl = ref('')
+
+/** 拉取播放票据并装载视频流 URL；失败置 videoLoadFailed（弹窗内提示） */
+async function loadVideoStreamUrl() {
+  videoStreamUrl.value = ''
+  if (!props.document || category.value !== 'video') return
+  try {
+    videoStreamUrl.value = await documentApi.getVideoStreamUrl(
+      props.spaceId,
+      props.kbId,
+      props.document.id,
+    )
+  } catch {
+    videoLoadFailed.value = true
+  }
+}
 
 /** 拉取图片/音频的带认证 blob URL 供内联预览，切换文档时先释放旧 URL 防泄漏 */
 async function loadPreviewUrl() {
   if (!props.document) return
+  if (category.value === 'video') {
+    await loadVideoStreamUrl()
+    return
+  }
   if (category.value !== 'image' && category.value !== 'audio') return
   if (previewUrl.value) {
     window.URL.revokeObjectURL(previewUrl.value)
@@ -270,8 +292,8 @@ watch(
   () => props.document?.id,
   () => {
     loadPreviewUrl()
-    // 文档切换时重置原文数据与视频错误态（videoStreamUrl 随 props 自动重建，
-    // :key 变化让 <video> 元素整体重建、丢弃旧加载状态）
+    // 文档切换时重置原文数据与视频错误态（videoStreamUrl 由 loadPreviewUrl
+    // 异步重建，:key 变化让 <video> 元素整体重建、丢弃旧加载状态）
     videoLoadFailed.value = false
     parsedText.value = ''
     textError.value = ''

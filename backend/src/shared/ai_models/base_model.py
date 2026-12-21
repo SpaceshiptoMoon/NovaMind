@@ -23,6 +23,28 @@ def client_cache_signature(base_url: str, model: str, extra: dict | None = None)
     return hashlib.md5(payload.encode("utf-8")).hexdigest()[:16]
 
 
+class InstanceRetryStop:
+    """tenacity 停止条件：按运行期实例字段 max_retries 决定是否停止重试。
+
+    语义统一为「max_retries = 重试次数（不含首次），总尝试 N+1」——与
+    OpenAI/anthropic SDK 的 max_retries 对齐消除差一。历史：各客户端装饰器
+    写死 stop_after_attempt(3)，与构造注入的实例字段从无联系（用户设 0 仍
+    重试 3 次、设 10 无效）。
+
+    经 retry_state.args[0] 取绑定实例（装饰的都是实例方法）；非法值
+    （bool/非 int/负数）一律按 0 处理——只试一次，失败方向安全。
+    """
+
+    def __call__(self, retry_state) -> bool:
+        self_ = retry_state.args[0] if retry_state.args else None
+        mr = getattr(self_, "max_retries", 0)
+        if isinstance(mr, bool) or not isinstance(mr, int) or mr < 0:
+            mr = 0
+        # tenacity 9.x 实测：attempt_number 从 1 起，>= mr + 1 即「首次 + mr 次重试」
+        # （mr=0 → 1 次、mr=3 → 4 次；早先的 > mr + 1 是差一，多试一次）
+        return retry_state.attempt_number >= mr + 1
+
+
 @dataclass(frozen=True)
 class LLMCapabilities:
     """LLM 客户端生效能力集——调用侧协商的唯一依据。
@@ -87,6 +109,24 @@ def build_openai_http_client(
         timeout=httpx.Timeout(timeout, connect=10.0),
         limits=httpx.Limits(max_connections=max_connections),
     )
+
+
+def _sanitize_max_concurrent(value: int | None) -> int:
+    """并发上限的构造层不变量兜底：合法域是正整数，非法值一律落 1。
+
+    asyncio.Semaphore 的合法域是正整数——0 会构造出永久挂起的信号量
+    （六条客户端线首步 `async with self._get_semaphore()`，计数 0 永久等待、
+    零请求零日志）。schema 层 validator 是第一道闸，本函数是构造层第二道。
+
+    Args:
+        value: 构造器传入的并发上限；None/bool/非 int/小于 1 均视为非法。
+
+    Returns:
+        合法并发上限（>= 1）。
+    """
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        return value
+    return 1
 
 
 @dataclass
@@ -192,13 +232,30 @@ class BaseLLM(ABC):
         self.timeout = timeout
         self.max_retries = max_retries
         self._semaphore = None
-        self._max_concurrent = max_concurrent
+        self._max_concurrent = _sanitize_max_concurrent(max_concurrent)
         # 影响输出分布的构造级配置（子类按需追加，如归一化开关），进结果缓存签名
         self._cache_sig_extra: dict[str, Any] = {}
 
     def cache_signature(self) -> str:
-        """结果缓存键用的配置指纹（提供商/模型/子类追加的输出配置）。"""
-        return client_cache_signature(self.base_url, self.model, self._cache_sig_extra)
+        """结果缓存键用的配置指纹（提供商/模型/子类追加的输出配置）。
+
+        quirks 中真正改变输出分布的字段（think/num_ctx/thinking_budget_ratio）
+        一并注入：同一 base_url+model 的配置行改写这些键后签名轮换，600s TTL
+        内不再命中旧 quirks 生成的改写缓存（串键修复）。stream_only/supports_*
+        等不影响输出分布的字段不进签名，避免稀释缓存命中。
+
+        getattr duck-typing 访问 quirks（不 import llm 包，避免撞环，同
+        resolve_capabilities 先例）；缺字段的 quirks 声明与无 quirks 属性的
+        基类（如 BaseEmbedding）零行为变化，存量缓存键不失效。
+        """
+        sig_extra = dict(self._cache_sig_extra)
+        quirks = getattr(self, "quirks", None)
+        if quirks is not None:
+            for name in ("think", "num_ctx", "thinking_budget_ratio"):
+                value = getattr(quirks, name, None)
+                if value is not None:
+                    sig_extra[f"quirks.{name}"] = value
+        return client_cache_signature(self.base_url, self.model, sig_extra)
 
     def _get_semaphore(self) -> asyncio.Semaphore:
         """延迟创建 Semaphore，确保在事件循环内初始化"""
@@ -458,7 +515,7 @@ class BaseEmbedding(ABC):
         self.timeout = timeout
         self.max_retries = max_retries
         self._semaphore = None
-        self._max_concurrent = max_concurrent
+        self._max_concurrent = _sanitize_max_concurrent(max_concurrent)
         self._http_client_lock = None
         # 影响向量输出的构造级配置（子类按需追加，如归一化开关），进结果缓存签名
         self._cache_sig_extra: dict[str, Any] = {}
@@ -545,7 +602,7 @@ class BaseRerank(ABC):
         self.timeout = timeout
         self.max_retries = max_retries
         self._semaphore = None
-        self._max_concurrent = max_concurrent
+        self._max_concurrent = _sanitize_max_concurrent(max_concurrent)
         self._http_client = None
         self._http_client_lock = None
 
@@ -593,7 +650,7 @@ class BaseRerank(ABC):
               多数 API 服务返回 0-1 归一化分数）
 
         Raises:
-            RerankError: 重排序调用失败时抛出
+            ModelProviderError: 重排序调用失败时抛出
         """
         pass
 

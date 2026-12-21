@@ -80,6 +80,8 @@ export interface UpdateUserRequest {
   // null 表示显式清空手机号；undefined 才是"不提交该字段"（后端 exclude_unset 语义）
   phone?: string | null
   password?: string
+  /** 当前密码；非管理员经 PUT /users/{id} 修改密码时必填（M-04 凭证确认） */
+  old_password?: string
   is_admin?: boolean
   status?: number
 }
@@ -2064,4 +2066,10 @@ export interface WikiIssueCreateRequest {
   issue_type: string
   description: string
   reported_by?: string
+}
+
+/** 视频播放票据（H-03：短期作用域收窄凭证，替代 access token 拼进媒体 URL） */
+export interface PlaybackTicketResponse {
+  ticket: string
+  expires_in: number
 }

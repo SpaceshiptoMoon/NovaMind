@@ -63,6 +63,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import { isSafeInternalPath } from '@/utils/internalPath'
 
 const router = useRouter()
 const route = useRoute()
@@ -96,9 +97,10 @@ const handleLogin = async () => {
       if (data.must_change_password) {
         router.push('/home/change-password?forced=1')
       } else {
-        // 登录成功直跳控制台（走查建议：已认证用户不再停留营销落地页）
-        const redirect = (route.query.redirect as string) || '/home/spaces'
-        router.push(redirect)
+        // 登录成功直跳控制台（走查建议：已认证用户不再停留营销落地页）；
+        // redirect 来自 URL 查询参数（不可信），仅放行站内相对路径，`//host` 等外跳形态回落默认页
+        const redirect = route.query.redirect
+        router.push(isSafeInternalPath(redirect) ? redirect : '/home/spaces')
       }
     } catch (error: unknown) {
       const err = error as { response?: { data?: { message?: string } } }

@@ -62,7 +62,7 @@ async def test_change_password_different_old_succeeds():
         patch.object(UserService, "_set_password_hash", AsyncMock()) as mock_set,
         patch.object(UserService, "_set_must_change_password", AsyncMock()),
         patch(
-            "novamind.features.user.services.auth_service.AuthService.blacklist_all_user_tokens",
+            "novamind.features.user.services.auth_service.AuthService.revoke_all_user_sessions",
             AsyncMock(),
         ),
     ):

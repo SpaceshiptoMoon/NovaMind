@@ -738,37 +738,6 @@ async def generate_embeddings(
         ) from e
 
 
-async def generate_single_embedding(
-    text: str,
-    embedding_config: dict[str, Any],
-    session: AsyncSession,
-    user_id: int | None = None,
-    model_config_port: ModelConfigService | None = None,
-) -> list[float] | None:
-    """生成单条文本的嵌入向量（用于 VLM 描述文本）
-
-    Args:
-        text: 文本内容
-        embedding_config: 嵌入模型配置（含 model 名称）
-        session: 数据库会话
-        user_id: 用户 ID
-
-    Returns:
-        嵌入向量，失败返回 None
-    """
-    try:
-        model_name = embedding_config.get("model")
-        embedding_client = await get_embedding_client(
-            session, user_id, model_name, model_config_port=model_config_port
-        )
-        embeddings = await embedding_client.generate_embeddings_batch([text])
-        return embeddings[0] if embeddings else None
-    except Exception as e:
-        _log = get_logger(__name__)
-        _log.warning("单条文本嵌入生成失败", error=str(e), traceback=traceback.format_exc())
-        return None
-
-
 async def generate_questions_for_chunks(
     chunks: list[str],
     document_title: str,

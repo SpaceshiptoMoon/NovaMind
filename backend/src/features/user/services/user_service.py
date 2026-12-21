@@ -1,6 +1,11 @@
 """用户业务服务：创建/认证/更新/软删除编排，密码哈希在此层落地。"""
 from typing import Any
 
+from novamind.core.auth.login_throttle import (
+    clear_login_failures,
+    is_login_throttled,
+    register_login_failure,
+)
 from novamind.core.middleware.structured_logging import get_logger
 from novamind.features.user.exceptions import (
     AuthenticationError,
@@ -19,6 +24,9 @@ from novamind.features.user.schemas.user_schema import UserUpdate
 from novamind.features.user.services.auth_service import AuthService
 from novamind.setting.yaml_config import get_config
 from sqlalchemy import update
+
+# 模块级日志（静态方法用；实例方法走 self.logger，同一底层 logger）
+logger = get_logger(__name__)
 
 
 class UserService:
@@ -163,8 +171,10 @@ class UserService:
     async def request_password_reset(email: str) -> None:
         """忘记密码流程：生成重置 token → 发邮件 → 站内审计通知。
 
-        无论邮箱是否存在均静默成功（防邮箱枚举）；邮件/通知失败不暴露给用户。
-        独立短会话执行（路由无 db 依赖，本方法自开 session）。
+        无论邮箱是否存在均静默成功（防邮箱枚举）；邮件/通知/内部异常不暴露给
+        用户但必须留痕（warning 日志，N-12——"不向用户暴露"不等于"不记录"）。
+        注意：全部日志不带 email，避免加重枚举侧信息。独立短会话执行（路由无
+        db 依赖，本方法自开 session）。
         """
         from novamind.core.database.database import get_db_session
 
@@ -177,14 +187,16 @@ class UserService:
 
                 token = await AuthService.generate_reset_token(user.id)
 
-                # 发送重置邮件（失败不影响响应）
+                # 发送重置邮件（失败不影响响应，对用户静默；日志不含 email）
                 try:
                     from novamind.features.notification.services.email_service import EmailService
 
                     reset_link = f"/reset-password?token={token}"
                     await EmailService.send_reset_email(email, reset_link, user.username)
-                except Exception:
-                    pass  # 邮件发送失败不暴露给用户
+                except Exception as e:
+                    logger.warning(
+                        "忘记密码邮件发送失败（对用户静默，防枚举）", user_id=user.id, error=str(e)
+                    )
 
                 # 站内通知记录（用户此刻未登录无 WS 连接，纯审计记录）
                 try:
@@ -201,10 +213,16 @@ class UserService:
                             "若非本人操作请忽略本通知。"
                         ),
                     )
-                except Exception:
-                    pass  # 通知失败不暴露给用户
-        except Exception:
-            pass  # 任何异常都不暴露给用户（防枚举）
+                except Exception as e:
+                    logger.warning(
+                        "忘记密码站内通知记录失败（对用户静默，防枚举）",
+                        user_id=user.id,
+                        error=str(e),
+                    )
+        except Exception as e:
+            # 含 DB 故障在内的任何异常都不改变对外成功语义（防枚举），但必须留痕；
+            # 日志不带 email，防加重枚举侧信息
+            logger.warning("忘记密码流程内部失败（对用户静默，防枚举）", error=str(e))
 
     async def register_and_login(
         self,
@@ -356,7 +374,15 @@ class UserService:
 
         Returns:
             dict: 包含 access_token, refresh_token 和用户信息的字典
+
+        Raises:
+            AuthenticationError: 凭证错误，或该账户登录失败次数已达节流阈值（L-07）
         """
+        # L-07 账户维度节流：窗口内失败达阈值后，正确密码也拒绝（多 IP 低速爆破防护）
+        if await is_login_throttled(username):
+            self.logger.warning("登录触发账户节流", username=username)
+            raise AuthenticationError("登录失败次数过多，请稍后再试")
+
         try:
             user = await self.authenticate_user(username, password)
             if user:
@@ -375,6 +401,9 @@ class UserService:
                 # 更新登录信息（最后登录时间、IP、登录次数）
                 if ip_address:
                     await self.user_repository.update_login_info(user.id, ip_address)
+
+                # 登录成功清零失败计数（窗口内成功即重置爆破进度）
+                await clear_login_failures(username)
 
                 # 记录登录成功（关键业务事件）
                 self.logger.info("用户登录成功", user_id=user.id)
@@ -395,6 +424,8 @@ class UserService:
                 }
 
         except AuthenticationError:
+            # 凭证错误计入账户维度失败计数（仅认证失败计数，基础设施异常不计）
+            await register_login_failure(username)
             raise
         except Exception as e:
             self.logger.error("登录失败", username=username, error=str(e))
@@ -465,6 +496,7 @@ class UserService:
         *,
         allow_super_admin_reset: bool = False,
         operator_id: int | None = None,
+        operator_is_admin: bool = False,
     ) -> UserModel | None:
         """
         更新用户信息
@@ -475,6 +507,8 @@ class UserService:
                 的 YAML 授权通道；API 路径不得传 True）
             operator_id: 操作者用户 ID（API 路径传入，供状态变更守卫拦「改自己」；
             启动期 YAML 重置路径不传）
+            operator_is_admin: 操作者是否管理员（API 路径传入；管理员经本接口
+                重置密码免验旧密码，M-04）
 
         Returns:
             User: 更新后的用户对象，如果用户不存在则返回None
@@ -482,6 +516,7 @@ class UserService:
             UserNotFoundError: 如果用户不存在
             UserAlreadyExistsError: 如果新用户名/邮箱/手机号已被占用
             PermissionDeniedError: 状态变更命中守卫（对超管操作/操作者改自己/已删除用户）
+            AuthenticationError: 非管理员修改密码未提供/提供错误的当前密码
         """
         update_data = user_update.model_dump(exclude_unset=True)
 
@@ -517,21 +552,36 @@ class UserService:
                 raise PermissionDeniedError(message="已删除用户不可经更新接口变更状态")
             await self._ensure_status_change_allowed(target, operator_id)
 
-            # 副作用对齐 toggle_user_status：停用拉黑全部 token，启用清黑名单
+            # 副作用对齐 toggle_user_status：停用走统一会话吊销入口（含 refresh），
+            # 启用清黑名单
             if update_data["status"] == UserStatus.INACTIVE:
-                await AuthService.blacklist_all_user_tokens(user_id)
+                await AuthService.revoke_all_user_sessions(user_id)
             elif update_data["status"] == UserStatus.ACTIVE:
                 await AuthService.clear_user_blacklist(user_id)
 
         # 密码哈希在 Service 层处理（不在 Repository 层）
         password_changed = False
         if "password" in update_data and update_data["password"]:
-            # 管理员经 PUT /users/{id} 携带 password 修改他人密码时，不可对最高管理员操作
+            # 超管保护在前：目标是超管时整体操作直接拒绝（403），不泄露改密守卫细节
             # （本人走 change-password 流程；启动期 YAML 重置走 allow_super_admin_reset）
+            target = None
             if not allow_super_admin_reset:
-                await self._ensure_not_super_admin(
-                    await self.user_repository.get_user_by_id(user_id, use_cache=False)
-                )
+                target = await self.user_repository.get_user_by_id(user_id, use_cache=False)
+                await self._ensure_not_super_admin(target)
+            # M-04 凭证确认：非管理员经本接口修改密码必须验证当前密码——
+            # 「持 token ≠ 本人意愿」，被盗 access token 不得改密锁出原主人。
+            # 复核修正：同时豁免 allow_super_admin_reset——startup.py 启动期重置
+            # 只传 allow_super_admin_reset 不传 operator_is_admin，守卫若不豁免
+            # 会要求 old_password 直接崩。管理员重置他人密码不受影响。
+            if not operator_is_admin and not allow_super_admin_reset:
+                from novamind.core.auth.hashing import verify_password_async
+
+                if not update_data.get("old_password"):
+                    raise AuthenticationError("修改密码需提供当前密码")
+                if not target or not await verify_password_async(
+                    update_data["old_password"], target.password_hash
+                ):
+                    raise AuthenticationError("当前密码错误")
             from novamind.core.auth.hashing import get_password_hash_async
             user_update.password = await get_password_hash_async(update_data["password"])
             password_changed = True
@@ -547,12 +597,12 @@ class UserService:
         return user
 
     async def _apply_password_changed_effects(self, user_id: int) -> None:
-        """密码变更后的联动处理：清除强制改密标记 + 拉黑该用户所有 token。"""
+        """密码变更后的联动处理：清除强制改密标记 + 统一吊销该用户全部会话。"""
         from sqlalchemy import update as sa_update
         async with self.user_repository.db.begin_nested():
             stmt = sa_update(UserModel).where(UserModel.id == user_id).values(must_change_password=False)
             await self.user_repository.db.execute(stmt)
-        await AuthService.blacklist_all_user_tokens(user_id)
+        await AuthService.revoke_all_user_sessions(user_id)
 
     async def _ensure_not_super_admin(self, user: UserModel) -> None:
         """最高管理员保护：不可被其他管理员删除/停用/重置密码/改角色。
@@ -600,7 +650,7 @@ class UserService:
                 status_text = "停用" if new_status == UserStatus.INACTIVE else "激活"
                 # 停用时将用户所有 Token 纳入黑名单，激活时清除黑名单
                 if new_status == UserStatus.INACTIVE:
-                    await AuthService.blacklist_all_user_tokens(user_id)
+                    await AuthService.revoke_all_user_sessions(user_id)
                 else:
                     await AuthService.clear_user_blacklist(user_id)
                 self.logger.info("用户状态切换成功", user_id=user_id, new_status=new_status, status_text=status_text)
@@ -627,7 +677,7 @@ class UserService:
             success = await self.user_repository.soft_delete(user_id)
             if success:
                 # 将用户所有 Token 纳入黑名单，使其立即失效
-                await AuthService.blacklist_all_user_tokens(user_id)
+                await AuthService.revoke_all_user_sessions(user_id)
                 self.logger.info("用户软删除成功", user_id=user_id)
             return success
         except UserError:
@@ -688,7 +738,7 @@ class UserService:
         await self._set_must_change_password(user_id, True)
 
         # 黑名单所有 Token，强制重新登录
-        await AuthService.blacklist_all_user_tokens(user_id)
+        await AuthService.revoke_all_user_sessions(user_id)
 
         self.logger.info("管理员已重置用户密码", user_id=user_id)
         return temp_password, user_id
@@ -747,7 +797,7 @@ class UserService:
 
         # 清除强制改密标记 + 黑名单所有 Token，强制重新登录
         await self._set_must_change_password(user_id, False)
-        await AuthService.blacklist_all_user_tokens(user_id)
+        await AuthService.revoke_all_user_sessions(user_id)
 
         self.logger.info("用户已修改密码", user_id=user_id)
         return True
@@ -785,7 +835,7 @@ class UserService:
         await AuthService.invalidate_reset_token(token)
 
         # 黑名单所有 Token，强制重新登录
-        await AuthService.blacklist_all_user_tokens(user_id)
+        await AuthService.revoke_all_user_sessions(user_id)
 
         self.logger.info("用户通过重置链接修改密码", user_id=user_id)
         return user_id

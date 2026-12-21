@@ -175,3 +175,65 @@ def test_markdown_no_border_table_extracted():
     md = "A | B\n--- | ---\n1 | 2\n"
     _text, tables = RAGFlowMarkdownParser().extract_tables_and_remainder(md, separate_tables=False)
     assert len(tables) == 1
+
+# ---------------- markdown 表格正则回溯守卫（M-07 vendored 本地补丁） ----------------
+
+def test_markdown_pipe_flood_terminates_fast():
+    """管道符×N 不匹配输入必须快速终止（补丁前立方回溯：N=2000 约 7.4s）。"""
+    import time
+
+    from novamind.engines.document.integrations.deepdoc.parsers.upstream.markdown_parser import (
+        RAGFlowMarkdownParser,
+    )
+
+    parser = RAGFlowMarkdownParser()
+    for evil in ("|" * 2000, "|-" * 1000):
+        t0 = time.perf_counter()
+        text, tables = parser.extract_tables_and_remainder(evil)
+        elapsed = time.perf_counter() - t0
+        assert tables == [], "恶性输入不应产出表格"
+        assert text == evil, "无匹配时拼接文本应逐字节等于输入"
+        assert elapsed < 0.1, f"管道洪泛应线性快速终止，实测 {elapsed:.3f}s"
+
+
+def _assert_table_extracted_whole(md: str, expected_table: str) -> None:
+    """特征化断言：表格整块抽取、内容逐字节等于输入、拼接文本 span 一致。
+
+    expected_table 须含 match 的完整 span（有边表含前导 \n）。
+    """
+    from novamind.engines.document.integrations.deepdoc.parsers.upstream.markdown_parser import (
+        RAGFlowMarkdownParser,
+    )
+
+    parser = RAGFlowMarkdownParser()
+    text, tables = parser.extract_tables_and_remainder(md, separate_tables=False)
+    assert tables == [expected_table], f"表格内容应逐字节等于输入: {tables!r}"
+    assert expected_table in md, "表格应为输入的连续片段"
+    start = md.index(expected_table)
+    # separate_tables=False → 原样回填：拼接文本 = 前缀 + 表格原文 + "\n\n" + 后缀
+    expected_text = md[:start] + expected_table + "\n\n" + md[start + len(expected_table):]
+    assert text == expected_text, f"拼接文本 span 应与输入一致: {text!r}"
+
+
+def test_markdown_border_table_three_columns_characterized():
+    """3 列有边表：整块抽取、内容逐字节等于输入、其余文本 span 不动。"""
+    _assert_table_extracted_whole(
+        "\n| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\ntail\n",
+        "\n| A | B | C |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n",
+    )
+
+
+def test_markdown_border_table_four_columns_characterized():
+    """4 列有边表：对齐列不再被补丁正则漏抽/错切。"""
+    _assert_table_extracted_whole(
+        "head\n| 甲 | 乙 | 丙 | 丁 |\n| :--- | --- | :---: | ---: |\n| 1 | 2 | 3 | 4 |\n",
+        "\n| 甲 | 乙 | 丙 | 丁 |\n| :--- | --- | :---: | ---: |\n| 1 | 2 | 3 | 4 |\n",
+    )
+
+
+def test_markdown_no_border_table_three_columns_characterized():
+    """3 列无边表（行首非管道）：整块抽取、内容逐字节等于输入。"""
+    _assert_table_extracted_whole(
+        "A | B | C\n:--- | --- | ---\n1 | 2 | 3\n4 | 5 | 6\n",
+        "A | B | C\n:--- | --- | ---\n1 | 2 | 3\n4 | 5 | 6\n",
+    )

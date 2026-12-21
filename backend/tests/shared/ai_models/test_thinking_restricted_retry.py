@@ -20,6 +20,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[3]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from novamind.shared.ai_models.errors import ModelProviderError
 from novamind.shared.ai_models.llm.openai_compatible import (
     OpenAICompatibleLLM,
     _restricted_thinking_value,
@@ -113,13 +114,18 @@ async def test_generate_text_retries_with_forced_thinking_true():
 
 @pytest.mark.asyncio
 async def test_generate_text_retry_failure_raises():
-    """反例：自适应重试仍失败 → 异常上抛，不无限重试。"""
+    """反例：自适应重试仍失败 → 翻译后的统一异常上抛，不无限重试。
+
+    L-16：重试支路包进 try/except 收口——第二次失败不再裸抛英文 SDK 原文，
+    而是经 translate_provider_error 翻译为 ModelProviderError（含厂商原文摘要）。
+    """
     completions = _FakeCompletions([_err("True"), _err("True")])
     client = _make_client([])
     client.client.chat.completions = completions
 
-    with pytest.raises(Exception, match="restricted"):
+    with pytest.raises(ModelProviderError, match="restricted") as exc_info:
         await client.generate_text(prompt="hi", max_tokens=100)
+    assert exc_info.value.status_code == 400
     assert len(completions.calls) == 2
 
 

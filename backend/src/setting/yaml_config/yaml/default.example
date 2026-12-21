@@ -22,6 +22,10 @@ security:
   algorithm: HS256
   access_token_expire_minutes: 30
   encryption_key: "${ENCRYPTION_KEY}"
+  # 登录失败账户维度节流（多 IP 低速爆破防护）：同账户名窗口内失败次数达
+  # login_fail_limit 后，正确密码也拒绝，直至窗口过期；Redis 故障放行（fail-open）
+  login_fail_limit: "${LOGIN_FAIL_LIMIT:5}"
+  login_fail_window_seconds: "${LOGIN_FAIL_WINDOW_SECONDS:900}"
 
 database:
   host: "${DB_HOST:127.0.0.1}"
@@ -34,6 +38,8 @@ database:
   pool_timeout: 30
   pool_recycle: 3600
   pool_pre_ping: true
+  # 后端→MySQL 走 TLS（跨主机/公网部署开启；compose 内网容器互通保持 false）
+  ssl: "${DB_SSL:false}"
 
 redis:
   enabled: "${REDIS_ENABLED:true}"
@@ -229,6 +235,8 @@ ocr:
   model: "qwen3.5-ocr"
   # PDF 渲页 DPI（multi_lan 路径逐页识别用）；300dpi 对公式识别显著优于 200dpi
   render_dpi: 300
+  # 单页渲染像素预算（防 OOM：按页面几何折算 dpi 上限）；0 = 不限（不推荐）
+  render_max_page_pixels: 40000000
   timeout: 120
 
 mineru:

@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 from novamind.shared.ai_models.base_model import (
     BaseLLM,
+    InstanceRetryStop,
     LLMCapabilities,
     LLMResponse,
     LLMResponseWithTools,
@@ -29,7 +30,6 @@ from openai import AsyncOpenAI
 from tenacity import (
     retry,
     retry_if_exception_type,
-    stop_after_attempt,
     wait_exponential,
 )
 
@@ -136,9 +136,14 @@ class OpenAICompatibleLLM(BaseLLM):
         self.quirks = quirks if quirks is not None else resolve_quirks(base_url, model_name)
 
         # OpenAI 客户端：禁用 SDK 内置重试，由 tenacity 统一管理重试。
+        # 连接槽必须用兜底后的实例字段而非原始参数：max_concurrent=0 时
+        # Semaphore 已兜到 1，若此处仍按 0 构造 Limits(max_connections=0)，
+        # 请求永远等不到连接槽、挂起依旧（复核修正）。
+        max_connections = self._max_concurrent * 2
+        assert max_connections >= 2  # _sanitize_max_concurrent 保证 >= 1，结构上恒真
         http_client = build_openai_http_client(
             timeout=timeout,
-            max_connections=max_concurrent * 2,
+            max_connections=max_connections,
         )
         self.client = AsyncOpenAI(
             api_key=self.api_key,
@@ -336,7 +341,7 @@ class OpenAICompatibleLLM(BaseLLM):
         )
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=InstanceRetryStop(),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type(
             (httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError)
@@ -407,7 +412,18 @@ class OpenAICompatibleLLM(BaseLLM):
                     )
                     kwargs["extra_body"]["enable_thinking"] = forced
                     self._apply_thinking_budget(kwargs["extra_body"], max_tokens)
-                    response = await self.client.chat.completions.create(**kwargs)
+                    try:
+                        response = await self.client.chat.completions.create(**kwargs)
+                    except Exception as e2:
+                        # 重试支路与 else 主路径同收口：不翻译会让业务侧拿到英文
+                        # SDK 原文，且文档 worker 的额度归类被旁路（首败终判）
+                        logger.warning(
+                            "强制 thinking 自适应重试失败",
+                            model=self.model,
+                            error_type=type(e2).__name__,
+                            error=str(e2)[:200],
+                        )
+                        raise translate_provider_error(e2, model=self.model) from e2
                 elif is_stream_only_error(str(e)):
                     logger.warning(
                         "模型仅支持流式调用（未声明 stream_only），流式聚合重试",
@@ -721,7 +737,7 @@ class OpenAICompatibleLLM(BaseLLM):
         await self.client.close()
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=InstanceRetryStop(),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type(
             (httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError)

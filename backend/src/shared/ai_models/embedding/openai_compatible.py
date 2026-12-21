@@ -26,12 +26,15 @@ except ImportError:  # pragma: no cover - openai 未安装时降级
     OPENAI_RETRY_EXCEPTIONS = ()
 import re
 
-from novamind.shared.ai_models.base_model import BaseEmbedding, build_openai_http_client
+from novamind.shared.ai_models.base_model import (
+    BaseEmbedding,
+    InstanceRetryStop,
+    build_openai_http_client,
+)
 from novamind.shared.logging import get_logger
 from tenacity import (
     retry,
     retry_if_exception_type,
-    stop_after_attempt,
     wait_exponential,
 )
 
@@ -169,9 +172,14 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
         # token 数浮动，如 DashScope 同一模型观测到 20 与 25 两个值）。
         self._learned_batch_limit: int | None = None
 
+        # 连接槽必须用兜底后的实例字段而非原始参数：max_concurrent=0 时
+        # Semaphore 已兜到 1，若此处仍按 0 构造 Limits(max_connections=0)，
+        # 请求永远等不到连接槽、挂起依旧（复核修正）。
+        max_connections = self._max_concurrent * 2
+        assert max_connections >= 2  # _sanitize_max_concurrent 保证 >= 1，结构上恒真
         http_client = build_openai_http_client(
             timeout=timeout,
-            max_connections=max_concurrent * 2,
+            max_connections=max_connections,
         )
         self.client = AsyncOpenAI(
             api_key=self.api_key,
@@ -202,7 +210,7 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
                 )
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=InstanceRetryStop(),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type(
             (httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError, OSError)
@@ -335,7 +343,7 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
         return _parse_batch_limit_error(text)
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=InstanceRetryStop(),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type(
             (httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError, OSError)
@@ -354,6 +362,13 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
                     input=[sanitize_text_for_embedding(t) for t in batch_texts],
                 )
                 batch_embeddings = [data.embedding for data in response.data]
+                # schema 合法的空数组/数量漂移必须显式失败：静默返回 [] 会让整篇
+                # 文档分块缺向量入库且无告警（audit L-14，与 ollama 线同款校验）。
+                if len(batch_embeddings) != len(batch_texts):
+                    raise ValueError(
+                        f"Embedding 返回数量与输入不符: "
+                        f"输入 {len(batch_texts)} 条, 返回 {len(batch_embeddings)} 条"
+                    )
                 for embedding in batch_embeddings:
                     self._validate_dimension(embedding)
                 return batch_embeddings

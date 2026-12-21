@@ -227,15 +227,15 @@ class AttributionAnalyzer:
             if any(chunk_matches_expected(c, expected) for c in chunks):
                 return self._result("query_quality", "query 归一化后 BM25 重放命中目标来源")
 
-        # L3 索引存在性直查
-        source_in_index = await self._es_source_in_index(test_set_obj, expected_sources)
-        if source_in_index:
+        # L3 索引存在性直查（三态：True=在索引 / False=确认不在 / None=探测失败）
+        es_probe = await self._es_source_in_index(test_set_obj, expected_sources)
+        if es_probe:
             return self._result("embedding_gap", "目标来源已在索引中，但各级重放均未召回")
 
         # P1/P4：ES 无 chunk → 查解析任务状态（期望源是文档 ID 才可定位）
         doc_ids = [int(s) for s in expected_sources if str(s).isdigit()]
         if doc_ids:
-            pipeline = await self._diagnose_pipeline(doc_ids)
+            pipeline = await self._diagnose_pipeline(doc_ids, es_probe=es_probe)
             if pipeline is not None:
                 return pipeline
 
@@ -246,15 +246,30 @@ class AttributionAnalyzer:
         if out_of_scope:
             return self._result("case_out_of_scope", "LLM 判定问题超出知识库定位或本身歧义", "medium")
 
+        if es_probe is None:
+            # ES 探测失败时无法断言"索引直查未找到"——不给出高置信度错误结论
+            return self._result(
+                "source_missing", "索引直查不可用（ES 查询失败），暂不判定", "medium"
+            )
         return self._result(
             "source_missing", "各级重放与索引直查均未找到目标内容，判定知识库未覆盖", "medium"
         )
 
-    async def _diagnose_pipeline(self, doc_ids: list[int]) -> dict[str, Any] | None:
+    async def _diagnose_pipeline(
+        self, doc_ids: list[int], *, es_probe: bool | None
+    ) -> dict[str, Any] | None:
         """P1/P4 判定：按文档最新任务行区分解析失败与索引同步缺失。
 
+        Args:
+            doc_ids: 期望来源中的文档 ID 列表。
+            es_probe: 索引探测三态结果。index_sync_missing 断言"chunk 未进
+                索引"，必须有成功的 ES 探测支撑——探测失败（None）时该分支
+                拒判（返回 None 落 S1 兜底），parse_failed/排队中分支只依赖
+                任务表，不受探测结果影响。
+
         Returns:
-            归因 dict；文档都不存在或无可判任务行时 None（落 S1 兜底）。
+            归因 dict；文档都不存在、无可判任务行或 index_sync_missing 缺
+            探测证据时 None（落 S1 兜底）。
         """
         if self.session is None:
             return None
@@ -289,6 +304,11 @@ class AttributionAnalyzer:
                 return self._result("parse_failed", "文档最新解析任务失败", "high")
             if statuses & {TaskStatus.PENDING, TaskStatus.PROCESSING}:
                 return self._result("parse_failed", "文档解析尚未完成（任务排队/执行中）", "high")
+            if es_probe is None:
+                # 全部 COMPLETED → index_sync_missing 是 ES 依赖性结论：
+                # 探测失败时拒判，避免 ES 故障产生高置信度错误归因（审计 N-13）
+                logger.warning("index_sync_missing 缺索引探测证据（ES 探测失败），拒判")
+                return None
             return self._result(
                 "index_sync_missing", "文档解析已完成但 chunk 未进入检索索引", "high"
             )
@@ -296,8 +316,15 @@ class AttributionAnalyzer:
             logger.warning("P1/P4 任务表判定失败（跳过）", error=str(e))
             return None
 
-    async def _es_source_in_index(self, test_set_obj: Any, expected_sources: list[str]) -> bool:
-        """期望来源是否存在于 ES 索引（文档 ID 直查 / chunk_exists）。"""
+    async def _es_source_in_index(
+        self, test_set_obj: Any, expected_sources: list[str]
+    ) -> bool | None:
+        """期望来源是否存在于 ES 索引（文档 ID 走 count 探针 / chunk_id 走 chunk_exists）。
+
+        Returns:
+            三态：True=至少一个来源在索引；False=确认全部不在（含索引尚未
+            建）；None=探测失败（ES 查询抛错，无法给出索引侧结论）。
+        """
         if not expected_sources:
             return False
         try:
@@ -307,18 +334,18 @@ class AttributionAnalyzer:
                 self.es_client = await get_elasticsearch_client()
             for source in expected_sources:
                 if str(source).isdigit():
-                    if (
-                        await self.es_client.get_document_chunks(
-                            test_set_obj.space_id, int(source)
-                        )
-                    ).get("total", 0) > 0:
+                    # 数字来源（评测主形态）走归因专用抛错探针；
+                    # get_document_chunks 是分页降级型消费方，不能反映探测失败
+                    if await self.es_client.count_document_chunks(
+                        test_set_obj.space_id, int(source)
+                    ) > 0:
                         return True
                 elif await self.es_client.chunk_exists(test_set_obj.space_id, str(source)):
                     return True
             return False
         except Exception as e:
-            logger.warning("ES 索引直查失败（按不在索引处理）", error=str(e))
-            return False
+            logger.warning("ES 索引直查失败（探测不可用，归因不判索引侧结论）", error=str(e))
+            return None
 
     # ========== 生成侧链（G1 → G2 三分） ==========
 

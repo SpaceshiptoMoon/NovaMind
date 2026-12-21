@@ -6,6 +6,7 @@ e_context；解析全文经 persist_parsed_text 入 MinIO 并立即落库。对 
 import asyncio
 import re
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -181,6 +182,555 @@ def _raise_on_empty_parse(
     raise PermanentProcessingError(document_id=document_id, error_message=hint)
 
 
+async def _load_pipeline_targets(
+    session: AsyncSession,
+    document_id: int,
+    kb_id: int,
+    space_id: int,
+    task: Optional["DocumentTask"],
+) -> tuple[Document, "DocumentTask"] | None:
+    """管道目标加载段：加载文档、获取/创建任务记录并标记处理中。
+
+    Args:
+        session: 数据库会话。
+        document_id: 文档 ID。
+        kb_id: 知识库 ID（任务缺失自动创建时归属）。
+        space_id: 空间 ID（同上）。
+        task: 调用方传入的任务记录（None 时按 document_id 查找/创建）。
+
+    Returns:
+        (document, task)；文档或知识库缺失时返回 None（调用方直接结束）。
+    """
+    doc_repo = DocumentRepository(session)
+    kb_repo = KnowledgeBaseRepository(session)
+
+    document = await doc_repo.get_by_id(document_id)
+    if not document:
+        return None
+
+    # 获取或确保任务记录
+    from novamind.features.knowledge_space.models.document_task import TaskStatus
+
+    if task is None:
+        from novamind.features.knowledge_space.repository.document_task_repository import (
+            DocumentTaskRepository,
+        )
+
+        _task_repo = DocumentTaskRepository(session)
+        task = await _task_repo.get_by_document_id(document_id)
+        if task is None:
+            task = await _task_repo.create(
+                {
+                    "document_id": document_id,
+                    "kb_id": kb_id,
+                    "space_id": space_id,
+                    "status": TaskStatus.PENDING,
+                    "pipeline_config": None,
+                    "queued_at": now_china(),
+                }
+            )
+    if task.status != TaskStatus.PROCESSING:
+        task.mark_processing()
+
+    kb = await kb_repo.get_by_id(document.kb_id)
+    if not kb:
+        return None
+    return document, task
+
+
+async def _try_text_snapshot_resume(
+    *,
+    document: Document,
+    session: AsyncSession,
+    task: "DocumentTask",
+    logger,
+    model_config_port: ModelConfigService | None,
+    ctx: "PipelineContext",
+    splitting_config: dict[str, Any],
+) -> tuple[bool, str, Any | None]:
+    """文本快照 resume 段：解析指纹匹配即复用快照产物走 resume 尾。
+
+    Args:
+        document: 文档 ORM 实例。
+        session: 数据库会话。
+        task: 处理任务记录。
+        logger: 结构化日志器。
+        model_config_port: 调用方注入的模型配置服务（resume 尾注入用）。
+        ctx: 管道配置上下文。
+        splitting_config: 当前生效切分配置（漂移检测与 resume 尾用）。
+
+    Returns:
+        (resumed, parse_fingerprint, resume_minio_client)——resumed 为 True
+        时快照命中且终态已落库（调用方直接结束）；否则返回计算出的解析
+        指纹与快照客户端，供正常路径保存快照复用。
+    """
+    # 断点续跑：解析指纹匹配即复用快照，跳过昂贵解析（VLM/OCR 可能已付费成功）。
+    # fail-open：指纹不匹配/无快照/读失败一律走全量解析路径。
+    from novamind.features.knowledge_space.services.pipeline_snapshots import (
+        canonical_json,
+        compute_parse_fingerprint,
+        load_parse_snapshot,
+        payload_fingerprint_matches,
+        resolve_figure_short_paths,
+        restore_frame_paths,
+        restore_time_alignment,
+        snapshot_fingerprint,
+        snapshots_enabled,
+    )
+    from novamind.shared.storage.client_factory import ClientFactory
+
+    document_id = document.id
+    resume_minio_client = None
+    parse_fingerprint = ""
+    if snapshots_enabled():
+        try:
+            resume_minio_client = await ClientFactory.get_minio_client()
+            parsing_config_for_fp = build_runtime_parsing_config(
+                ctx.pipeline_config.get("parsing", {}), document.file_type
+            )
+            parse_fingerprint = compute_parse_fingerprint(
+                parsing_config_for_fp,
+                file_hash=document.file_hash or "",
+                file_type=document.file_type or "",
+            )
+        except Exception as fp_exc:
+            logger.warning(
+                "解析指纹计算失败，本次按无快照处理", document_id=document_id, error=str(fp_exc),
+            )
+
+    parse_snapshot_payload: dict[str, Any] | None = None
+    if snapshots_enabled() and parse_fingerprint and resume_minio_client is not None:
+        if snapshot_fingerprint(document, "parse") == parse_fingerprint:
+            snap = await load_parse_snapshot(document, resume_minio_client, logger)
+            # payload 内嵌指纹校验（防双 worker 交错写同名对象后指针/内容错配）
+            if snap and payload_fingerprint_matches(snap, "parse_fingerprint", parse_fingerprint):
+                if isinstance(snap.get("full_text"), str) and snap["full_text"].strip():
+                    parse_snapshot_payload = snap
+
+    if parse_snapshot_payload is None:
+        return False, parse_fingerprint, resume_minio_client
+
+    # ===== 快照命中：复用解析产物，跳过解析/图片上传 =====
+    # 写入侧 build_parse_snapshot_payload 保证 parse_metadata 恒为 dict（or {}），
+    # 此处 or {} 兜底后即定型，下游读取点无需再 isinstance 守卫。
+    resume_meta = parse_snapshot_payload.get("parse_metadata") or {}
+    resume_prechunked = [
+        (str(text), dict(meta or {}))
+        for text, meta in (parse_snapshot_payload.get("prechunked_items") or [])
+    ]
+    resumed_time_alignment = parse_snapshot_payload.get("time_alignment")
+    resumed_frame_paths = restore_frame_paths(parse_snapshot_payload.get("frame_paths"))
+
+    # 切分配置漂移检测（审计 P1#3）：文本切分实际发生在 parse 阶段内
+    # （DeepDoc rechunk），parse 指纹不含切分配置。快照记录了产出
+    # prechunked_items 时的生效切分配置，与当前配置不一致时放弃旧分块、
+    # 改走 full_text 重切（run_post_parse_tail 的非 prechunked 分支），
+    # 贵的解析产物仍然复用。
+    snap_splitting = parse_snapshot_payload.get("splitting_config")
+    split_config_drifted = (
+        snap_splitting is not None
+        and canonical_json(snap_splitting) != canonical_json(splitting_config or {})
+    )
+
+    # figure 链接短路径化（新快照已在首跑写入短文件名，此处对旧存量快照兜底）：
+    # 按 region 的 minio_object_name 补算 image_url = basename。旧快照若存的
+    # 是历史预签名 URL（无 minio_object_name 的更旧版本），map 为空按原文复用。
+    image_url_map: dict[str, str] = {}
+    try:
+        image_url_map = resolve_figure_short_paths(
+            parse_snapshot_payload, logger,
+        )
+    except Exception as url_exc:
+        logger.warning(
+            "figure 短路径补算失败（保留原文）", document_id=document_id, error=str(url_exc),
+        )
+    full_text = parse_snapshot_payload["full_text"]
+    resume_chunks = [text for text, _meta in resume_prechunked]
+    # 历史快照/上传失败残留的占位符剥除（不进 embedding/ES content）。
+    # 剥除全集 = 快照 region 的占位符串（新快照带盐/旧快照兜底旧形态）；
+    # 旧快照正文里已替换的历史预签名 URL 不在占位符形态，无法回收——按原文
+    # 复用（过期链接由重解析刷新）。
+    snapshot_regions = (
+        (parse_snapshot_payload.get("parse_metadata") or {}).get("figure_regions")
+        or []
+    )
+    valid_placeholders = {
+        region_placeholder_of(r)
+        for r in snapshot_regions
+        if isinstance(r, dict) and r.get("artifact_id")
+    }
+    full_text, resume_chunks = _restore_figure_links(
+        full_text, resume_chunks, image_url_map, valid_placeholders
+    )
+
+    if split_config_drifted:
+        logger.info(
+            "切分配置已变更，放弃快照旧分块、按 full_text 重切（解析产物仍复用）",
+            document_id=document_id,
+        )
+        resume_prechunked = None
+        resume_chunks = []
+        # 重切后 per-chunk 元数据失效，置空防张冠李戴（与批 H 的 rechunk 防错位一致）
+        resume_meta = {k: v for k, v in resume_meta.items() if k != "chunk_structure"}
+
+    await begin_step(session, task, "parsed")
+    await finish_step_committed(session, task, "parsed", metrics={
+                "char_count": len(full_text),
+                "chunk_count": len(resume_chunks),
+                "parse_strategy": resume_meta.get("strategy") or "resumed",
+                "file_type": document.file_type,
+                "resumed": True,
+                **({"split_config_drifted": True} if split_config_drifted else {}),
+    })
+    from novamind.core.middleware import metrics as pipeline_metrics
+    pipeline_metrics.inc("snapshot_parse_hits")
+    logger.info(
+        "解析快照命中，复用解析产物（跳过解析）",
+        document_id=document_id,
+        parse_fingerprint=parse_fingerprint,
+        char_count=len(full_text),
+        chunk_count=len(resume_chunks) if resume_prechunked is not None else None,
+    )
+    # resume 路径同样要落解析全文（审计 P2：首跑 persist 失败时无自愈路径；
+    # 快照全文是占位符版，重签 URL 后落盘即最终形态）
+    await persist_parsed_text(document, full_text, session, logger)
+    _resume_tail_result = await run_post_parse_tail(TailInputs(
+        document=document,
+        session=session,
+        task=task,
+        model_config_port=model_config_port,
+        logger=logger,
+        chunk_type=ChunkType.TEXT,
+        embedding_config=ctx.embedding_config,
+        pipeline_config=ctx.pipeline_config,
+        splitting_config=splitting_config,
+        # drifted 时 prechunked_items=None + full_text 兜底 → tail 走重切分支
+        prechunked_items=resume_prechunked,
+        full_text=full_text if resume_prechunked is None else "",
+        parse_metadata=resume_meta,
+        parse_fingerprint=parse_fingerprint,
+        frame_paths=resumed_frame_paths or None,
+        time_alignment=restore_time_alignment(resumed_time_alignment),
+        user_id=document.uploader_id,
+    ))
+    parse_summary = extract_parse_metadata_summary(resume_meta)
+    # parse_duration_ms 口径 = 本次续跑尾段耗时（started_at 仍是原任务起点，
+    # 快照命中的解析阶段被跳过，差额即尾段实际开销），与正常路径的全程口径不同源。
+    parse_duration_ms = (
+        int((now_china() - task.started_at).total_seconds() * 1000) if task.started_at else None
+    )
+    _resume_reading_orders = resume_meta.get("reading_order")
+    task.mark_completed(
+        result=_build_completion_result(
+            chunk_count=_resume_tail_result["chunk_count"],
+            total_tokens=sum(len(c.split()) for c in resume_chunks),
+            parse_strategy=resume_meta.get("strategy") or "",
+            splitting_config=splitting_config,
+            parse_summary=parse_summary,
+            reading_order_count=(
+                len(_resume_reading_orders) if _resume_reading_orders
+                else parse_summary["reading_order_count"]
+            ),
+            char_count=len(full_text),
+            ctx=ctx,
+            parse_duration_ms=parse_duration_ms,
+            resumed_from_snapshot=True,
+        )
+    )
+    await session.commit()
+    logger.info("文档处理完成（断点续跑）", document_id=document_id, chunk_count=len(resume_chunks))
+    return True, parse_fingerprint, resume_minio_client
+
+
+async def _run_text_parse_and_tail(
+    *,
+    session: AsyncSession,
+    document: Document,
+    task: "DocumentTask",
+    logger,
+    model_config_port: ModelConfigService | None,
+    ctx: "PipelineContext",
+    splitting_config: dict[str, Any],
+    processor: DocumentProcessor,
+    file_content: bytes | None,
+    file_path: str | None,
+    tmp_path: str,
+    owns_tmp_path: bool,
+    parse_fingerprint: str,
+    resume_minio_client: Any | None,
+) -> None:
+    """文本正常解析段：按策略解析 → figure 上传 → 全文/快照持久化 → 尾段 → 终态。
+
+    Args:
+        session: 数据库会话。
+        document: 文档 ORM 实例。
+        task: 处理任务记录。
+        logger: 结构化日志器。
+        model_config_port: 调用方注入的模型配置服务。
+        ctx: 管道配置上下文。
+        splitting_config: 切分配置。
+        processor: 文本分支已装配的 DocumentProcessor。
+        file_content: 文件字节（file_content 路径透传解析策略）。
+        file_path: 本地文件路径（file_path 路径透传解析策略）。
+        tmp_path: 文本分支预备段产出的解析源路径。
+        owns_tmp_path: tmp_path 是否为本函数职责清理（file_content 落盘产物）。
+        parse_fingerprint: _try_text_snapshot_resume 计算的解析指纹。
+        resume_minio_client: 快照客户端（未启用快照为 None）。
+    """
+    document_id = document.id
+
+    # 快照保存所需（resume 段未命中时指纹/客户端由调用方透传回来）
+    from novamind.features.knowledge_space.services.pipeline_snapshots import (
+        build_parse_snapshot_payload,
+        save_parse_snapshot,
+        snapshots_enabled,
+    )
+
+    # ===== 无快照命中：正常解析路径 =====
+    # 先读取原始解析全文，避免将切块结果回拼成"伪全文"再落 MinIO。
+
+    parsing_config = build_runtime_parsing_config(
+        ctx.pipeline_config.get("parsing", {}), document.file_type
+    )
+    logger.info(
+        "文档解析配置已生成",
+        document_id=document_id,
+        file_type=document.file_type,
+        parsing_strategy=parsing_config.get("strategy", "default"),
+        deepdoc_parser_id=parsing_config.get("deepdoc_parser_id"),
+        vlm_description_enabled=parsing_config.get("vlm_description_enabled", False),
+        splitting_strategy=splitting_config.get("strategy", "recursive"),
+        splitting_chunk_size=splitting_config.get("chunk_size", 1000),
+        splitting_chunk_overlap=splitting_config.get("chunk_overlap", 100),
+    )
+    await begin_step(session, task, "parsed")
+    parsing_strategy = resolve_text_parsing_strategy(
+        parsing_config, document_id=document_id
+    )
+    if parsing_strategy == "external_ocr":
+        # 扫描件/图片型 PDF：文字层为空，外部 OCR 是唯一可用的文本来源。
+        # 产物走与 default 分支相同的 splitter 链路（尊重用户切分配置），
+        # 不混入 DeepDoc 的哨兵重切（那套依赖 reading_order 坐标）。
+        parse_result = await _parse_pdf_with_external_ocr_static(
+            document=document,
+            file_content=file_content,
+            file_path=file_path,
+            parse_config=parsing_config,
+            splitting_config=splitting_config,
+            processor=processor,
+            _logger=logger,
+        )
+    elif parsing_strategy == "mineru":
+        # 外部 MinerU 引擎（独立环境 CLI 子进程）：产物 markdown 走与
+        # external_ocr 相同的 splitter 链路；引擎未安装显式终态失败。
+        parse_result = await _parse_pdf_with_mineru_static(
+            document=document,
+            file_content=file_content,
+            file_path=file_path,
+            parse_config=parsing_config,
+            splitting_config=splitting_config,
+            processor=processor,
+            _logger=logger,
+        )
+    elif parsing_strategy == "vlm":
+        # VLM 文档转写线（pdf/ppt 共入）：逐页视觉化 → 页图入 MinIO →
+        # VLM 逐页转写 markdown。图片类型的 vlm_doc 走图片分发口，不经此。
+        parse_result = await _parse_pdf_with_vlm_static(
+            document=document,
+            file_content=file_content,
+            file_path=file_path,
+            parse_config=parsing_config,
+            splitting_config=splitting_config,
+            processor=processor,
+            model_config_port=model_config_port,
+            _logger=logger,
+        )
+    else:
+        parse_result = await processor.parse_document_result(
+            tmp_path,
+            parsing_config=parsing_config,
+            splitting_config=splitting_config,
+        )
+    # 原始文件已解析完，立即释放临时文件。不把 unlink 挂 try/finally 到整个
+    # 管道——此前快照命中分支提前 return 绕过 finally，每个续跑任务泄漏一个
+    # tmp 文件；解析抛错时任务行会标 FAILED，OS tmp 目录由系统清理兜底。
+    # file_path 模式（worker 落盘文件）由 worker 侧 finally 统一清理，
+    # 此处不动——双处 unlink 无害但会掩盖归属。
+    if owns_tmp_path:
+        try:
+            Path(tmp_path).unlink(missing_ok=True)
+        except OSError:
+            pass
+    full_text = parse_result.full_text
+    chunks = parse_result.chunks
+    logger.info(
+        "文档解析结果",
+        document_id=document_id,
+        file_type=document.file_type,
+        char_count=len(full_text),
+        chunk_count=len(chunks),
+        parse_metadata_keys=list(parse_result.metadata.keys())
+        if parse_result.metadata
+        else [],
+        deepdoc_rechunked=parse_result.metadata.get("deepdoc_rechunked", False)
+        if parse_result.metadata
+        else False,
+    )
+    # 空文本检测：解析跑完但 0 字符——不静默当成功（否则前端看到"成功但无内容"的假成功）。
+    # 守"没选就不兜底"原则：不自动回退到其它模式，抛错并给出可操作建议，让用户显式切换模式。
+    _raise_on_empty_parse(
+        full_text, parse_result, parsing_config, document_id, file_type=document.file_type
+    )
+    await finish_step_committed(session, task, "parsed", metrics={"char_count": len(full_text), "chunk_count": len(chunks), "parse_strategy": parsing_config.get("strategy", "default"), "file_type": document.file_type})
+
+    # 上传 figure 图片到 MinIO 并把占位符替换为短文件名（figure_xxx.png）。
+    # PDF full 模式（版面 figure）、Excel/DOCX（嵌入图片）都会产出
+    # figure_regions + image_blobs；上传在 persist 之前完成，保证最终落盘的
+    # 完整 MD 与 ES chunk content 都已含图片短路径。
+    # 短文件名不可变、无时效，快照与最终产物同版，无需再区分「占位符版」。
+    figure_regions = list((parse_result.metadata or {}).get("figure_regions") or [])
+    image_url_map: dict[str, str] = {}
+    if figure_regions and document.file_type.lower() in _FIGURE_UPLOAD_FILE_TYPES:
+        from novamind.shared.storage.client_factory import ClientFactory
+
+        minio_client = await ClientFactory.get_minio_client()
+        image_url_map = await _upload_figure_images_to_minio(
+            document, figure_regions, logger, minio_client=minio_client
+        )
+    if figure_regions or image_url_map:
+        # 剥除全集 = 解析器插入的全部占位符（region 无 placeholder 键的旧契约
+        # region 兜底旧形态串——与上传 map 的兜底 key 同构，两种 region 各自命中）
+        valid_placeholders = {
+            region_placeholder_of(r)
+            for r in figure_regions
+            if r.get("artifact_id")
+        }
+        full_text, parse_result.chunks = _restore_figure_links(
+            full_text, parse_result.chunks, image_url_map, valid_placeholders
+        )
+        chunks = parse_result.chunks
+    if figure_regions:
+        if len(image_url_map) < len(figure_regions):
+            logger.warning(
+                "部分 PDF figure 图片上传失败，残留占位符已剥除（figure 能力降级）",
+                document_id=document_id,
+                failed_count=len(figure_regions) - len(image_url_map),
+            )
+        # 无论上传成败都清原始 PNG bytes：全失败路径若跳过清理，blob 会随
+        # parse_metadata 整包序列化进 parse_meta.json 快照（体积 4-6 倍膨胀）
+        _prune_figure_blobs(figure_regions)
+    if image_url_map:
+        logger.info(
+            "PDF figure 图片占位符已替换",
+            document_id=document_id,
+            replaced_count=len(image_url_map),
+            figure_region_count=len(figure_regions),
+        )
+
+    # 解析全文持久化到 MinIO（切块之前，立刻 commit 落库）
+    await persist_parsed_text(document, full_text, session, logger)
+
+    # 检查点 1：文档解析完成之后
+    await check_document_cancelled(document_id)
+    # 2-5. 切分/向量化/问题生成/索引：交由共享后置尾（文本传结构化 prechunked_items）
+    chunk_structure = list((parse_result.metadata or {}).get("chunk_structure") or [])
+    # deepdoc rechunk 后 chunk_structure 由 tagged_rechunk 重建（哨兵编码），与
+    # chunks 条数一一对应，直接采用。仅当条数与 chunks 不齐（历史快照/旧路径
+    # 残留的错位结构）才置空防张冠李戴——按 index 捡错位结构会拿到错误页码。
+    if len(chunk_structure) != len(parse_result.chunks):
+        if chunk_structure:
+            logger.info(
+                "chunk_structure 条数与 chunks 不齐，置空防错位",
+                document_id=document_id,
+                structure_count=len(chunk_structure),
+                chunk_count=len(parse_result.chunks),
+            )
+        chunk_structure = []
+    # 关系元数据（sentence_window/parent_child 的 chunk_role/parent_slot/
+    # expansion_type，由 parse_document_result 按位透出）：与 chunk_structure
+    # 同一防错位逻辑，条数不齐置空。按 index 合并进 prechunked_items 的
+    # per-chunk meta——切分快照原样往返，resume 不丢关系。
+    structure_meta = list((parse_result.metadata or {}).get("chunk_structure_meta") or [])
+    if len(structure_meta) != len(parse_result.chunks):
+        if structure_meta:
+            logger.info(
+                "chunk_structure_meta 条数与 chunks 不齐，置空防错位",
+                document_id=document_id,
+                meta_count=len(structure_meta),
+                chunk_count=len(parse_result.chunks),
+            )
+        structure_meta = []
+    prechunked_items = [
+        (
+            c,
+            {
+                **(chunk_structure[i] if i < len(chunk_structure) else {}),
+                **(structure_meta[i] if i < len(structure_meta) else {}),
+            },
+        )
+        for i, c in enumerate(parse_result.chunks)
+    ]
+
+    # 解析快照：persist 成功后保存（最终版全文 + 元数据 + 结构化分块 + 生效
+    # 切分配置），供后续重试在指纹匹配时跳过昂贵解析。figure 短文件名不可变
+    # 无时效，快照与最终产物同版。fail-open：保存失败不影响主流程。
+    if snapshots_enabled() and parse_fingerprint and resume_minio_client is not None:
+        snapshot_payload = build_parse_snapshot_payload(
+            parse_fingerprint=parse_fingerprint,
+            full_text=full_text,
+            parse_metadata=parse_result.metadata,
+            prechunked_items=prechunked_items,
+            splitting_config=splitting_config or {},
+        )
+        await save_parse_snapshot(
+            document, session, logger,
+            minio_client=resume_minio_client,
+            parse_fingerprint=parse_fingerprint,
+            payload=snapshot_payload,
+        )
+
+    tail_result = await run_post_parse_tail(TailInputs(
+        document=document,
+        session=session,
+        task=task,
+        model_config_port=model_config_port,
+        logger=logger,
+        chunk_type=ChunkType.TEXT,
+        embedding_config=ctx.embedding_config,
+        pipeline_config=ctx.pipeline_config,
+        splitting_config=splitting_config,
+        prechunked_items=prechunked_items,
+        parse_metadata=parse_result.metadata,
+        parse_fingerprint=parse_fingerprint,
+        user_id=document.uploader_id,
+    ))
+    parse_summary = extract_parse_metadata_summary(parse_result.metadata)
+
+    # 5. 标记任务完成
+    parse_duration_ms = (
+        int((now_china() - task.started_at).total_seconds() * 1000) if task.started_at else None
+    )
+    task.mark_completed(
+        result=_build_completion_result(
+            chunk_count=tail_result["chunk_count"],
+            total_tokens=sum(len(c.split()) for c in chunks),
+            parse_strategy=parsing_config.get("strategy", "default"),
+            splitting_config=splitting_config,
+            parse_summary=parse_summary,
+            reading_order_count=parse_summary["reading_order_count"],
+            char_count=len(full_text),
+            ctx=ctx,
+            parse_duration_ms=parse_duration_ms,
+        )
+    )
+    await session.commit()
+
+    logger.info(
+        "文档处理完成",
+        document_id=document_id,
+        chunk_count=len(chunks),
+    )
+
 
 async def execute_document_pipeline(
     session: AsyncSession,
@@ -214,40 +764,11 @@ async def execute_document_pipeline(
         raise ValueError("file_content 与 file_path 必须二选一")
 
     _logger = get_logger(__name__)
-    doc_repo = DocumentRepository(session)
-    kb_repo = KnowledgeBaseRepository(session)
 
-    document = await doc_repo.get_by_id(document_id)
-    if not document:
+    targets = await _load_pipeline_targets(session, document_id, kb_id, space_id, task)
+    if targets is None:
         return
-
-    # 获取或确保任务记录
-    from novamind.features.knowledge_space.models.document_task import TaskStatus
-
-    if task is None:
-        from novamind.features.knowledge_space.repository.document_task_repository import (
-            DocumentTaskRepository,
-        )
-
-        _task_repo = DocumentTaskRepository(session)
-        task = await _task_repo.get_by_document_id(document_id)
-        if task is None:
-            task = await _task_repo.create(
-                {
-                    "document_id": document_id,
-                    "kb_id": kb_id,
-                    "space_id": space_id,
-                    "status": TaskStatus.PENDING,
-                    "pipeline_config": None,
-                    "queued_at": now_china(),
-                }
-            )
-    if task.status != TaskStatus.PROCESSING:
-        task.mark_processing()
-
-    kb = await kb_repo.get_by_id(document.kb_id)
-    if not kb:
-        return
+    document, task = targets
 
     # ===== 图片文档分支 =====
     file_ext = document.file_type.lower() if document.file_type else ""
@@ -323,427 +844,24 @@ async def execute_document_pipeline(
 
     # 断点续跑：解析指纹匹配即复用快照，跳过昂贵解析（VLM/OCR 可能已付费成功）。
     # fail-open：指纹不匹配/无快照/读失败一律走全量解析路径。
-    from novamind.features.knowledge_space.services.pipeline_snapshots import (
-        build_parse_snapshot_payload,
-        canonical_json,
-        compute_parse_fingerprint,
-        load_parse_snapshot,
-        payload_fingerprint_matches,
-        resolve_figure_short_paths,
-        restore_frame_paths,
-        restore_time_alignment,
-        save_parse_snapshot,
-        snapshot_fingerprint,
-        snapshots_enabled,
+    # 指纹/快照客户端同时供正常路径的快照保存（_run_text_parse_and_tail）复用。
+    resumed, parse_fingerprint, resume_minio_client = await _try_text_snapshot_resume(
+        document=document, session=session, task=task, logger=_logger,
+        model_config_port=model_config_port,
+        ctx=ctx, splitting_config=splitting_config,
     )
-    from novamind.shared.storage.client_factory import ClientFactory
-
-    resume_minio_client = None
-    parse_fingerprint = ""
-    if snapshots_enabled():
-        try:
-            resume_minio_client = await ClientFactory.get_minio_client()
-            parsing_config_for_fp = build_runtime_parsing_config(
-                kb_config.get("parsing", {}), document.file_type
-            )
-            parse_fingerprint = compute_parse_fingerprint(
-                parsing_config_for_fp,
-                file_hash=document.file_hash or "",
-                file_type=document.file_type or "",
-            )
-        except Exception as fp_exc:
-            _logger.warning(
-                "解析指纹计算失败，本次按无快照处理", document_id=document_id, error=str(fp_exc),
-            )
-
-    parse_snapshot_payload: dict[str, Any] | None = None
-    if snapshots_enabled() and parse_fingerprint and resume_minio_client is not None:
-        if snapshot_fingerprint(document, "parse") == parse_fingerprint:
-            snap = await load_parse_snapshot(document, resume_minio_client, _logger)
-            # payload 内嵌指纹校验（防双 worker 交错写同名对象后指针/内容错配）
-            if snap and payload_fingerprint_matches(snap, "parse_fingerprint", parse_fingerprint):
-                if isinstance(snap.get("full_text"), str) and snap["full_text"].strip():
-                    parse_snapshot_payload = snap
-
-    if parse_snapshot_payload is not None:
-        # ===== 快照命中：复用解析产物，跳过解析/图片上传 =====
-        resume_meta = parse_snapshot_payload.get("parse_metadata") or {}
-        resume_prechunked = [
-            (str(text), dict(meta or {}))
-            for text, meta in (parse_snapshot_payload.get("prechunked_items") or [])
-        ]
-        resumed_time_alignment = parse_snapshot_payload.get("time_alignment")
-        resumed_frame_paths = restore_frame_paths(parse_snapshot_payload.get("frame_paths"))
-
-        # 切分配置漂移检测（审计 P1#3）：文本切分实际发生在 parse 阶段内
-        # （DeepDoc rechunk），parse 指纹不含切分配置。快照记录了产出
-        # prechunked_items 时的生效切分配置，与当前配置不一致时放弃旧分块、
-        # 改走 full_text 重切（run_post_parse_tail 的非 prechunked 分支），
-        # 贵的解析产物仍然复用。
-        snap_splitting = parse_snapshot_payload.get("splitting_config")
-        split_config_drifted = (
-            snap_splitting is not None
-            and canonical_json(snap_splitting) != canonical_json(splitting_config or {})
-        )
-
-        # figure 链接短路径化（新快照已在首跑写入短文件名，此处对旧存量快照兜底）：
-        # 按 region 的 minio_object_name 补算 image_url = basename。旧快照若存的
-        # 是历史预签名 URL（无 minio_object_name 的更旧版本），map 为空按原文复用。
-        image_url_map: dict[str, str] = {}
-        try:
-            image_url_map = resolve_figure_short_paths(
-                parse_snapshot_payload, _logger,
-            )
-        except Exception as url_exc:
-            _logger.warning(
-                "figure 短路径补算失败（保留原文）", document_id=document_id, error=str(url_exc),
-            )
-        full_text = parse_snapshot_payload["full_text"]
-        resume_chunks = [text for text, _meta in resume_prechunked]
-        # 历史快照/上传失败残留的占位符剥除（不进 embedding/ES content）。
-        # 剥除全集 = 快照 region 的占位符串（新快照带盐/旧快照兜底旧形态）；
-        # 旧快照正文里已替换的历史预签名 URL 不在占位符形态，无法回收——按原文
-        # 复用（过期链接由重解析刷新）。
-        snapshot_regions = (
-            (parse_snapshot_payload.get("parse_metadata") or {}).get("figure_regions")
-            or []
-        )
-        valid_placeholders = {
-            region_placeholder_of(r)
-            for r in snapshot_regions
-            if isinstance(r, dict) and r.get("artifact_id")
-        }
-        full_text, resume_chunks = _restore_figure_links(
-            full_text, resume_chunks, image_url_map, valid_placeholders
-        )
-
-        if split_config_drifted:
-            _logger.info(
-                "切分配置已变更，放弃快照旧分块、按 full_text 重切（解析产物仍复用）",
-                document_id=document_id,
-            )
-            resume_prechunked = None
-            resume_chunks = []
-            # 重切后 per-chunk 元数据失效，置空防张冠李戴（与批 H 的 rechunk 防错位一致）
-            resume_meta = {k: v for k, v in (resume_meta if isinstance(resume_meta, dict) else {}).items()
-                           if k != "chunk_structure"}
-
-        await begin_step(session, task, "parsed")
-        await finish_step_committed(session, task, "parsed", metrics={
-                    "char_count": len(full_text),
-                    "chunk_count": len(resume_chunks),
-                    "parse_strategy": (resume_meta.get("strategy") if isinstance(resume_meta, dict) else None)
-                    or "resumed",
-                    "file_type": document.file_type,
-                    "resumed": True,
-                    **({"split_config_drifted": True} if split_config_drifted else {}),
-        })
-        from novamind.core.middleware import metrics as pipeline_metrics
-        pipeline_metrics.inc("snapshot_parse_hits")
-        _logger.info(
-            "解析快照命中，复用解析产物（跳过解析）",
-            document_id=document_id,
-            parse_fingerprint=parse_fingerprint,
-            char_count=len(full_text),
-            chunk_count=len(resume_chunks) if resume_prechunked is not None else None,
-        )
-        # resume 路径同样要落解析全文（审计 P2：首跑 persist 失败时无自愈路径；
-        # 快照全文是占位符版，重签 URL 后落盘即最终形态）
-        await persist_parsed_text(document, full_text, session, _logger)
-        _resume_tail_result = await run_post_parse_tail(TailInputs(
-            document=document,
-            session=session,
-            task=task,
-            model_config_port=model_config_port,
-            logger=_logger,
-            chunk_type=ChunkType.TEXT,
-            embedding_config=ctx.embedding_config,
-            pipeline_config=ctx.pipeline_config,
-            splitting_config=splitting_config,
-            # drifted 时 prechunked_items=None + full_text 兜底 → tail 走重切分支
-            prechunked_items=resume_prechunked,
-            full_text=full_text if resume_prechunked is None else "",
-            parse_metadata=resume_meta if isinstance(resume_meta, dict) else {},
-            parse_fingerprint=parse_fingerprint,
-            frame_paths=resumed_frame_paths or None,
-            time_alignment=restore_time_alignment(resumed_time_alignment),
-            user_id=document.uploader_id,
-        ))
-        parse_summary = extract_parse_metadata_summary(resume_meta if isinstance(resume_meta, dict) else {})
-        # parse_duration_ms 口径 = 本次续跑尾段耗时（started_at 仍是原任务起点，
-        # 快照命中的解析阶段被跳过，差额即尾段实际开销），与正常路径的全程口径不同源。
-        parse_duration_ms = (
-            int((now_china() - task.started_at).total_seconds() * 1000) if task.started_at else None
-        )
-        _resume_reading_orders = (
-            resume_meta.get("reading_order") if isinstance(resume_meta, dict) else None
-        )
-        task.mark_completed(
-            result=_build_completion_result(
-                chunk_count=_resume_tail_result["chunk_count"],
-                total_tokens=sum(len(c.split()) for c in resume_chunks),
-                parse_strategy=(resume_meta.get("strategy") if isinstance(resume_meta, dict) else None) or "",
-                splitting_config=splitting_config,
-                parse_summary=parse_summary,
-                reading_order_count=(
-                    len(_resume_reading_orders) if _resume_reading_orders
-                    else parse_summary["reading_order_count"]
-                ),
-                char_count=len(full_text),
-                ctx=ctx,
-                parse_duration_ms=parse_duration_ms,
-                resumed_from_snapshot=True,
-            )
-        )
-        await session.commit()
-        _logger.info("文档处理完成（断点续跑）", document_id=document_id, chunk_count=len(resume_chunks))
+    if resumed:
         return
 
-    # ===== 无快照命中：正常解析路径 =====
-    # 先读取原始解析全文，避免将切块结果回拼成”伪全文”再落 MinIO。
-
-    parsing_config = build_runtime_parsing_config(
-        kb_config.get("parsing", {}), document.file_type
-    )
-    _logger.info(
-        "文档解析配置已生成",
-        document_id=document_id,
-        file_type=document.file_type,
-        parsing_strategy=parsing_config.get("strategy", "default"),
-        deepdoc_parser_id=parsing_config.get("deepdoc_parser_id"),
-        vlm_description_enabled=parsing_config.get("vlm_description_enabled", False),
-        splitting_strategy=splitting_config.get("strategy", "recursive"),
-        splitting_chunk_size=splitting_config.get("chunk_size", 1000),
-        splitting_chunk_overlap=splitting_config.get("chunk_overlap", 100),
-    )
-    await begin_step(session, task, "parsed")
-    parsing_strategy = resolve_text_parsing_strategy(
-        parsing_config, document_id=document_id
-    )
-    if parsing_strategy == "external_ocr":
-        # 扫描件/图片型 PDF：文字层为空，外部 OCR 是唯一可用的文本来源。
-        # 产物走与 default 分支相同的 splitter 链路（尊重用户切分配置），
-        # 不混入 DeepDoc 的哨兵重切（那套依赖 reading_order 坐标）。
-        parse_result = await _parse_pdf_with_external_ocr_static(
-            document=document,
-            file_content=file_content,
-            file_path=file_path,
-            parse_config=parsing_config,
-            splitting_config=splitting_config,
-            processor=processor,
-            _logger=_logger,
-        )
-    elif parsing_strategy == "mineru":
-        # 外部 MinerU 引擎（独立环境 CLI 子进程）：产物 markdown 走与
-        # external_ocr 相同的 splitter 链路；引擎未安装显式终态失败。
-        parse_result = await _parse_pdf_with_mineru_static(
-            document=document,
-            file_content=file_content,
-            file_path=file_path,
-            parse_config=parsing_config,
-            splitting_config=splitting_config,
-            processor=processor,
-            _logger=_logger,
-        )
-    elif parsing_strategy == "vlm":
-        # VLM 文档转写线（pdf/ppt 共入）：逐页视觉化 → 页图入 MinIO →
-        # VLM 逐页转写 markdown。图片类型的 vlm_doc 走图片分发口，不经此。
-        parse_result = await _parse_pdf_with_vlm_static(
-            document=document,
-            file_content=file_content,
-            file_path=file_path,
-            parse_config=parsing_config,
-            splitting_config=splitting_config,
-            processor=processor,
-            model_config_port=model_config_port,
-            _logger=_logger,
-        )
-    else:
-        parse_result = await processor.parse_document_result(
-            tmp_path,
-            parsing_config=parsing_config,
-            splitting_config=splitting_config,
-        )
-    # 原始文件已解析完，立即释放临时文件。不把 unlink 挂 try/finally 到整个
-    # 管道——此前快照命中分支提前 return 绕过 finally，每个续跑任务泄漏一个
-    # tmp 文件；解析抛错时任务行会标 FAILED，OS tmp 目录由系统清理兜底。
-    # file_path 模式（worker 落盘文件）由 worker 侧 finally 统一清理，
-    # 此处不动——双处 unlink 无害但会掩盖归属。
-    if _owns_tmp_path:
-        try:
-            Path(tmp_path).unlink(missing_ok=True)
-        except OSError:
-            pass
-    full_text = parse_result.full_text
-    chunks = parse_result.chunks
-    _logger.info(
-        "文档解析结果",
-        document_id=document_id,
-        file_type=document.file_type,
-        char_count=len(full_text),
-        chunk_count=len(chunks),
-        parse_metadata_keys=list(parse_result.metadata.keys())
-        if parse_result.metadata
-        else [],
-        deepdoc_rechunked=parse_result.metadata.get("deepdoc_rechunked", False)
-        if parse_result.metadata
-        else False,
-    )
-    # 空文本检测：解析跑完但 0 字符——不静默当成功（否则前端看到"成功但无内容"的假成功）。
-    # 守"没选就不兜底"原则：不自动回退到其它模式，抛错并给出可操作建议，让用户显式切换模式。
-    _raise_on_empty_parse(
-        full_text, parse_result, parsing_config, document_id, file_type=document.file_type
-    )
-    await finish_step_committed(session, task, "parsed", metrics={"char_count": len(full_text), "chunk_count": len(chunks), "parse_strategy": parsing_config.get("strategy", "default"), "file_type": document.file_type})
-
-    # 上传 figure 图片到 MinIO 并把占位符替换为短文件名（figure_xxx.png）。
-    # PDF full 模式（版面 figure）、Excel/DOCX（嵌入图片）都会产出
-    # figure_regions + image_blobs；上传在 persist 之前完成，保证最终落盘的
-    # 完整 MD 与 ES chunk content 都已含图片短路径。
-    # 短文件名不可变、无时效，快照与最终产物同版，无需再区分「占位符版」。
-    figure_regions = list((parse_result.metadata or {}).get("figure_regions") or [])
-    image_url_map: dict[str, str] = {}
-    if figure_regions and document.file_type.lower() in _FIGURE_UPLOAD_FILE_TYPES:
-        from novamind.shared.storage.client_factory import ClientFactory
-
-        minio_client = await ClientFactory.get_minio_client()
-        image_url_map = await _upload_figure_images_to_minio(
-            document, figure_regions, _logger, minio_client=minio_client
-        )
-    if figure_regions or image_url_map:
-        # 剥除全集 = 解析器插入的全部占位符（region 无 placeholder 键的旧契约
-        # region 兜底旧形态串——与上传 map 的兜底 key 同构，两种 region 各自命中）
-        valid_placeholders = {
-            region_placeholder_of(r)
-            for r in figure_regions
-            if r.get("artifact_id")
-        }
-        full_text, parse_result.chunks = _restore_figure_links(
-            full_text, parse_result.chunks, image_url_map, valid_placeholders
-        )
-        chunks = parse_result.chunks
-    if figure_regions:
-        if len(image_url_map) < len(figure_regions):
-            _logger.warning(
-                "部分 PDF figure 图片上传失败，残留占位符已剥除（figure 能力降级）",
-                document_id=document_id,
-                failed_count=len(figure_regions) - len(image_url_map),
-            )
-        # 无论上传成败都清原始 PNG bytes：全失败路径若跳过清理，blob 会随
-        # parse_metadata 整包序列化进 parse_meta.json 快照（体积 4-6 倍膨胀）
-        _prune_figure_blobs(figure_regions)
-    if image_url_map:
-        _logger.info(
-            "PDF figure 图片占位符已替换",
-            document_id=document_id,
-            replaced_count=len(image_url_map),
-            figure_region_count=len(figure_regions),
-        )
-
-    # 解析全文持久化到 MinIO（切块之前，立刻 commit 落库）
-    await persist_parsed_text(document, full_text, session, _logger)
-
-    # 检查点 1：文档解析完成之后
-    await check_document_cancelled(document_id)
-    # 2-5. 切分/向量化/问题生成/索引：交由共享后置尾（文本传结构化 prechunked_items）
-    chunk_structure = list((parse_result.metadata or {}).get("chunk_structure") or [])
-    # deepdoc rechunk 后 chunk_structure 由 tagged_rechunk 重建（哨兵编码），与
-    # chunks 条数一一对应，直接采用。仅当条数与 chunks 不齐（历史快照/旧路径
-    # 残留的错位结构）才置空防张冠李戴——按 index 捡错位结构会拿到错误页码。
-    if len(chunk_structure) != len(parse_result.chunks):
-        if chunk_structure:
-            _logger.info(
-                "chunk_structure 条数与 chunks 不齐，置空防错位",
-                document_id=document_id,
-                structure_count=len(chunk_structure),
-                chunk_count=len(parse_result.chunks),
-            )
-        chunk_structure = []
-    # 关系元数据（sentence_window/parent_child 的 chunk_role/parent_slot/
-    # expansion_type，由 parse_document_result 按位透出）：与 chunk_structure
-    # 同一防错位逻辑，条数不齐置空。按 index 合并进 prechunked_items 的
-    # per-chunk meta——切分快照原样往返，resume 不丢关系。
-    structure_meta = list((parse_result.metadata or {}).get("chunk_structure_meta") or [])
-    if len(structure_meta) != len(parse_result.chunks):
-        if structure_meta:
-            _logger.info(
-                "chunk_structure_meta 条数与 chunks 不齐，置空防错位",
-                document_id=document_id,
-                meta_count=len(structure_meta),
-                chunk_count=len(parse_result.chunks),
-            )
-        structure_meta = []
-    prechunked_items = [
-        (
-            c,
-            {
-                **(chunk_structure[i] if i < len(chunk_structure) else {}),
-                **(structure_meta[i] if i < len(structure_meta) else {}),
-            },
-        )
-        for i, c in enumerate(parse_result.chunks)
-    ]
-
-    # 解析快照：persist 成功后保存（最终版全文 + 元数据 + 结构化分块 + 生效
-    # 切分配置），供后续重试在指纹匹配时跳过昂贵解析。figure 短文件名不可变
-    # 无时效，快照与最终产物同版。fail-open：保存失败不影响主流程。
-    if snapshots_enabled() and parse_fingerprint and resume_minio_client is not None:
-        snapshot_payload = build_parse_snapshot_payload(
-            parse_fingerprint=parse_fingerprint,
-            full_text=full_text,
-            parse_metadata=parse_result.metadata,
-            prechunked_items=prechunked_items,
-            splitting_config=splitting_config or {},
-        )
-        await save_parse_snapshot(
-            document, session, _logger,
-            minio_client=resume_minio_client,
-            parse_fingerprint=parse_fingerprint,
-            payload=snapshot_payload,
-        )
-
-    tail_result = await run_post_parse_tail(TailInputs(
-        document=document,
-        session=session,
-        task=task,
+    await _run_text_parse_and_tail(
+        session=session, document=document, task=task, logger=_logger,
         model_config_port=model_config_port,
-        logger=_logger,
-        chunk_type=ChunkType.TEXT,
-        embedding_config=ctx.embedding_config,
-        pipeline_config=ctx.pipeline_config,
-        splitting_config=splitting_config,
-        prechunked_items=prechunked_items,
-        parse_metadata=parse_result.metadata,
+        ctx=ctx, splitting_config=splitting_config, processor=processor,
+        file_content=file_content, file_path=file_path,
+        tmp_path=tmp_path, owns_tmp_path=_owns_tmp_path,
         parse_fingerprint=parse_fingerprint,
-        user_id=document.uploader_id,
-    ))
-    parse_summary = extract_parse_metadata_summary(parse_result.metadata)
-
-    # 5. 标记任务完成
-    parse_duration_ms = (
-        int((now_china() - task.started_at).total_seconds() * 1000) if task.started_at else None
+        resume_minio_client=resume_minio_client,
     )
-    task.mark_completed(
-        result=_build_completion_result(
-            chunk_count=tail_result["chunk_count"],
-            total_tokens=sum(len(c.split()) for c in chunks),
-            parse_strategy=parsing_config.get("strategy", "default"),
-            splitting_config=splitting_config,
-            parse_summary=parse_summary,
-            reading_order_count=parse_summary["reading_order_count"],
-            char_count=len(full_text),
-            ctx=ctx,
-            parse_duration_ms=parse_duration_ms,
-        )
-    )
-    await session.commit()
-
-    _logger.info(
-        "文档处理完成",
-        document_id=document_id,
-        chunk_count=len(chunks),
-    )
-
 
 
 def _restore_figure_links(
@@ -1658,29 +1776,41 @@ _VLM_COVERAGE_PASS = 0.95
 
 async def _upload_vlm_page_images(
     document: Document,
-    pages: list[tuple[bytes, int]],
+    pages: Iterator[tuple[bytes, int]],
     _logger,
-) -> None:
-    """把 VLM 转写线的页图持久化到 MinIO（{base}_pages/page_NNNN.jpg）。
+) -> int:
+    """流式消费页图迭代器，逐页持久化到 MinIO（{base}_pages/page_NNNN.jpg）。
 
     页图是辅助产物（重解析/审计用）：storage 无 minio 锚点时告警跳过，
     不阻断解析主链（失败方向安全：产物缺失 ≠ 解析失败）。每页的 MinIO
     地址写入 document.storage["pages"]（page + object_name 清单），MySQL
     侧可直接按页定位，不依赖命名约定反推；目录锚点 pages_object_dir 保留。
 
+    M-08：页图源为流式渲染产出，此处逐页拉取（渲染重活在 to_thread）→
+    上传 → 再拉下一页，渲染位图随产出即释放，无全量渲染列表二次驻留；
+    迭代器由本函数耗尽（无锚点降级路径同样耗尽——调用方收集侧依赖流动
+    产出，渲染器持有的 PDF 句柄也须走完 finally 释放）。
+
     Args:
         document: 文档行（storage 携带 minio_object_name 锚点）。
-        pages: [(页图 JPEG 字节, 页号从 1 起)]。
+        pages: [(页图 JPEG 字节, 页号从 1 起)] 迭代器。
         _logger: 结构化日志器。
+
+    Returns:
+        页数（含上传失败页），供日志与文字层真值对账。
     """
     storage = dict(document.storage or {})
     base = storage.get("minio_object_name")
+    page_source = iter(pages)
+    total = 0
     if not base:
+        while await asyncio.to_thread(next, page_source, None) is not None:
+            total += 1
         _logger.warning(
             "VLM 页图未持久化：文档缺少 MinIO 锚点",
             document_id=document.id,
         )
-        return
+        return total
     from novamind.engines.document.contracts import page_image_object_name as _obj_name
     from novamind.shared.storage.client_factory import ClientFactory
 
@@ -1689,7 +1819,12 @@ async def _upload_vlm_page_images(
     # 不依赖命名约定反推（页图目录仍保留作前缀锚点）
     page_records: list[dict[str, Any]] = []
     uploaded = 0
-    for page_bytes, page_number in pages:
+    while True:
+        item = await asyncio.to_thread(next, page_source, None)
+        if item is None:
+            break
+        page_bytes, page_number = item
+        total += 1
         object_name = _obj_name(base, page_number)
         try:
             await minio_client.upload_file(object_name, page_bytes, "image/jpeg")
@@ -1711,8 +1846,9 @@ async def _upload_vlm_page_images(
         "VLM 页图已持久化",
         document_id=document.id,
         uploaded=uploaded,
-        total=len(pages),
+        total=total,
     )
+    return total
 
 
 async def _parse_pdf_with_vlm_static(
@@ -1748,7 +1884,8 @@ async def _parse_pdf_with_vlm_static(
         PptConversionError,
         convert_ppt_to_pdf,
     )
-    from novamind.engines.document.media.ocr.qwen import render_pdf_page_images
+    from novamind.engines.document.media.ocr.qwen import OcrFileInvalidError
+    from novamind.setting.yaml_config.loader import get_config
 
     file_type = (document.file_type or "pdf").lower()
     if file_path:
@@ -1787,24 +1924,47 @@ async def _parse_pdf_with_vlm_static(
                 document_id=document.id,
                 error_message=f"PPT 视觉化失败（不可重试）：{exc}",
             ) from exc
+    # M-08 流式渲染：逐页钳制像素预算→逐页上传→逐页收集待转写（转写阶段
+    # 仍需全量页图，但渲染位图随产出释放，无整本渲染列表先驻留）。渲染侧
+    # 错误在产出包装层归一为 OcrFileInvalidError，经调用方映射终态失败
+    # （与原整本渲染失败语义对齐）；存储侧故障与页图上传失败不在此列，
+    # 保持原语义（可重试 / 逐页跳过不阻断）
+    render_budget = int(getattr(get_config().ocr, "render_max_page_pixels", 0) or 0)
+    pages: list[tuple[bytes, int]] = []
+
+    def _stream_pages_1based() -> Iterator[tuple[bytes, int]]:
+        """产出即收集：页图进待转写列表，同时把渲染错误归一为载荷无效。"""
+        from novamind.engines.document.media.ocr import qwen as qwen_mod
+
+        page_iter = qwen_mod.iter_render_pdf_page_images(
+            content, 144, max_page_pixels=render_budget
+        )
+        while True:
+            try:
+                blob, idx = next(page_iter)
+            except StopIteration:
+                return
+            except Exception as exc:
+                raise OcrFileInvalidError(f"PDF 页渲染失败: {exc}") from exc
+            pages.append((blob, idx + 1))
+            yield blob, idx + 1
+
     try:
-        rendered = await asyncio.to_thread(render_pdf_page_images, content, 144)
-    except Exception as exc:
+        page_count = await _upload_vlm_page_images(
+            document, _stream_pages_1based(), _logger
+        )
+    except OcrFileInvalidError as exc:
         raise PermanentProcessingError(
             document_id=document.id,
             error_message=f"PDF 页渲染失败（不可重试）：{exc}",
         ) from exc
-    # render 返回 [(bytes, 0基页号)] → 统一 1 基
-    pages = [(blob, idx + 1) for blob, idx in rendered]
     _logger.info(
         "VLM 转写视觉化完成",
         document_id=document.id,
         file_type=file_type,
-        page_count=len(pages),
+        page_count=page_count,
         vlm_model=vlm_model_name,
     )
-    # 页图持久化（辅助产物，失败不阻断）
-    await _upload_vlm_page_images(document, pages, _logger)
 
     # 覆盖率自检真值：视觉化所用的 PDF（含 ppt 转出的 PDF）逐页文字层；
     # 纯图片页（扫描件/图片型 PDF，文字层全空）→ DeepDoc OCR 对页图独立
@@ -1812,7 +1972,7 @@ async def _parse_pdf_with_vlm_static(
     # 兜底；OCR 不可用/无文字 → 哨兵模式（覆盖率 None，只查空产出）
     from novamind.engines.document.media.ocr.qwen import extract_pdf_page_texts
     truth_texts = await asyncio.to_thread(extract_pdf_page_texts, content)
-    if len(truth_texts) != len(pages):
+    if len(truth_texts) != page_count:
         truth_texts = None  # 页数不一致（异常防御）：退化为哨兵模式
         coverage_source = "none"
     coverage_pass = _VLM_COVERAGE_PASS

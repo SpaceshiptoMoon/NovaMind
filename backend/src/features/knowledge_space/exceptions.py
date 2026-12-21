@@ -504,16 +504,6 @@ class InvalidSearchWeightError(KnowledgeSpaceError):
         )
 
 
-class RerankError(KnowledgeSpaceError):
-    """Rerank 重排序错误"""
-
-    def __init__(self, message: str):
-        super().__init__(
-            message=message,
-            code="RERANK_ERROR",
-        )
-
-
 class QuestionGenerationError(KnowledgeSpaceError):
     """问题生成错误"""
 
@@ -590,6 +580,22 @@ class InvalidParameterError(KnowledgeSpaceError):
         self.field = field
 
 
+class PlaybackTicketUnavailableError(KnowledgeSpaceError):
+    """播放票据服务不可用（Redis 未装配/写入失败）
+
+    失败方向安全：票据无法签发即拒绝播放请求，绝不降级为把长效 access
+    token 拼进 URL（那正是 H-03 要消除的暴露面）。
+    """
+
+    http_status_code: ClassVar[int] = 503
+
+    def __init__(self):
+        super().__init__(
+            message="播放票据服务暂不可用，请稍后重试",
+            code="PLAYBACK_TICKET_UNAVAILABLE",
+        )
+
+
 class InvalidDocumentStatusError(KnowledgeSpaceError):
     """无效的文档状态参数"""
 
@@ -634,7 +640,6 @@ __all__ = [
     "EmbeddingError",
     "InvalidSearchModeError",
     "InvalidSearchWeightError",
-    "RerankError",
     "QuestionGenerationError",
     "WikiPageNotFoundError",
     "WikiPageVersionConflictError",
@@ -642,4 +647,5 @@ __all__ = [
     "UserNotFoundError",
     "InvalidParameterError",
     "InvalidDocumentStatusError",
+    "PlaybackTicketUnavailableError",
 ]

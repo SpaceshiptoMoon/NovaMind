@@ -6,6 +6,7 @@
  */
 import { createRouter, createWebHistory } from 'vue-router'
 import { setupRouterGuards } from './guards'
+import { isSafeInternalPath } from '@/utils/internalPath'
 
 // 布局组件
 import AuthLayout from '@/layouts/AuthLayout.vue'
@@ -326,7 +327,8 @@ router.onError((error, to) => {
     return
   }
   sessionStorage.setItem(CHUNK_RELOAD_FLAG, '1')
-  window.location.replace(to.fullPath)
+  // to.fullPath 可能携带 redirect 查询参数（`//host` 形态会被 location.replace 外跳），站内路径校验后回落首页
+  window.location.replace(isSafeInternalPath(to.fullPath) ? to.fullPath : '/')
 })
 router.afterEach(() => {
   sessionStorage.removeItem(CHUNK_RELOAD_FLAG)

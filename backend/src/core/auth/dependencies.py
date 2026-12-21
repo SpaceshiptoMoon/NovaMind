@@ -42,8 +42,13 @@ _PASSWORD_CHANGE_EXEMPT_PATHS = (
 
 
 def _password_change_exempt(request: Request) -> bool:
-    """判断当前请求路径是否属于强制改密豁免清单。"""
-    path = request.url.path
+    """判断当前请求路径是否属于强制改密豁免清单。
+
+    事实源用 ``request.scope["path"]``（路由实际匹配用的路径），不用
+    ``request.url.path``——后者由 Host 头拼装，伪造 ``Host: <host>/users/me``
+    可把豁免路径注入展示值绕过门禁（N-09）。
+    """
+    path = request.scope["path"]
     if path.startswith(API_V1_PREFIX):
         path = path[len(API_V1_PREFIX):]
     for p in _PASSWORD_CHANGE_EXEMPT_PATHS:
@@ -98,12 +103,15 @@ async def _resolve_user_from_token(
 
     # 5. 状态检查（is_active/is_deleted 由 user adapter 按 UserStatus 枚举计算）
     #    - 已删除：一律拒绝
-    #    - 非活跃：仅系统管理员（role_code == 'admin'）放行
+    #    - 非活跃：一律拒绝（N-03，不再按 admin 角色豁免——「保护超管」曾被错误
+    #      实现成豁免所有 admin 角色账号，停用账号经 refresh/access 复活管理权限；
+    #      超管不可被停用由 user_service._ensure_not_super_admin 守卫保证，若未来
+    #      需「停用的超管处理紧急事务」，按 is_super_admin 标记显式豁免，不按角色码）
     if user.get("is_deleted"):
         raise AuthorizationError("用户已被删除")
     role_code = user.get("role_code")
     is_admin = role_code == "admin"
-    if not user.get("is_active") and not is_admin:
+    if not user.get("is_active"):
         raise AuthorizationError("用户已被禁用")
 
     # 6. 强制改密门禁：管理员重置过密码的用户，除豁免端点外一律拒绝

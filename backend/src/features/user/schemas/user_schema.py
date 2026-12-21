@@ -120,6 +120,7 @@ class UserUpdate(BaseModel):
     - email: 用户邮箱地址，必须符合邮箱格式，用于找回密码等操作
     - phone: 用户手机号码，可选字段，必须符合手机号格式
     - password: 用户登录密码，可选字段，长度8-30个字符，至少包含字母、数字和特殊字符
+    - old_password: 当前密码；非管理员经本接口修改密码时必填（M-04 凭证确认）
     - status: 用户状态，0为禁用，1为启用，默认为None表示不更新；封禁/删除不可经更新接口设置
     """
     username: str | None = Field(
@@ -145,6 +146,11 @@ class UserUpdate(BaseModel):
         min_length=8,
         max_length=30,
         examples=["Secure@123"]
+    )
+    old_password: str | None = Field(
+        None,
+        max_length=128,
+        description="当前密码；非管理员经本接口修改密码时必填（M-04 凭证确认）",
     )
     is_admin: bool | None = Field(
         None,

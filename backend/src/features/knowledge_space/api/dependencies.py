@@ -5,8 +5,15 @@
 import contextvars
 from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import Depends
-from novamind.core.auth import get_current_user, get_current_user_optional
+from fastapi import Depends, Path, Query, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from novamind.core.auth import (
+    get_current_user,
+    get_current_user_media,
+    get_current_user_optional,
+    get_user_status_resolver,
+)
+from novamind.core.auth.exceptions import AuthenticationError
 from novamind.core.database.database import get_db
 from novamind.core.middleware.structured_logging import get_logger
 from novamind.engines.rag import RetrievalEngine
@@ -248,6 +255,92 @@ async def get_redis_cache():
         return await get_redis_client()
     except Exception:
         return None
+
+
+# ========== 播放票据（H-03：作用域收窄的媒体播放凭证） ==========
+
+# 票据 TTL：覆盖一次完整播放会话（含拖动进度条触发的多次 Range 子请求），
+# 暴露面从 30 分钟全效 access token 收窄到 ≤2 分钟、绑定单文档、仅限 stream 端点
+PLAYBACK_TICKET_TTL_SECONDS = 120
+_PLAYBACK_TICKET_KEY_PREFIX = "playback_ticket:"
+
+
+def playback_ticket_key(ticket: str) -> str:
+    """构造播放票据的 Redis 键（签发与校验共用，防键格式漂移）。"""
+    return f"{_PLAYBACK_TICKET_KEY_PREFIX}{ticket}"
+
+# 媒体端点可选 Bearer 提取（auto_error=False：无 Authorization 头不报错）。
+# 与 core.auth 的 _optional_security 同为 HTTPBearer 公共类实例；认证判定逻辑
+# 单一来源仍是 core（get_current_user_media），这里只做头提取以便透传。
+_playback_bearer = HTTPBearer(auto_error=False)
+
+
+async def _resolve_playback_ticket_user(
+    ticket: str,
+    document_id: int,
+    cache: Any,
+) -> dict | None:
+    """校验播放票据并返回绑定用户载荷；一切无效形态一律返回 None。
+
+    失败方向安全：键不存在（过期/伪造）、值格式非法、绑定 document_id 与
+    路径不一致、Redis 不可用（get 降级返回 None/读失败）一律 None → 拒绝。
+
+    Args:
+        ticket: 票据原值（查询串 ?ticket=）。
+        document_id: 路径上的文档 ID，用于核对票据绑定。
+        cache: RedisCache 实例（可为 None）。
+
+    Returns:
+        ``{"id": user_id}`` 载荷；票据无效时 None。
+    """
+    if cache is None:
+        return None
+    try:
+        raw = await cache.get(playback_ticket_key(ticket))
+    except Exception:
+        return None
+    if not isinstance(raw, str):
+        return None
+    user_id_text, sep, document_id_text = raw.partition(":")
+    if not sep or not user_id_text.isdigit() or not document_id_text.isdigit():
+        return None
+    if int(document_id_text) != int(document_id):
+        return None
+    return {"id": int(user_id_text)}
+
+
+async def get_playback_stream_user(
+    request: Request,
+    space_id: Annotated[int, Path(gt=0)],
+    kb_id: Annotated[int, Path(gt=0)],
+    document_id: Annotated[int, Path(gt=0)],
+    ticket: Annotated[str | None, Query(description="播放票据（playback-ticket 端点签发）")] = None,
+    token: Annotated[str | None, Query(description="媒体标签兼容 access token（过渡期回落）")] = None,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_playback_bearer)
+    ] = None,
+    resolver=Depends(get_user_status_resolver),
+    cache=Depends(get_redis_cache),
+) -> dict:
+    """stream 端点认证依赖：播放票据优先，无票据回落媒体鉴权（头 / ?token=）。
+
+    票据路径不碰 JWT——票据是签发时经全量校验后的作用域收窄凭证，运行时
+    只核验 Redis 键存在与 document 绑定一致；其余路径透传
+    ``get_current_user_media``（Authorization 头优先，?token= 兜底）。
+
+    Raises:
+        AuthenticationError: 票据无效/过期/绑定不一致，或缺媒体凭证。
+    """
+    if ticket:
+        user = await _resolve_playback_ticket_user(ticket, document_id, cache)
+        if user is None:
+            raise AuthenticationError("播放票据无效或已过期")
+        # 供限流键使用（语义同 get_current_user）
+        request.state.user_id = user["id"]
+        return user
+    return await get_current_user_media(
+        request, token=token, credentials=credentials, resolver=resolver,
+    )
 
 
 async def get_search_service(db: AsyncSession = Depends(get_db)) -> SearchService:

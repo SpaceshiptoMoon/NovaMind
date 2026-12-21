@@ -127,11 +127,14 @@ async def get_db_session():
     """
     获取数据库会话（自动提交/回滚的上下文管理器）
 
-    正常退出时自动提交，异常时自动回滚。
+    正常退出时自动提交，异常时自动回滚并向上抛出。
 
-    SSE 流式场景下客户端断开连接触发 CancelledError，
-    此时 MySQL 连接已失效，commit/rollback 都会失败，
-    需静默处理以避免未捕获异常污染日志。
+    commit 阶段的失败方向（N-12，失败安全）：
+    - CancelledError：取消语义必须传播（arq 任务/SSE handler 依赖取消契约）；
+    - InterfaceError（连接断开）：记 error 后上抛——「数据没写进去」必须让调用方
+      知道，不得静默假装成功。HTTP 侧 FastAPI 依赖 teardown 在响应发送之后执行，
+      上抛改变不了已发出的 200，但把静默数据丢失变成有日志的数据丢失；对 arq
+      后台任务完全闭合失败方向。
     """
     import asyncio
 
@@ -157,9 +160,14 @@ async def get_db_session():
         # ── 正常路径：提交事务 ──
         try:
             await session.commit()
-        except (InterfaceError, asyncio.CancelledError):
-            # 连接已断开（SSE 客户端断开、网络中断等），无法提交，静默跳过
-            pass
+        except asyncio.CancelledError:
+            # 取消语义必须传播：调用方（arq 任务/SSE handler）依赖取消契约
+            raise
+        except InterfaceError:
+            # 连接已断开（SSE 客户端断开、网络中断等），无法提交——
+            # 失败方向安全：不得静默假装成功，记日志后上抛
+            logger.error("数据库 commit 失败（连接断开），本次事务未提交")
+            raise
 
 
 async def get_db():

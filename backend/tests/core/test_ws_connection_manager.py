@@ -13,16 +13,23 @@ pytestmark = pytest.mark.unit
 
 
 class FakeWebSocket:
-    """记录 send_text 调用的桩 WebSocket；可注入发送异常。"""
+    """记录 send_text/close 调用的桩 WebSocket；可注入发送异常。"""
 
-    def __init__(self, fail: bool = False):
+    def __init__(self, fail: bool = False, close_fails: bool = False):
         self.sent: list[str] = []
         self.fail = fail
+        self.close_fails = close_fails
+        self.close_calls: list[int] = []
 
     async def send_text(self, payload: str) -> None:
         if self.fail:
             raise RuntimeError("connection closed")
         self.sent.append(payload)
+
+    async def close(self, code: int = 1000) -> None:
+        if self.close_fails:
+            raise RuntimeError("already closed")
+        self.close_calls.append(code)
 
 
 @pytest.mark.unit
@@ -140,3 +147,76 @@ async def test_users_isolated():
 
     assert len(ws_a.sent) == 1
     assert ws_b.sent == []
+
+
+# ==================== M-02：吊销事件按用户断开 ====================
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_disconnect_user_closes_all_connections_of_user():
+    """disconnect_user 断开该用户全部连接并清空注册表"""
+    mgr = ConnectionManager()
+    ws1, ws2 = FakeWebSocket(), FakeWebSocket()
+    await mgr.connect(1, ws1)
+    await mgr.connect(1, ws2)
+
+    closed = await mgr.disconnect_user(1)
+
+    assert closed == 2
+    assert ws1.close_calls == [4401]
+    assert ws2.close_calls == [4401]
+    assert mgr.connections_count(1) == 0
+    assert 1 not in mgr._connections
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_disconnect_user_spares_other_users():
+    """断开只针对目标用户，他人连接不受影响"""
+    mgr = ConnectionManager()
+    ws_a, ws_b = FakeWebSocket(), FakeWebSocket()
+    await mgr.connect(1, ws_a)
+    await mgr.connect(2, ws_b)
+
+    closed = await mgr.disconnect_user(1)
+
+    assert closed == 1
+    assert ws_a.close_calls == [4401]
+    assert ws_b.close_calls == [], "他人连接不应被关闭"
+    assert mgr.connections_count(2) == 1
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_disconnect_user_unknown_returns_zero():
+    """未注册用户返回 0，不抛错"""
+    mgr = ConnectionManager()
+    assert await mgr.disconnect_user(999) == 0
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_disconnect_user_close_failure_swallowed():
+    """close 抛异常（连接已死）被静默吞掉，注册表仍清空"""
+    mgr = ConnectionManager()
+    bad = FakeWebSocket(close_fails=True)
+    await mgr.connect(1, bad)
+
+    closed = await mgr.disconnect_user(1)
+
+    assert closed == 1, "返回值按断开的连接数计，不受 close 异常影响"
+    assert mgr.connections_count(1) == 0
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_disconnect_user_custom_close_code():
+    """close code 可自定义（4403 状态类断开）"""
+    mgr = ConnectionManager()
+    ws = FakeWebSocket()
+    await mgr.connect(1, ws)
+
+    await mgr.disconnect_user(1, close_code=4403)
+
+    assert ws.close_calls == [4403]

@@ -258,7 +258,7 @@ def merge(self, chunks: list[Chunk], min_size: int = 200) -> list[Chunk]:
 
 - **禁止提交密钥。** `.env`、`*.yaml` 配置文件、API key、密码不得提交进 Git。
 - **禁止用 `--no-verify` 绕过 Git hook。** hook 失败就修根因。
-- **部署密码禁止弱值。** deploy 脚本随机生成四类字符密码；启动期安全诊断（弱密钥/占位符/通配 CORS）只告警不阻断——单一模式，无环境名门控（2026-10 起）。
+- **部署密码禁止弱值。** deploy 脚本随机生成四类字符密码；启动期安全诊断弱值只告警（弱密钥/通配 CORS），SECRET_KEY/ENCRYPTION_KEY 为空或为仓库公开占位值时启动阻断，ADMIN_PASSWORD 占位值拒绝创建/重置管理员、deploy 脚本对占位 .env 报错退出——单一模式，无环境名门控（2026-12 修订）。
 - **禁止硬编码凭据。** 一切配置走 YAML + 环境变量。
 
 ### 后端编码规则

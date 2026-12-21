@@ -420,6 +420,7 @@
       "Body_create_test_set_api_v1_spaces__space_id__knowledge_bases__kb_id__evaluation_test_sets_post": {
         "properties": {
           "file": {
+            "contentMediaType": "application/octet-stream",
             "description": "测试集文件（.json 或 .csv）",
             "format": "binary",
             "title": "File",
@@ -459,6 +460,7 @@
       "Body_put_chunk_api_v1_spaces__space_id__knowledge_bases__kb_id__documents_chunk_upload__upload_id__chunks__chunk_index__put": {
         "properties": {
           "chunk": {
+            "contentMediaType": "application/octet-stream",
             "description": "分片二进制数据",
             "format": "binary",
             "title": "Chunk",
@@ -476,6 +478,7 @@
           "files": {
             "description": "文档文件（支持多文件）",
             "items": {
+              "contentMediaType": "application/octet-stream",
               "format": "binary",
               "type": "string"
             },
@@ -6768,6 +6771,27 @@
         "title": "PermissionResponse",
         "type": "object"
       },
+      "PlaybackTicketResponse": {
+        "description": "视频播放票据（H-03：短期作用域收窄凭证，替代 access token 拼进媒体 URL）",
+        "properties": {
+          "expires_in": {
+            "description": "票据有效期（秒）",
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "ticket": {
+            "description": "播放票据；TTL 内可复用（<video> 拖动进度条会发多次 Range 子请求）",
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "expires_in"
+        ],
+        "title": "PlaybackTicketResponse",
+        "type": "object"
+      },
       "PptParsingConfig": {
         "description": "PPT 解析配置——deepdoc（python-pptx 文本抽取）或 vlm（soffice 转图后逐页\nVLM 转写 markdown，版面/图表还原度高；需环境具备 soffice，缺失时任务终态\n失败并给出安装指引）。",
         "properties": {
@@ -9743,7 +9767,7 @@
         "type": "object"
       },
       "UserUpdate": {
-        "description": "用户更新模型\n\n字段规范：\n- username: 用户唯一标识符，长度为3-50个字符，支持字母、数字、下划线\n- email: 用户邮箱地址，必须符合邮箱格式，用于找回密码等操作\n- phone: 用户手机号码，可选字段，必须符合手机号格式\n- password: 用户登录密码，可选字段，长度8-30个字符，至少包含字母、数字和特殊字符\n- status: 用户状态，0为禁用，1为启用，默认为None表示不更新；封禁/删除不可经更新接口设置",
+        "description": "用户更新模型\n\n字段规范：\n- username: 用户唯一标识符，长度为3-50个字符，支持字母、数字、下划线\n- email: 用户邮箱地址，必须符合邮箱格式，用于找回密码等操作\n- phone: 用户手机号码，可选字段，必须符合手机号格式\n- password: 用户登录密码，可选字段，长度8-30个字符，至少包含字母、数字和特殊字符\n- old_password: 当前密码；非管理员经本接口修改密码时必填（M-04 凭证确认）\n- status: 用户状态，0为禁用，1为启用，默认为None表示不更新；封禁/删除不可经更新接口设置",
         "properties": {
           "email": {
             "anyOf": [
@@ -9772,6 +9796,19 @@
             ],
             "description": "是否管理员（已弃用，请使用 role_code；保留仅用于兼容旧客户端）",
             "title": "Is Admin"
+          },
+          "old_password": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前密码；非管理员经本接口修改密码时必填（M-04 凭证确认）",
+            "title": "Old Password"
           },
           "password": {
             "anyOf": [
@@ -9857,6 +9894,13 @@
       },
       "ValidationError": {
         "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
           "loc": {
             "items": {
               "anyOf": [
@@ -16233,6 +16277,82 @@
         ]
       }
     },
+    "/api/v1/spaces/{space_id}/knowledge-bases/{kb_id}/documents/{document_id}/playback-ticket": {
+      "post": {
+        "description": "为可流式播放的视频文档签发短期播放票据（TTL 120 秒，绑定单文档、仅限 stream 端点使用），替代把长效 access token 拼进 <video> 的 ?token= 查询串（避免凭证进访问日志）。票据 TTL 内可复用（<video> 拖动进度条会发多次 Range 子请求）。非视频类型返回 400。",
+        "operationId": "issue_playback_ticket_api_v1_spaces__space_id__knowledge_bases__kb_id__documents__document_id__playback_ticket_post",
+        "parameters": [
+          {
+            "description": "空间ID",
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "description": "空间ID",
+              "exclusiveMinimum": 0,
+              "title": "Space Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "知识库ID",
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "description": "知识库ID",
+              "exclusiveMinimum": 0,
+              "title": "Kb Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "文档ID",
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "description": "文档ID",
+              "exclusiveMinimum": 0,
+              "title": "Document Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackTicketResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "签发视频播放票据",
+        "tags": [
+          "文档管理",
+          "文档管理"
+        ]
+      }
+    },
     "/api/v1/spaces/{space_id}/knowledge-bases/{kb_id}/documents/{document_id}/preview": {
       "get": {
         "description": "内联返回文档原始文件字节流，用于浏览器预览（图片、音频、PDF 等）。对不可预览的文件类型以 application/octet-stream 返回。",
@@ -16606,47 +16726,59 @@
     },
     "/api/v1/spaces/{space_id}/knowledge-bases/{kb_id}/documents/{document_id}/stream": {
       "get": {
-        "description": "视频文档的 HTTP Range 流式端点（区间请求返回 206 分段），供前端 <video> 内联播放；鉴权支持 Authorization 头或 ?token= 查询串（媒体标签无法携带自定义请求头）。非视频类型返回 400。",
+        "description": "视频文档的 HTTP Range 流式端点（区间请求返回 206 分段），供前端 <video> 内联播放；鉴权优先 ?ticket= 播放票据（playback-ticket 端点签发，TTL 内可复用），无票据回落 Authorization 头或 ?token= 查询串（媒体标签无法携带自定义请求头，过渡期兼容）。非视频类型返回 400。",
         "operationId": "stream_document_api_v1_spaces__space_id__knowledge_bases__kb_id__documents__document_id__stream_get",
         "parameters": [
           {
-            "description": "空间ID",
             "in": "path",
             "name": "space_id",
             "required": true,
             "schema": {
-              "description": "空间ID",
               "exclusiveMinimum": 0,
               "title": "Space Id",
               "type": "integer"
             }
           },
           {
-            "description": "知识库ID",
             "in": "path",
             "name": "kb_id",
             "required": true,
             "schema": {
-              "description": "知识库ID",
               "exclusiveMinimum": 0,
               "title": "Kb Id",
               "type": "integer"
             }
           },
           {
-            "description": "文档ID",
             "in": "path",
             "name": "document_id",
             "required": true,
             "schema": {
-              "description": "文档ID",
               "exclusiveMinimum": 0,
               "title": "Document Id",
               "type": "integer"
             }
           },
           {
-            "description": "媒体标签专用的 access token",
+            "description": "播放票据（playback-ticket 端点签发）",
+            "in": "query",
+            "name": "ticket",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "播放票据（playback-ticket 端点签发）",
+              "title": "Ticket"
+            }
+          },
+          {
+            "description": "媒体标签兼容 access token（过渡期回落）",
             "in": "query",
             "name": "token",
             "required": false,
@@ -16659,7 +16791,7 @@
                   "type": "null"
                 }
               ],
-              "description": "媒体标签专用的 access token",
+              "description": "媒体标签兼容 access token（过渡期回落）",
               "title": "Token"
             }
           }

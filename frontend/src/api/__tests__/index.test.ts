@@ -254,4 +254,67 @@ describe('api/index', () => {
     expect(elMessageError).not.toHaveBeenCalled()
   })
 
+  describe('request.upload JSON.parse fallback (FakeXhr)', () => {
+    /** 记录 send() 时预置的响应形态，onload 由 send 同步触发 */
+    class FakeXhr {
+      static response: {
+        status: number
+        responseText: string
+        headers?: Record<string, string>
+      } | null = null
+      status = 0
+      responseText = ''
+      responseType = ''
+      timeout = 0
+      upload: Record<string, unknown> = {}
+      responseHeaders: Record<string, string> = {}
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      ontimeout: (() => void) | null = null
+      open(): void {}
+      setRequestHeader(): void {}
+      getResponseHeader(name: string): string | null {
+        return this.responseHeaders[name.toLowerCase()] ?? null
+      }
+      send(): void {
+        this.status = FakeXhr.response?.status ?? 0
+        this.responseText = FakeXhr.response?.responseText ?? ''
+        this.responseHeaders = { ...FakeXhr.response?.headers }
+        this.onload?.()
+      }
+    }
+
+    it('rejects with default message (settles, never hangs) when 500 body is non-JSON despite JSON header', async () => {
+      FakeXhr.response = {
+        status: 500,
+        responseText: '<html>Bad Gateway</html>',
+        headers: { 'content-type': 'application/json' },
+      }
+      vi.stubGlobal('XMLHttpRequest', FakeXhr)
+      const { request } = await loadApiModule()
+      const file = new File(['hello'], 'a.txt', { type: 'text/plain' })
+
+      // JSON.parse 裸调会抛错使 Promise 永不 settle；修复后必须以默认文案 reject
+      await expect(request.upload('/documents/upload', file)).rejects.toThrow('服务器内部错误')
+      expect(elMessageError).toHaveBeenCalledWith('服务器内部错误')
+      vi.unstubAllGlobals()
+    })
+
+    it('resolves raw text when 200 body is illegal JSON despite JSON header', async () => {
+      FakeXhr.response = {
+        status: 200,
+        responseText: '{"broken',
+        headers: { 'content-type': 'application/json' },
+      }
+      vi.stubGlobal('XMLHttpRequest', FakeXhr)
+      const { request } = await loadApiModule()
+      const file = new File(['hello'], 'a.txt', { type: 'text/plain' })
+
+      // 2xx + 非法 JSON：按原文 resolve（不是 null、不悬挂）
+      const result = await request.upload<string>('/documents/upload', file)
+      expect(result).toBe('{"broken')
+      vi.unstubAllGlobals()
+    })
+  })
+
 })

@@ -158,25 +158,20 @@ export const evaluationApi = {
     return request.post(`${BASE(spaceId, kbId)}/tasks/${taskId}/scores`, data)
   },
 
-  /** 导出评测报告文件（json/csv），从 Content-Disposition 解析文件名并触发浏览器保存 */
+  /** 导出评测报告文件（json/csv）：走统一封装（401 静默刷新重放 + 错误统一 toast），从 Content-Disposition 解析文件名并触发浏览器保存 */
   async exportReport(
     spaceId: number,
     kbId: number,
     taskId: number,
     format: 'json' | 'csv' = 'json',
   ): Promise<void> {
-    const baseURL = import.meta.env.VITE_API_BASE_URL || '/api/v1'
-    const token = localStorage.getItem('access_token')
-    const url = `${baseURL}${BASE(spaceId, kbId)}/tasks/${taskId}/export?format=${format}`
-
-    const response = await fetch(url, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    const response = await instance.get<Blob>(`${BASE(spaceId, kbId)}/tasks/${taskId}/export`, {
+      params: { format },
+      responseType: 'blob',
     })
-
-    if (!response.ok) throw new Error('导出失败')
-
-    const blob = await response.blob()
-    const disposition = response.headers.get('content-disposition')
+    const blob = response.data
+    const disposition =
+      (response.headers as Record<string, string> | undefined)?.['content-disposition'] ?? ''
     let filename = `evaluation_report.${format}`
     if (disposition) {
       const match = disposition.match(/filename[^;=\n]*=((['"]).*?\2|[^;\n]*)/)
@@ -184,9 +179,10 @@ export const evaluationApi = {
     }
 
     const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
+    const objectUrl = URL.createObjectURL(blob)
+    a.href = objectUrl
     a.download = filename
     a.click()
-    URL.revokeObjectURL(a.href)
+    URL.revokeObjectURL(objectUrl)
   },
 }

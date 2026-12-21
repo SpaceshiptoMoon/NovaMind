@@ -8,10 +8,12 @@ from io import BytesIO, StringIO
 from pathlib import Path
 
 import pandas as pd
+from lxml.etree import LxmlError
 from novamind.engines.document.exceptions import EncryptedDocumentError
 from novamind.engines.document.integrations.deepdoc.compat import (
     decode_text_binary,
     guard_office_zip,
+    safe_fromstring,
 )
 from novamind.engines.document.integrations.deepdoc.core.document_model import (
     document_salt,
@@ -37,6 +39,62 @@ EXCEL_BLOCK_CHAR_BUDGET = 2000
 _PURE_UNIT_LINE_RE = re.compile(r"^单位[：:]\s*[^\s（）()]{1,12}$")
 
 logger = logging.getLogger(__name__)
+
+
+def _cell_html(text: str, note: str = "") -> str:
+    """单元格转 HTML：换行转 <br/>，批注内联到格尾。"""
+    from html import escape
+
+    body = escape(text).replace("\n", "<br/>")
+    if note:
+        body = f"{body} {escape(note)}"
+    return f"<td>{body}</td>"
+
+
+class _TableWindow:
+    """表格窗口状态机：parse_blocks 的 table_open/table_html/rows_in_window
+    三个闭包变量收敛（S-02 压平）。
+
+    ensure_open 开窗（重复 caption+表头）、append 追加行、maybe_close 双收口轴
+    （行数 chunk_rows 或字符预算 EXCEL_BLOCK_CHAR_BUDGET 先到即切）、close 落块。
+    生命周期为单岛一次渲染；blocks 引用宿主 sheet_blocks。
+    """
+
+    __slots__ = ("is_open", "html", "rows", "_blocks", "_caption", "_header_row")
+
+    def __init__(self, blocks: list, caption: str, header_row: str):
+        self._blocks = blocks
+        self._caption = caption
+        self._header_row = header_row
+        self.is_open = False
+        self.html = ""
+        self.rows = 0
+
+    def ensure_open(self) -> None:
+        """未开窗则开新窗：caption+表头进表，行计数归零。"""
+        if not self.is_open:
+            self.html = f"<table><caption>{self._caption}</caption>{self._header_row}"
+            self.is_open = True
+            self.rows = 0
+
+    def append(self, row_html: str) -> None:
+        """追加一行已渲染的 <tr> HTML。"""
+        self.html += row_html
+
+    def maybe_close(self, chunk_rows: int) -> None:
+        """双收口轴：行数（chunk_rows）或字符预算先到即切窗。"""
+        if self.rows >= chunk_rows or (
+            self.rows and len(self.html) >= EXCEL_BLOCK_CHAR_BUDGET
+        ):
+            self.close()
+
+    def close(self) -> None:
+        """收口当前窗口表：产出块；未开窗时仅复位（幂等）。"""
+        if self.is_open:
+            self._blocks.append(self.html + "</table>\n")
+        self.is_open = False
+        self.html = ""
+        self.rows = 0
 
 
 class RAGFlowExcelParser:
@@ -555,6 +613,162 @@ class RAGFlowExcelParser:
         blocks, _images = self.parse_blocks(fnm, chunk_rows=chunk_rows)
         return blocks
 
+    @staticmethod
+    def _anchor_island_base(r0, c0, island_table_ranges) -> int | None:
+        """批注/嵌入图片锚点 → 目标块下标（两类占位共用的放置判据）。
+
+        含锚岛首块优先；其次上方最近岛首块（表尾浮图/浮注通常注解该表）；
+        都不中返回 None，调用方按自身语义兜底（批注挂表尾、图片独立成块）。
+        """
+        if r0 is not None and c0 is not None:
+            for base, end, island in island_table_ranges:
+                if (
+                    island.top <= r0 <= island.bottom
+                    and island.left <= c0 <= island.right
+                    and end > base
+                ):
+                    return base
+        if r0 is not None:
+            above = [
+                (base, end)
+                for base, end, island in island_table_ranges
+                if island.top <= r0 and end > base
+            ]
+            if above:
+                return above[-1][0]
+        return None
+
+    def _render_island(
+        self, grid, island, sheetname: str, sheet_blocks: list, chunk_rows: int
+    ) -> tuple[int, int]:
+        """单岛渲染进 sheet_blocks，返回 (起, 止) 块区间（岛表范围登记用）。
+
+        覆盖：前置区标题/单位并入 caption、无表头/转置标注、小节行拆块
+        （窗口关闭重开、caption+表头重复）、逐行三分支渲染与双收口轴切窗。
+        """
+        from html import escape
+
+        from novamind.engines.document.integrations.deepdoc.parsers import (
+            excel_layout as layout,
+        )
+        # 单位语义：前置区「单位：万元」挂到 caption，数值检索有量纲
+        unit = layout.extract_unit(island.preamble)
+        unit_suffix = f"（单位：{escape(unit)}）" if unit else ""
+        # 前置标题并入 caption（不再产独立文本块）：标题随每个窗口块/每个
+        # chunk 重复，杜绝「标题块与表块被聚合拆开」的上下文稀释；markdown
+        # 视图 caption 即斜体标题行
+        title_prefix = " ｜ ".join(
+            line for line in island.preamble
+            if not _PURE_UNIT_LINE_RE.match(line.strip())
+        )
+        transpose = layout.detect_transpose(grid, island, island.data_top)
+        sections = layout.section_rows(grid, island, island.data_top)
+        tl = f"{layout._column_letter(island.left)}{island.top + 1}"
+        br = f"{layout._column_letter(island.right)}{island.bottom + 1}"
+        caption = (
+            f"{title_prefix}｜{sheetname}!{tl}:{br}{unit_suffix}"
+            if title_prefix
+            else f"{sheetname}!{tl}:{br}{unit_suffix}"
+        )
+        if not island.has_header:
+            # 诚实标注：列字母是占位不是作者表头
+            caption += "（无表头，按列字母标注）"
+        if transpose:
+            caption += "（转置表：行头在首列）"
+            # 转置表：首列作行表头（th），列头用 band 或列字母
+            corner = island.headers[0] if island.has_header else ""
+            header_row = (
+                f"<tr><th>{escape(corner)}</th>"
+                + "".join(
+                    f"<th>{escape(layout._column_letter(i))}</th>"
+                    for i in range(island.right - island.left)
+                )
+                + "</tr>"
+            )
+        else:
+            header_row = (
+                "<tr>"
+                + "".join(f"<th>{escape(h)}</th>" for h in island.headers)
+                + "</tr>"
+            )
+        base = len(sheet_blocks)
+        window = _TableWindow(sheet_blocks, caption, header_row)
+        for r in range(island.data_top, island.bottom + 1):
+            # 小节行：拆出为独立标注行（关闭当前表、开新表续排）
+            if r in sections:
+                window.close()
+                sheet_blocks.append(f"[节] {escape(sections[r])}")
+                continue
+            self._render_row(window, grid, r, island, transpose, chunk_rows)
+        window.close()
+        return base, len(sheet_blocks)
+
+    def _render_row(
+        self, window: _TableWindow, grid, r: int, island, transpose: bool, chunk_rows: int
+    ) -> None:
+        """单行渲染三分支入窗口：转置（首列行头）/小计（打标）/普通（含巨格拆段）。
+
+        渲染后按行数与字符预算双轴收口（巨格行在段级预算检查收口）。
+        """
+        from html import escape
+
+        from novamind.engines.document.integrations.deepdoc.parsers import (
+            excel_layout as layout,
+        )
+        window.ensure_open()
+        is_subtotal = layout.is_subtotal_row(
+            layout._row_texts(grid, r, island.left, island.right)
+        )
+        n_variant_rows = 1
+        if transpose:
+            head = f"<th>{escape(grid.text_at(r, island.left))}</th>"
+            tds = "".join(
+                _cell_html(
+                    grid.text_at(r, c),
+                    grid.comments.get((r, c), ""),
+                )
+                for c in range(island.left + 1, island.right + 1)
+            )
+            window.append(f"<tr>{head}{tds}</tr>")
+        elif is_subtotal:
+            cells = []
+            for offset, c in enumerate(range(island.left, island.right + 1)):
+                text = grid.text_at(r, c)
+                note = grid.comments.get((r, c), "")
+                if offset == 0 and text:
+                    text = f"[小计] {text}"
+                cells.append(_cell_html(text, note))
+            window.append(f"<tr>{''.join(cells)}</tr>")
+        else:
+            row_values = [
+                grid.text_at(r, c)
+                for c in range(island.left, island.right + 1)
+            ]
+            row_notes = [
+                grid.comments.get((r, c), "")
+                for c in range(island.left, island.right + 1)
+            ]
+            variants = RAGFlowExcelParser._explode_giant_row(
+                row_values, EXCEL_BLOCK_CHAR_BUDGET
+            )
+            # 巨格拆段逐段渲染+逐段收口：段级检查——行级检查会让单个巨格的
+            # 全部段聚进同一窗口（实测 33k 巨块根因）
+            n_variant_rows = 0
+            for seg_i, variant in enumerate(variants):
+                if window.is_open and (
+                    len(window.html) >= EXCEL_BLOCK_CHAR_BUDGET
+                ):
+                    window.close()
+                window.ensure_open()
+                tds = "".join(
+                    _cell_html(text, note if seg_i == 0 else "")
+                    for text, note in zip(variant, row_notes)
+                )
+                window.append(f"<tr>{tds}</tr>")
+                window.rows += 1
+        window.rows += n_variant_rows
+        window.maybe_close(chunk_rows)
+
     def parse_blocks(self, fnm, chunk_rows=256, max_loaded_mb: int = 0):
         """工作表转 HTML 块 + 嵌入图片/图表提取（runtime 主入口，一次加载）。
 
@@ -581,11 +795,15 @@ class RAGFlowExcelParser:
         from novamind.engines.document.integrations.deepdoc.parsers import (
             excel_layout as layout,
         )
-        _row_texts = layout._row_texts
 
         file_like_object = BytesIO(fnm) if not isinstance(fnm, str) else fnm
         # 内容绑定盐：占位符防正文同形伪造（见 document_model 协议注释）
         raw = fnm if not isinstance(fnm, str) else Path(fnm).read_bytes()
+        # M-06：批注预读是 zip 级旁路，守卫必须先于它——解压炸弹不能在
+        # 预读阶段就把 RSS 拉爆（openpyxl 入口守卫在 _load_excel_to_workbook，
+        # 晚于本处执行）；CSV 等无 PK 头载荷不适用
+        if raw.startswith(b"PK\x03\x04"):
+            guard_office_zip(raw, "xlsx")
         figure_salt = document_salt(raw)
         # openpyxl 视野外的内容（文本框/不可解码图片/新式批注）：zip 级解析，
         # 与 openpyxl 加载解耦（read_only 降级路径同样可用），失败静默降级
@@ -599,13 +817,6 @@ class RAGFlowExcelParser:
         )
         tb_chunks: list[str] = []
         images: list[dict] = []
-
-        def cell_html(text: str, note: str = "") -> str:
-            """单元格转 HTML：换行转 <br/>，批注内联到格尾。"""
-            body = escape(text).replace("\n", "<br/>")
-            if note:
-                body = f"{body} {escape(note)}"
-            return f"<td>{body}</td>"
 
         # 阶段 1：全簿值网格（图表引用可能跨 sheet 回读）
         grids: dict[str, Any] = {}
@@ -648,167 +859,25 @@ class RAGFlowExcelParser:
             sheet_blocks: list[str] = []
             island_table_ranges: list[tuple[int, int, Island]] = []  # (起, 止, 岛)
             for island in islands:
-                base = len(sheet_blocks)
                 if island.bottom >= island.data_top:
-                    # 单位语义：前置区「单位：万元」挂到 caption，数值检索有量纲
-                    unit = layout.extract_unit(island.preamble)
-                    unit_suffix = f"（单位：{escape(unit)}）" if unit else ""
-                    # 前置标题并入 caption（不再产独立文本块）：标题随每个
-                    # 窗口块/每个 chunk 重复，杜绝「标题块与表块被聚合拆开」
-                    # 的上下文稀释；markdown 视图 caption 即斜体标题行
-                    title_prefix = " ｜ ".join(
-                        line for line in island.preamble
-                        if not _PURE_UNIT_LINE_RE.match(line.strip())
+                    base, end = self._render_island(
+                        grid, island, sheetname, sheet_blocks, chunk_rows
                     )
-                    transpose = layout.detect_transpose(grid, island, island.data_top)
-                    sections = layout.section_rows(grid, island, island.data_top)
-                    tl = f"{layout._column_letter(island.left)}{island.top + 1}"
-                    br = f"{layout._column_letter(island.right)}{island.bottom + 1}"
-                    caption = (
-                        f"{title_prefix}｜{sheetname}!{tl}:{br}{unit_suffix}"
-                        if title_prefix
-                        else f"{sheetname}!{tl}:{br}{unit_suffix}"
-                    )
-                    if not island.has_header:
-                        # 诚实标注：列字母是占位不是作者表头
-                        caption += "（无表头，按列字母标注）"
-                    if transpose:
-                        caption += "（转置表：行头在首列）"
-                    if transpose:
-                        # 转置表：首列作行表头（th），列头用 band 或列字母
-                        corner = island.headers[0] if island.has_header else ""
-                        header_row = (
-                            f"<tr><th>{escape(corner)}</th>"
-                            + "".join(
-                                f"<th>{escape(layout._column_letter(i))}</th>"
-                                for i in range(island.right - island.left)
-                            )
-                            + "</tr>"
-                        )
-                    else:
-                        header_row = (
-                            "<tr>"
-                            + "".join(f"<th>{escape(h)}</th>" for h in island.headers)
-                            + "</tr>"
-                        )
-                    table_open = False
-                    table_html = ""
-                    rows_in_window = 0
-
-                    def _close_window() -> None:
-                        """收口当前窗口表：产出块，下窗重复 caption+表头。"""
-                        nonlocal table_open, table_html, rows_in_window
-                        if table_open:
-                            sheet_blocks.append(table_html + "</table>\n")
-                        table_open = False
-                        table_html = ""
-                        rows_in_window = 0
-
-                    for r in range(island.data_top, island.bottom + 1):
-                        # 小节行：拆出为独立标注行（关闭当前表、开新表续排）
-                        if r in sections:
-                            _close_window()
-                            sheet_blocks.append(f"[节] {escape(sections[r])}")
-                            continue
-                        if not table_open:
-                            table_html = (
-                                f"<table><caption>{escape(caption)}</caption>{header_row}"
-                            )
-                            table_open = True
-                            rows_in_window = 0
-                        is_subtotal = layout.is_subtotal_row(
-                            _row_texts(grid, r, island.left, island.right)
-                        )
-                        n_variant_rows = 1
-                        if transpose:
-                            head = f"<th>{escape(grid.text_at(r, island.left))}</th>"
-                            tds = "".join(
-                                cell_html(
-                                    grid.text_at(r, c),
-                                    grid.comments.get((r, c), ""),
-                                )
-                                for c in range(island.left + 1, island.right + 1)
-                            )
-                            table_html += f"<tr>{head}{tds}</tr>"
-                        elif is_subtotal:
-                            cells = []
-                            for offset, c in enumerate(range(island.left, island.right + 1)):
-                                text = grid.text_at(r, c)
-                                note = grid.comments.get((r, c), "")
-                                if offset == 0 and text:
-                                    text = f"[小计] {text}"
-                                cells.append(cell_html(text, note))
-                            table_html += f"<tr>{''.join(cells)}</tr>"
-                        else:
-                            row_values = [
-                                grid.text_at(r, c)
-                                for c in range(island.left, island.right + 1)
-                            ]
-                            row_notes = [
-                                grid.comments.get((r, c), "")
-                                for c in range(island.left, island.right + 1)
-                            ]
-                            variants = RAGFlowExcelParser._explode_giant_row(
-                                row_values, EXCEL_BLOCK_CHAR_BUDGET
-                            )
-                            # 巨格拆段逐段渲染+逐段收口：段级检查——行级检查会让
-                            # 单个巨格的全部段聚进同一窗口（实测 33k 巨块根因）
-                            n_variant_rows = 0
-                            for seg_i, variant in enumerate(variants):
-                                if table_open and (
-                                    len(table_html) >= EXCEL_BLOCK_CHAR_BUDGET
-                                ):
-                                    _close_window()
-                                if not table_open:
-                                    table_html = (
-                                        f"<table><caption>{escape(caption)}</caption>{header_row}"
-                                    )
-                                    table_open = True
-                                    rows_in_window = 0
-                                tds = "".join(
-                                    cell_html(text, note if seg_i == 0 else "")
-                                    for text, note in zip(variant, row_notes)
-                                )
-                                table_html += f"<tr>{tds}</tr>"
-                                rows_in_window += 1
-                        rows_in_window += n_variant_rows
-                        # 双收口轴：行数（chunk_rows）或字符预算先到即切窗——
-                        # 宽表/巨格行只按行数切会产生超 embedding 上限的巨块
-                        if rows_in_window >= chunk_rows or (
-                            rows_in_window and len(table_html) >= EXCEL_BLOCK_CHAR_BUDGET
-                        ):
-                            _close_window()
-                    _close_window()
                 else:
                     # 无表岛（纯前置区）：标题行照旧产独立文本块
+                    base = end = len(sheet_blocks)
                     for line in island.preamble:
                         sheet_blocks.append(line)
-                island_table_ranges.append((base, len(sheet_blocks), island))
+                island_table_ranges.append((base, end, island))
 
             # 文本框/不可解码图片占位：注释块插到锚点所在岛首块之前（与表
             # 同 chunk 保上下文）；岛外浮注挂上方最近岛；无岛追加为独立块
             insertions: list[tuple[int, str]] = []
             for entry in annotations.get(sheetname, []):
                 line = f"[批注] {escape(entry['text'])}\n"
-                r0, c0 = entry["row"], entry["col"]
-                placed_at = None
-                if r0 is not None and c0 is not None:
-                    for base, end, island in island_table_ranges:
-                        if (
-                            island.top <= r0 <= island.bottom
-                            and island.left <= c0 <= island.right
-                            and end > base
-                        ):
-                            placed_at = base
-                            break
-                if placed_at is None and r0 is not None:
-                    above = [
-                        (base, end)
-                        for base, end, island in island_table_ranges
-                        if island.top <= r0 and end > base
-                    ]
-                    if above:
-                        placed_at = above[-1][0]
+                placed_at = RAGFlowExcelParser._anchor_island_base(
+                    entry["row"], entry["col"], island_table_ranges
+                )
                 if placed_at is None:
                     placed_at = len(sheet_blocks)
                 insertions.append((placed_at, line))
@@ -835,29 +904,12 @@ class RAGFlowExcelParser:
                     f"![{image_info['sheet']} 嵌入图片]"
                     f"({image_info['placeholder']})\n"
                 )
-                r0, c0 = image_info.get("row"), image_info.get("col")
-                placed = False
-                if r0 is not None and c0 is not None:
-                    for base, end, island in island_table_ranges:
-                        if (
-                            island.top <= r0 <= island.bottom
-                            and island.left <= c0 <= island.right
-                            and end > base
-                        ):
-                            sheet_blocks[base] = placeholder + sheet_blocks[base]
-                            placed = True
-                            break
-                if not placed and r0 is not None:
-                    above = [
-                        (base, end)
-                        for base, end, island in island_table_ranges
-                        if island.top <= r0 and end > base
-                    ]
-                    if above:
-                        base, _end = above[-1]
-                        sheet_blocks[base] = placeholder + sheet_blocks[base]
-                        placed = True
-                if not placed:
+                base = RAGFlowExcelParser._anchor_island_base(
+                    image_info.get("row"), image_info.get("col"), island_table_ranges
+                )
+                if base is not None:
+                    sheet_blocks[base] = placeholder + sheet_blocks[base]
+                else:
                     sheet_blocks.append(placeholder.strip())
             images.extend(sheet_images)
 
@@ -1192,7 +1244,6 @@ class RAGFlowExcelParser:
         """
         import io
         import posixpath
-        import xml.etree.ElementTree as ET
         import zipfile
 
 
@@ -1211,9 +1262,9 @@ class RAGFlowExcelParser:
         with zf:
             names = set(zf.namelist())
             try:
-                wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
-                wb_rels = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
-            except (KeyError, ET.ParseError):
+                wb_root = safe_fromstring(zf.read("xl/workbook.xml"))
+                wb_rels = safe_fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            except (KeyError, LxmlError):
                 return annotations, threaded_notes
             rel_targets = {
                 rel.get("Id"): rel.get("Target", "")
@@ -1233,8 +1284,8 @@ class RAGFlowExcelParser:
                 if rels_path not in names:
                     continue
                 try:
-                    part_rels = ET.fromstring(zf.read(rels_path))
-                except ET.ParseError:
+                    part_rels = safe_fromstring(zf.read(rels_path))
+                except LxmlError:
                     continue
                 drawing_path = None
                 tc_paths = []
@@ -1270,22 +1321,21 @@ class RAGFlowExcelParser:
         解码图片（xdr:pic 引用的 EMF/WMF/SVG media）。
         """
         import posixpath
-        import xml.etree.ElementTree as ET
 
         try:
-            root = ET.fromstring(zf.read(part_path))
-        except ET.ParseError:
+            root = safe_fromstring(zf.read(part_path))
+        except LxmlError:
             return []
         base = posixpath.dirname(part_path)
         media_targets: dict[str, str] = {}
         rels_path = f"{base}/_rels/{posixpath.basename(part_path)}.rels"
         if rels_path in names:
             try:
-                for rel in ET.fromstring(zf.read(rels_path)):
+                for rel in safe_fromstring(zf.read(rels_path)):
                     media_targets[rel.get("Id")] = posixpath.normpath(
                         posixpath.join(base, rel.get("Target", ""))
                     )
-            except ET.ParseError:
+            except LxmlError:
                 pass
         entries: list[dict] = []
         for anchor in root:
@@ -1339,24 +1389,22 @@ class RAGFlowExcelParser:
         personId；输出与旧式批注一致的 [note(作者): 文本] 内联形态，回复按
         part 内文档序拼接。
         """
-        import xml.etree.ElementTree as ET
-
         from openpyxl.utils.cell import coordinate_to_tuple
 
         try:
-            root = ET.fromstring(zf.read(part_path))
-        except ET.ParseError:
+            root = safe_fromstring(zf.read(part_path))
+        except LxmlError:
             return []
         persons: dict[str, str] = {}
         persons_path = "xl/persons/person.xml"
         if persons_path in names:
             try:
-                for el in ET.fromstring(zf.read(persons_path)).iter():
+                for el in safe_fromstring(zf.read(persons_path)).iter():
                     if el.get("personId"):
                         persons[el.get("personId")] = (
                             el.get("displayName") or el.get("personId")
                         )
-            except ET.ParseError:
+            except LxmlError:
                 pass
         out: list[tuple[int, int, str]] = []
         for tc in root.iter():

@@ -10,7 +10,9 @@
 2. base_url 必须 http(s) 开头；
 3. extra_config 声明类枚举键（auth_type）非法值显式报错而非静默忽略；
 4. 正常凭据/URL/声明全部放行（不误伤）；
-5. 三个请求 schema（Create/Update/Test）守卫一致生效。
+5. 三个请求 schema（Create/Update/Test）守卫一致生效；
+6. extra_config 数值键域校验（timeout/max_retries/max_concurrent）：
+   null/bool/非整数/越界显式报错，service 读取点兜底回落默认（M-11）。
 """
 import pytest
 from novamind.features.user.schemas.model_config_schema import (
@@ -96,3 +98,128 @@ class TestDeclaredEnumValues:
             model_type="embedding", protocol="openai", model="m",
             api_key="k", extra_config=cfg,
         ).extra_config == cfg
+
+
+class TestExtraConfigNumericRanges:
+    """extra_config 数值键域校验（M-11：schema 第一道闸 + service 二道闸）。"""
+
+    @pytest.mark.parametrize("schema", SCHEMAS)
+    def test_valid_numeric_config_allowed(self, schema):
+        """正例：域内整数全放行（timeout 300 / max_concurrent 8）。"""
+        cfg = {"timeout": 300, "max_concurrent": 8}
+        assert schema(**_kwargs(schema, api_key="k", extra_config=cfg)).extra_config == cfg
+
+    def test_max_retries_zero_is_valid(self):
+        """正例：max_retries=0 合法（表示禁用重试），下界含 0 不误伤。"""
+        assert ModelConfigCreate(
+            model_type="llm", protocol="openai", model="m",
+            extra_config={"max_retries": 0},
+        ).extra_config == {"max_retries": 0}
+
+    @pytest.mark.parametrize(
+        ("key", "value", "match"),
+        [
+            ("timeout", None, "须为整数"),
+            ("timeout", 0, "越界"),
+            ("timeout", 3601, "越界"),
+            ("timeout", True, "须为整数"),
+            ("timeout", "120", "须为整数"),
+            ("max_concurrent", 0, "越界"),
+            ("max_concurrent", True, "须为整数"),
+            ("max_retries", -1, "越界"),
+            ("max_retries", 11, "越界"),
+        ],
+    )
+    def test_invalid_numeric_config_rejected(self, key, value, match):
+        """反例：null/越界/bool/非整数显式报错，不再放行到构造层。"""
+        with pytest.raises(ValidationError, match=match):
+            ModelConfigCreate(
+                model_type="llm", protocol="openai", model="m",
+                extra_config={key: value},
+            )
+
+    def test_update_and_instance_schemas_same_guard(self):
+        """Update 与实例级请求同样拦截（六个带 extra_config 的模型一致生效）。"""
+        from novamind.features.user.schemas.model_config_schema import (
+            AddInstanceModelRequest,
+            ModelInstanceCreate,
+            ModelInstanceUpdate,
+        )
+        for schema, payload in (
+            (ModelConfigUpdate, {}),
+            (ModelInstanceCreate, {"provider": "openai", "name": "n"}),
+            (ModelInstanceUpdate, {}),
+            (AddInstanceModelRequest, {"model_type": "llm", "model": "m"}),
+        ):
+            with pytest.raises(ValidationError, match="须为整数"):
+                schema(**payload, extra_config={"timeout": None})
+
+
+class TestServiceBoundedKnob:
+    """service 读取点二道闸：存量脏数据（绕过 schema 直接入库）兜底回落默认。"""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            (None, 120),      # 键存在但值为 None：.get 默认值不生效的原始危害场景
+            ("120", 120),     # 非整数类型回落默认
+            (0, 120),         # 越界（<1）回落默认
+            (99999, 120),     # 越界（>3600）回落默认
+            (300, 300),       # 域内合法值原样通过（不误伤）
+        ],
+    )
+    async def test_llm_timeout_knob_bounded(self, monkeypatch, raw, expected):
+        """service 直喂脏 timeout → 构造出的客户端 timeout 收敛到默认/合法值。"""
+        from novamind.features.user.schemas.model_config_schema import ModelCredentials
+        from novamind.features.user.services import model_config_service
+        from novamind.features.user.services.model_config_service import ModelConfigService
+
+        model_config_service._client_cache.clear()  # 隔离模块级缓存
+
+        svc = ModelConfigService(db=None)
+
+        async def fake_credentials(user_id, model_type, model):
+            return ModelCredentials(
+                protocol="openai", model="m", api_key="sk-test",
+                base_url="https://api.example.com/v1",
+                extra_config={"timeout": raw},
+            )
+
+        monkeypatch.setattr(svc, "get_credentials_by_model", fake_credentials)
+        client = await svc.get_llm_client_by_model(user_id=999_001, model="m")
+        assert client.timeout == expected
+        assert client._max_concurrent == 5  # max_concurrent 未受污染，保持默认
+
+    @pytest.mark.asyncio
+    async def test_embedding_timeout_none_falls_back_to_60(self, monkeypatch):
+        """embedding 线同款兜底（default 按线传 60），不只修 llm 一处。"""
+        from novamind.features.user.schemas.model_config_schema import ModelCredentials
+        from novamind.features.user.services import model_config_service
+        from novamind.features.user.services.model_config_service import ModelConfigService
+
+        model_config_service._client_cache.clear()
+
+        svc = ModelConfigService(db=None)
+
+        async def fake_credentials(user_id, model_type, model):
+            return ModelCredentials(
+                protocol="openai", model="e", api_key="sk-test",
+                base_url="https://api.example.com/v1",
+                extra_config={"timeout": None},
+            )
+
+        monkeypatch.setattr(svc, "get_credentials_by_model", fake_credentials)
+        client = await svc.get_embedding_client_by_model(user_id=999_002, model="e")
+        assert client.timeout == 60
+
+    def test_bounded_knob_unit(self):
+        """helper 单元语义：bool 显式回落（bool 是 int 子类，不得穿透）。"""
+        from novamind.features.user.services.model_config_service import _bounded_knob
+
+        assert _bounded_knob(True, 120, 1, 3600) == 120
+        assert _bounded_knob(False, 120, 1, 3600) == 120
+        assert _bounded_knob(3.5, 120, 1, 3600) == 120
+        assert _bounded_knob(None, 30, 1, 3600) == 30
+        assert _bounded_knob(0, 30, 1, 3600) == 30
+        assert _bounded_knob(600, 30, 1, 3600) == 600

@@ -397,32 +397,55 @@ class ElasticsearchClient:
     async def delete_document_chunks(self, space_id: int, document_id: int) -> int:
         """delete_by_query 清空文档全部分块，返回实际删除数。
 
+        两态语义（审计 N-07）：索引不存在按"无可清理"降级返回 0；其余失败
+        原样抛出——索引前清理/重处理前清理的"必须中止"守卫依赖真实异常，
+        折叠成 0 会让守卫成死代码（残留旧 chunk 进检索的错误结果方向）。
+
         Args:
             space_id: 空间 ID。
             document_id: 文档 ID。
 
         Returns:
-            实际删除的分块数（异常降级返回 0）。
+            实际删除的分块数；索引不存在（能力缺失方向）返回 0。
+
+        Raises:
+            Exception: delete_by_query 真实失败或响应报告部分失败时原样抛出。
         """
         index_name = self.generate_index_name(space_id)
         try:
             result = await self.es_client.delete_by_query(
                 index=index_name, body={"query": {"term": {self._schema.field_names.document_id: document_id}}}
             )
-            return result.get("deleted", 0)
+        except NotFoundError:
+            # ES 9.x NotFoundError 已不是 TransportError 子类，单独降级；
+            # 能力缺失（索引尚未建）≠ 真失败
+            logger.info("删除文档分块：索引不存在，按无可清理处理", document_id=document_id)
+            return 0
         except Exception as e:
             logger.error("删除文档分块失败", document_id=document_id, error=str(e))
-            return 0
+            raise
+        # delete_by_query 的部分失败（conflicts 等）经响应内 failures 报告而非
+        # 异常——不检查会折叠成"全删干净"的假成功
+        if result.get("failures"):
+            raise RuntimeError(f"delete_by_query 部分失败: {result['failures'][:3]}")
+        return result.get("deleted", 0)
 
     async def chunk_exists(self, space_id: int, chunk_id: str) -> bool:
         """检查指定 chunk 是否存在于空间索引中（测评归因的索引存在性探测）。
+
+        两态语义（审计 N-13）：确认不存在（索引尚未建或 count=0）降级返回
+        False；其余查询失败原样抛出——归因层依赖三态（在/不在/探测失败），
+        折叠成 False 会把 ES 故障误判成高置信度错误结论。
 
         Args:
             space_id: 空间 ID（决定目标索引 space_{space_id}）。
             chunk_id: 分块 ID（索引 _id，同时也是 keyword 字段）。
 
         Returns:
-            存在返回 True；不存在或查询异常（降级）返回 False。
+            存在返回 True；确认不存在（含索引尚未建）返回 False。
+
+        Raises:
+            Exception: ES 查询真实失败时原样抛出。
         """
         index_name = self.generate_index_name(space_id)
         try:
@@ -430,10 +453,38 @@ class ElasticsearchClient:
                 index=index_name,
                 query={"term": {self._schema.field_names.chunk_id: chunk_id}},
             )
-            return int(result.get("count", 0)) > 0
-        except Exception as e:
-            logger.error("检查 chunk 存在性失败", chunk_id=chunk_id, error=str(e))
+        except NotFoundError:
+            logger.info("检查 chunk 存在性：索引不存在，按不在索引处理", chunk_id=chunk_id)
             return False
+        return int(result.get("count", 0)) > 0
+
+    async def count_document_chunks(self, space_id: int, document_id: int) -> int:
+        """按 document_id 统计索引内分块数（归因探测专用）。
+
+        与 ``get_document_chunks``（分页读原文，降级型消费方）不同：本探针
+        供评测归因判定"解析产物是否进索引"，查询失败必须抛出而非折叠成
+        0——三态（有/无/探测失败）由归因层区分，折叠会产生高置信度错误结论。
+
+        Args:
+            space_id: 空间 ID。
+            document_id: 文档 ID。
+
+        Returns:
+            索引内该文档分块数；索引尚未建返回 0。
+
+        Raises:
+            Exception: ES 查询真实失败时原样抛出。
+        """
+        index_name = self.generate_index_name(space_id)
+        try:
+            result = await self.es_client.count(
+                index=index_name,
+                query={"term": {self._schema.field_names.document_id: document_id}},
+            )
+        except NotFoundError:
+            logger.info("统计文档分块：索引不存在，按不在索引处理", document_id=document_id)
+            return 0
+        return int(result.get("count", 0))
 
     async def get_children_chunks(
         self, space_id: int, anchor_chunk_id: str, limit: int = 20

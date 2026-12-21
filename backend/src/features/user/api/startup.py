@@ -2,6 +2,7 @@
 from novamind.core.authorization.permission_codes import PRESET_ROLE_PERMISSIONS, SystemPermission
 from novamind.core.database.database import get_db_session
 from novamind.core.middleware.structured_logging import get_logger
+from novamind.core.security.config_validator import TEMPLATE_PLACEHOLDER_VALUES
 from novamind.features.user.models.role import Permission, Role, RolePermission
 from novamind.features.user.models.user import UserStatus
 from novamind.features.user.repository.user_repository import UserRepository
@@ -11,6 +12,21 @@ from novamind.features.user.services.user_service import UserService
 from novamind.setting.yaml_config import get_config
 
 logger = get_logger(__name__)
+
+
+def _is_missing_column_error(exc: Exception) -> bool:
+    """判断异常是否为「列不存在」（幂等 DDL 探测的预期分支，按方言消息识别）。
+
+    列不存在时各方言报错：SQLite ``no such column``、MySQL ``Unknown column``
+    (1054)、PostgreSQL ``does not exist`` (42703)。其余异常（连接故障等）返回
+    False，由调用方补 warning 留痕——既有「不阻断启动、幂等重试」设计保留。
+    """
+    msg = str(exc).lower()
+    return (
+        "no such column" in msg
+        or "unknown column" in msg
+        or "does not exist" in msg and "column" in msg
+    )
 
 
 async def create_admin_user() -> None:
@@ -23,6 +39,15 @@ async def create_admin_user() -> None:
     if not admin_config.create_on_startup:
         logger.info("跳过创建管理员账户（配置设置）")
         return
+
+    # 占位密码守卫（M-05）：照模板部署时 ADMIN_PASSWORD 是仓库公开值，
+    # 以它创建/重置管理员等同公开凭据，必须拒绝（fail-fast 阻断启动）
+    admin_password = admin_config.password or ""
+    if not admin_password or admin_password in TEMPLATE_PLACEHOLDER_VALUES:
+        raise ValueError(
+            "ADMIN_PASSWORD 为空或为模板占位值，拒绝以公开密码创建/重置管理员；"
+            "请在仓库根 .env 设置强密码（8-30 位，含大小写字母/数字/特殊字符）"
+        )
 
     try:
         async with get_db_session() as db:
@@ -49,8 +74,8 @@ async def create_admin_user() -> None:
                         user_update=admin_user_update,
                         allow_super_admin_reset=True,  # YAML 授权通道，不受超管保护拦截
                     )
-                    # 重置密码后撤销所有已有会话
-                    await AuthService.blacklist_all_user_tokens(existing_admin.id)
+                    # 重置密码后走统一会话吊销入口撤销所有已有会话（含 refresh）
+                    await AuthService.revoke_all_user_sessions(existing_admin.id)
                     logger.info("管理员账户密码已重置并清除旧会话", username=admin_config.username)
                     logger.warning("管理员邮箱", email=admin_config.email)
                     logger.warning("请及时修改默认管理员密码！")
@@ -198,7 +223,14 @@ async def _migrate_is_admin_to_role(db) -> None:
     try:
         await db.execute(text("SELECT is_admin FROM users LIMIT 1"))
         has_col = True
-    except Exception:
+    except Exception as e:
+        # 列不存在是幂等探测的预期分支（新库/已迁移），静默跳过；其余异常按
+        # 既有设计不阻断启动，但必须留痕——下次启动幂等重试（N-12）
+        if not _is_missing_column_error(e):
+            logger.warning(
+                "is_admin 列存在性探测失败（按列缺失跳过迁移，不阻断启动，下次启动重试）",
+                error=str(e),
+            )
         has_col = False
 
     if not has_col:
@@ -228,8 +260,15 @@ async def _drop_legacy_is_admin_column(db) -> None:
 
     try:
         await db.execute(text("SELECT is_admin FROM users LIMIT 1"))
-    except Exception:
-        return  # 列已不存在
+    except Exception as e:
+        # 列不存在是幂等探测的预期分支（新库/已迁移），静默跳过；其余异常按
+        # 既有设计不阻断启动，但必须留痕——下次启动幂等重试（N-12）
+        if not _is_missing_column_error(e):
+            logger.warning(
+                "users.is_admin 列存在性探测失败（按列缺失跳过删除，不阻断启动，下次启动重试）",
+                error=str(e),
+            )
+        return  # 列已不存在（或探测失败按缺失语义跳过）
 
     try:
         await db.execute(text("ALTER TABLE users DROP COLUMN is_admin"))
@@ -277,10 +316,9 @@ async def _sync_local_whisper_models(db) -> None:
     本地档位是基础设施供给：由 YAML/部署决定并下载，此处仅负责把已下载档位
     注册为每个用户的模型行。注册/建用户入口也会即时供给新用户。
     """
-    from sqlalchemy import select
-
     from novamind.features.user.models.user import User as UserModel
     from novamind.features.user.services.model_config_service import ModelConfigService
+    from sqlalchemy import select
 
     user_ids = (await db.execute(select(UserModel.id))).scalars().all()
     if not user_ids:
@@ -301,11 +339,10 @@ async def _sync_local_whisper_models(db) -> None:
 
 async def _migrate_legacy_protocol_values(db) -> None:
     """存量模型行协议改名 + 类型重分类（幂等数据迁移，全部命中零行时零写入）。"""
-    from sqlalchemy import text
-
     from novamind.features.user.repository.model_config_repository import (
         MODEL_TYPE_MAP,
     )
+    from sqlalchemy import text
 
     for type_key, old_value, new_value, reason in _PROTOCOL_VALUE_RENAMES:
         model_type = MODEL_TYPE_MAP[type_key].value

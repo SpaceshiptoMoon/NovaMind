@@ -138,6 +138,17 @@ function isImageType(fileType: string): boolean {
   return ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif'].includes(fileType)
 }
 
+// 组件卸载标记：loadLeftSource 串行 await 两个 API，用户可能在 blob 返回前关闭对话框——
+// URL 在 unmount 之后才赋值、卸载钩子抓不到，赋值后必须按标记就地 revoke（防泄漏兜底）
+let disposed = false
+
+/** blob URL 在卸载后才到达时的就地释放（契约：调用方负责 revokeObjectURL） */
+function discardIfDisposed(): void {
+  if (!disposed) return
+  window.URL.revokeObjectURL(leftSource.value)
+  leftSource.value = ''
+}
+
 /** 左侧源解析（纯逻辑，独立可测）：文件类型 + pages 清单 → 模式 */
 async function loadLeftSource(): Promise<void> {
   leftLoading.value = true
@@ -147,6 +158,7 @@ async function loadLeftSource(): Promise<void> {
     if (isImageType(fileType)) {
       leftMode.value = 'image'
       leftSource.value = await documentApi.getDocumentImage(props.spaceId, props.kbId, props.docId)
+      discardIfDisposed()
       return
     }
 
@@ -165,6 +177,7 @@ async function loadLeftSource(): Promise<void> {
         leftSource.value = await documentApi.getDocumentPreviewBlobUrl(
           props.spaceId, props.kbId, props.docId,
         )
+        discardIfDisposed()
         return
       }
       leftMode.value = 'unsupported'
@@ -255,7 +268,14 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
-  // blob URL 由 api 层管理（DocumentOriginalPreview 同款约定），此处无需额外清理
+  // leftSource 是本组件创建的 blob URL：契约是「调用方负责 revokeObjectURL」
+  // （document.ts getDocumentImage/getDocumentPreviewBlobUrl）；pageImages 是后端
+  // 预签名 URL，无需 revoke。置位 disposed 供卸载后才返回的异步赋值就地释放
+  disposed = true
+  if (leftSource.value) {
+    window.URL.revokeObjectURL(leftSource.value)
+    leftSource.value = ''
+  }
 })
 </script>
 

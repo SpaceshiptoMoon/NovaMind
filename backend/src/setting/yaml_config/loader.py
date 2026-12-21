@@ -269,6 +269,9 @@ def create_config_from_dict(data: dict[str, Any]) -> AppConfig:
         algorithm=security.get("algorithm", "HS256"),
         access_token_expire_minutes=security.get("access_token_expire_minutes", 30),
         encryption_key=security.get("encryption_key", ""),
+        # 占位符 ${VAR:n} 整串归一产出字符串，此处显式 int 归一（YAML 字面量场景无影响）
+        login_fail_limit=int(security.get("login_fail_limit", 5)),
+        login_fail_window_seconds=int(security.get("login_fail_window_seconds", 900)),
     )
 
     kb = data.get("knowledge_base", {})
@@ -362,6 +365,7 @@ def create_config_from_dict(data: dict[str, Any]) -> AppConfig:
         dashscope_base_url=ocr.get("dashscope_base_url", "https://dashscope.aliyuncs.com/api/v1"),
         model=ocr.get("model", "qwen3.5-ocr"),
         render_dpi=ocr.get("render_dpi", 300),
+        render_max_page_pixels=ocr.get("render_max_page_pixels", 40_000_000),
         timeout=ocr.get("timeout", 120),
     )
 

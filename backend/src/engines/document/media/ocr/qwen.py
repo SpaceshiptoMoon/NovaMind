@@ -17,6 +17,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import math
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,6 +33,22 @@ logger = logging.getLogger(__name__)
 # PDF 渲页默认 DPI。300dpi 相比 200dpi 对扫描件公式识别提升显著
 # （范数 ||·|| 误识率大幅下降），降档只能省内存不应默认牺牲精度。
 DEFAULT_RENDER_DPI = 300
+
+# 单页渲染像素预算（M-08）：超巨 MediaBox 页按几何折算 dpi 上限，渲染
+# 只降精度不拒收。默认 40M 像素 ≈ A2@300dpi 不降档；按实测 RSS ≈6MB/百万
+# 像素折算，单页峰值 ≈240MB。0 = 不限（不推荐）。
+DEFAULT_MAX_PAGE_PIXELS = 40_000_000
+
+# 列表版渲染的页图字节总量上限：超过即拒收（流式消费方不受此限）。
+# 512MB 按「OCR 300dpi 单页峰值 240MB × 2 页余量」量级推导，防多巨页
+# 文档整本驻留拖垮 worker。
+RENDER_MAX_TOTAL_BYTES = 512 * 1024 * 1024
+
+# MuPDF 渲染硬顶（第二道收口）：本仓 PyMuPDF 1.28.0（MuPDF 1.29）对像素
+# 总量超限的渲染直接抛 FzErrorLimit("Overly large image")——实测边界
+# ∈ (356.8M, 361M] 总像素（8000×8000pt 页 dpi=170/171 二分）。取 350M
+# 硬顶留约 3% 余量，防预算为 0 或超大预算时把可解析文档变成渲染崩溃。
+_MUPDF_MAX_RENDER_PIXELS = 350_000_000
 
 
 class OcrFileInvalidError(RuntimeError):
@@ -56,6 +74,8 @@ class OcrEngineConfig:
     openai_base_url: str = ""
     dashscope_base_url: str = ""
     render_dpi: int = DEFAULT_RENDER_DPI
+    # 单页渲染像素预算（防 OOM：按页面几何折算 dpi 上限）；0 = 不限
+    max_page_pixels: int = DEFAULT_MAX_PAGE_PIXELS
     timeout: int = 120
 
 
@@ -99,15 +119,53 @@ def extract_pdf_page_texts(file_content: bytes) -> list[str]:
     return texts
 
 
-def render_pdf_page_images(file_content: bytes, dpi: int = DEFAULT_RENDER_DPI) -> list[tuple[bytes, int]]:
-    """PDF 字节逐页渲染为 PNG（同步，调用方负责 to_thread 隔离）。
+def _clamped_render_dpi(page, dpi: int, max_page_pixels: int) -> int:
+    """按页面几何与像素预算折算渲染 dpi 上限（M-08 失败方向安全）。
+
+    判据（第一性原理）：像素总量 = dpi²·(w_pt·h_pt)/72²，预算超限页取
+    ``dpi_cap = 72·√(budget/(w·h))``——只降精度不拒收；再与 MuPDF 总像素
+    硬顶（``_MUPDF_MAX_RENDER_PIXELS``）取 min 作第二道收口。页面几何异常
+    （零面积）时原样返回，不猜。
+
+    Args:
+        page: 已打开的 fitz 页对象。
+        dpi: 期望渲染 DPI。
+        max_page_pixels: 单页像素预算；<=0 表示不限（仍受 MuPDF 硬顶约束）。
+
+    Returns:
+        实际应使用的 DPI（>=1）。
+    """
+    if dpi <= 0:
+        return dpi
+    rect = page.rect
+    w_pt, h_pt = float(rect.width), float(rect.height)
+    if w_pt <= 0 or h_pt <= 0:
+        return dpi
+    area = w_pt * h_pt
+    effective = float(dpi)
+    if max_page_pixels > 0:
+        effective = min(effective, 72.0 * math.sqrt(max_page_pixels / area))
+    effective = min(effective, 72.0 * math.sqrt(_MUPDF_MAX_RENDER_PIXELS / area))
+    return max(1, int(effective))
+
+
+def iter_render_pdf_page_images(
+    file_content: bytes,
+    dpi: int = DEFAULT_RENDER_DPI,
+    max_page_pixels: int = DEFAULT_MAX_PAGE_PIXELS,
+) -> Iterator[tuple[bytes, int]]:
+    """PDF 字节逐页渲染为 PNG 的流式生成器（同步，调用方负责 to_thread 隔离）。
+
+    渲染一页→产出→位图即释放，页图不整本驻留；每页渲染前按像素预算钳制
+    DPI（超巨 MediaBox 页只降精度不拒收，失败方向安全）。
 
     Args:
         file_content: PDF 文件字节。
-        dpi: 渲染分辨率（300dpi 对公式识别显著优于 200dpi）。
+        dpi: 期望渲染分辨率。
+        max_page_pixels: 单页像素预算；<=0 表示不限。
 
-    Returns:
-        [(png_bytes, page_num)] 列表，page_num 0-based 按文档页序。
+    Yields:
+        (png_bytes, page_num)，page_num 0-based 按文档页序。
 
     Raises:
         OcrFileInvalidError: 文件损坏、加密或非 PDF。
@@ -118,13 +176,53 @@ def render_pdf_page_images(file_content: bytes, dpi: int = DEFAULT_RENDER_DPI) -
         doc = fitz.open(stream=file_content, filetype="pdf")
     except Exception as exc:
         raise OcrFileInvalidError(f"PDF 打开失败（损坏或加密）: {exc}") from exc
-    pages: list[tuple[bytes, int]] = []
     try:
         for i, page in enumerate(doc):
-            pix = page.get_pixmap(dpi=dpi)
-            pages.append((pix.tobytes("png"), i))
+            pix = page.get_pixmap(dpi=_clamped_render_dpi(page, dpi, max_page_pixels))
+            yield (pix.tobytes("png"), i)
     finally:
         doc.close()
+
+
+def render_pdf_page_images(
+    file_content: bytes,
+    dpi: int = DEFAULT_RENDER_DPI,
+    *,
+    max_page_pixels: int = DEFAULT_MAX_PAGE_PIXELS,
+    max_total_bytes: int = RENDER_MAX_TOTAL_BYTES,
+) -> list[tuple[bytes, int]]:
+    """PDF 字节逐页渲染为 PNG 列表（同步，调用方负责 to_thread 隔离）。
+
+    每页按像素预算钳制 DPI；页图字节总量超 ``max_total_bytes`` 时整单拒收
+    （列表版需全量驻留，多巨页文档应在渲染中途尽早失败而非耗尽内存）。
+    流式消费方请用 ``iter_render_pdf_page_images``。
+
+    Args:
+        file_content: PDF 文件字节。
+        dpi: 期望渲染分辨率（300dpi 对公式识别显著优于 200dpi）。
+        max_page_pixels: 单页像素预算；<=0 表示不限。
+        max_total_bytes: 页图字节总量上限；<=0 表示不限。
+
+    Returns:
+        [(png_bytes, page_num)] 列表，page_num 0-based 按文档页序。
+
+    Raises:
+        OcrFileInvalidError: 文件损坏、加密、非 PDF，或页图总量超限。
+    """
+    pages: list[tuple[bytes, int]] = []
+    total = 0
+    gen = iter_render_pdf_page_images(file_content, dpi, max_page_pixels)
+    try:
+        for png_bytes, page_num in gen:
+            total += len(png_bytes)
+            if max_total_bytes > 0 and total > max_total_bytes:
+                raise OcrFileInvalidError(
+                    f"PDF 页图总量超限（>{max_total_bytes // (1024 * 1024)}MB），"
+                    "疑似超巨页文档，拒收解析"
+                )
+            pages.append((png_bytes, page_num))
+    finally:
+        gen.close()
     return pages
 
 
@@ -268,7 +366,7 @@ async def recognize_image_with_qwen_ocr(
         OcrRequestError: SDK 调用失败或响应非成功状态。
     """
     from novamind.engines.document.media.vlm import build_image_data_url
-    from novamind.shared.ai_models.asr.dashscope_client import configure_dashscope
+    from novamind.shared.ai_models.asr.dashscope_client import resolve_dashscope_base_address
 
     def _call() -> str:
         from dashscope import MultiModalConversation
@@ -278,16 +376,12 @@ async def recognize_image_with_qwen_ocr(
                 "OCR multi_lan 配置缺失：model/api_key 必须由宿主透传（OcrEngineConfig），当前为空"
             )
 
-        # api_key 恒 per-call 传递；base url 仅在偏离 SDK 默认（私有化部署）时
-        # 写全局——标准百炼场景与 ASR 并发的全局互踩窗口由此根除（批次 6.3）
-        if config.dashscope_base_url and config.dashscope_base_url.rstrip("/") != "https://dashscope.aliyuncs.com/api/v1":
-            configure_dashscope(config.api_key, config.dashscope_base_url)
-            logger.warning(
-                "OCR 使用非默认 DashScope 地址（私有化部署），base url 为进程级全局，"
-                "与 ASR Paraformer 并发时存在互踩窗口"
-            )
+        # api_key 与 base_address 均 per-call 透传，不写进程级全局——此前仅非默认
+        # 地址时写全局，与 ASR Paraformer 并发仍存互踩窗口，H-05 一并根除；
+        # base_address=None 时 SDK 回落官方默认端点（标准百炼场景）。
         response = MultiModalConversation.call(
             api_key=config.api_key or None,
+            base_address=resolve_dashscope_base_address(config.dashscope_base_url),
             model=config.model,
             messages=[{
                 "role": "user",

@@ -95,15 +95,15 @@ async def test_super_admin_reset_allowed_via_startup_channel(seeded_db):
 
     import novamind.features.user.services.user_service as usvc_mod
 
-    orig = usvc_mod.AuthService.blacklist_all_user_tokens
-    usvc_mod.AuthService.blacklist_all_user_tokens = staticmethod(_noop_blacklist)
+    orig = usvc_mod.AuthService.revoke_all_user_sessions
+    usvc_mod.AuthService.revoke_all_user_sessions = staticmethod(_noop_blacklist)
     try:
         user = await svc.update_user(
             sa.id, UserUpdate(password="YamlReset@123x"), allow_super_admin_reset=True
         )
         assert user is not None
     finally:
-        usvc_mod.AuthService.blacklist_all_user_tokens = orig
+        usvc_mod.AuthService.revoke_all_user_sessions = orig
 
 
 @pytest.mark.asyncio
@@ -124,7 +124,7 @@ async def test_normal_admin_still_manageable(seeded_db, monkeypatch):
         return None
 
     monkeypatch.setattr(
-        "novamind.features.user.services.user_service.AuthService.blacklist_all_user_tokens",
+        "novamind.features.user.services.user_service.AuthService.revoke_all_user_sessions",
         _noop_blacklist,
     )
     db = seeded_db

@@ -20,12 +20,6 @@ from novamind.shared.ai_models.base_model import (
 from novamind.shared.ai_models.errors import translate_provider_error
 from novamind.shared.ai_models.llm.quirks import LLMQuirks
 from novamind.shared.logging import get_logger
-from tenacity import (
-    retry,
-    retry_if_exception_type,
-    stop_after_attempt,
-    wait_exponential,
-)
 
 logger = get_logger(__name__)
 
@@ -300,6 +294,10 @@ class AnthropicLLM(BaseLLM):
         省略可能触发服务端自适应思考，属服务端行为，客户端不猜测）；True 与
         档位=enabled + 预算映射：True→1/2（既有行为保持）、low→1/4、
         medium→1/2、high→3/4，下限 1024；未知档位降级为中档预算并打 debug。
+
+        Anthropic 硬约束 budget_tokens ≥ 1024 且 < max_tokens：max_tokens ≤ 1024
+        时两约束不可能同时成立，此时省略 thinking（失败方向安全——能力缺失
+        优于违约 400）。
         """
         value = thinking if thinking is not None else (True if enable_thinking else None)
         if not value:
@@ -310,6 +308,15 @@ class AnthropicLLM(BaseLLM):
                 "thinking 档位不受支持，降级为中档预算",
                 model=self.model, value=value,
             )
+        # M-15：max_tokens ≤ 1024 时 budget_tokens ≥ 1024 与 < max_tokens 两约束
+        # 不可能同时成立——省略 thinking 字段（能力缺失方向安全）优于违约 400
+        if max_tokens <= 1024:
+            logger.debug(
+                "max_tokens 不足以容纳 thinking 最小预算（1024），本次请求省略 thinking",
+                model=self.model,
+                max_tokens=max_tokens,
+            )
+            return None
         return {"type": "enabled", "budget_tokens": max(1024, int(max_tokens * ratio))}
 
     @staticmethod
@@ -331,13 +338,6 @@ class AnthropicLLM(BaseLLM):
             if name:
                 return {"type": "tool", "name": name}
         return None
-
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type((ConnectionError, TimeoutError, OSError)),
-        reraise=True,
-    )
     async def generate_text(
         self,
         prompt: str | list,
@@ -353,7 +353,7 @@ class AnthropicLLM(BaseLLM):
         seed: int | None = None,
     ) -> str:
         """
-        生成文本（带重试和并发控制）
+        生成文本（带并发控制；重试由 anthropic SDK 按 max_retries 负责）
 
         Args:
             prompt: 提示词（字符串或消息列表）
@@ -373,6 +373,9 @@ class AnthropicLLM(BaseLLM):
 
         Returns:
             生成的文本
+=======
+        生成文本（带并发控制；重试由 anthropic SDK 按 max_retries 负责）
+>>>>>>> feat/audit-fixes-integration
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
@@ -398,7 +401,11 @@ class AnthropicLLM(BaseLLM):
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 
-            response = await self.client.messages.create(**kwargs)
+            try:
+                response = await self.client.messages.create(**kwargs)
+            except Exception as e:
+                logger.warning("Anthropic 文本生成请求失败", model=self.model, error=str(e)[:200])
+                raise translate_provider_error(e, model=self.model) from e
 
             # 记录 Token 用量
             if response.usage:
@@ -469,9 +476,14 @@ class AnthropicLLM(BaseLLM):
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 
-            async with self.client.messages.stream(**kwargs) as stream:
-                async for text in stream.text_stream:
-                    yield text
+            # async generator 整块包裹安全：except Exception 不吞 GeneratorExit（BaseException）
+            try:
+                async with self.client.messages.stream(**kwargs) as stream:
+                    async for text in stream.text_stream:
+                        yield text
+            except Exception as e:
+                logger.warning("Anthropic 流式文本请求失败", model=self.model, error=str(e)[:200])
+                raise translate_provider_error(e, model=self.model) from e
 
     async def generate_with_tools(
         self,
@@ -571,6 +583,109 @@ class AnthropicLLM(BaseLLM):
                 reasoning="".join(reasoning_parts) or None,
             )
 
+    # ==================== 流式工具调用：事件分派表（S-02 压平） ====================
+    #
+    # 每个 etype 一个 handler 方法：共享状态经 state dict 传递，返回 0/1 个
+    # 产出事件（产出收敛到消费循环一处 yield）。新增事件类型 = 定义一个
+    # handler 方法并在 _TOOL_STREAM_HANDLERS 注册一行。
+
+    def _on_tool_stream_message_start(self, event, state) -> ToolStreamEvent | None:
+        """message_start：usage 初始化（无产出）。"""
+        state["usage"] = self._normalize_usage(
+            getattr(event.message, "usage", None)
+        )
+        return None
+
+    def _on_tool_stream_block_start(self, event, state) -> ToolStreamEvent | None:
+        """content_block_start：tool_use 块登记 active_tools → tool_call_start。"""
+        block = event.content_block
+        if getattr(block, "type", None) != "tool_use":
+            return None
+        state["active_tools"][event.index] = {
+            "id": block.id,
+            "name": block.name,
+            "arguments": "",
+        }
+        return ToolStreamEvent(
+            type="tool_call_start",
+            tool_call_id=block.id,
+            tool_name=block.name,
+        )
+
+    def _on_tool_stream_block_delta(self, event, state) -> ToolStreamEvent | None:
+        """content_block_delta：text/thinking 直映射，json 增量累积 → tool_call_args。"""
+        delta = event.delta
+        delta_type = getattr(delta, "type", None)
+        if delta_type == "text_delta":
+            return ToolStreamEvent(type="content", content=delta.text)
+        if delta_type == "thinking_delta":
+            return ToolStreamEvent(type="reasoning", content=delta.thinking)
+        if delta_type == "input_json_delta":
+            tc = state["active_tools"].get(event.index)
+            if tc is None:
+                return None
+            tc["arguments"] += delta.partial_json
+            return ToolStreamEvent(
+                type="tool_call_args",
+                tool_call_id=tc["id"],
+                tool_arguments_delta=delta.partial_json,
+            )
+        return None
+
+    def _on_tool_stream_block_stop(self, event, state) -> ToolStreamEvent | None:
+        """content_block_stop：active_tools 出账 → tool_call_end（携带全量参数）。"""
+        tc = state["active_tools"].pop(event.index, None)
+        if tc is None:
+            return None
+        return ToolStreamEvent(
+            type="tool_call_end",
+            tool_call_id=tc["id"],
+            tool_name=tc["name"],
+            tool_arguments_delta=tc["arguments"],
+        )
+
+    def _on_tool_stream_message_delta(self, event, state) -> ToolStreamEvent | None:
+        """message_delta：usage 合并 + stop_reason=tool_use 裁决（无产出）。"""
+        delta_usage = self._normalize_usage(event.usage)
+        if delta_usage:
+            usage_data = state["usage"]
+            state["usage"] = {
+                **(usage_data or {}),
+                "completion_tokens": delta_usage["completion_tokens"],
+                "total_tokens": (
+                    (usage_data or {}).get("prompt_tokens", 0)
+                    + delta_usage["completion_tokens"]
+                ),
+                "cache_read_tokens": delta_usage.get("cache_read_tokens", 0),
+                "cache_write_tokens": delta_usage.get("cache_write_tokens", 0),
+            }
+        if event.delta.stop_reason == "tool_use":
+            state["finish_reason"] = "tool_calls"
+        return None
+
+    _TOOL_STREAM_HANDLERS = {
+        "message_start": _on_tool_stream_message_start,
+        "content_block_start": _on_tool_stream_block_start,
+        "content_block_delta": _on_tool_stream_block_delta,
+        "content_block_stop": _on_tool_stream_block_stop,
+        "message_delta": _on_tool_stream_message_delta,
+    }
+
+    async def _iter_tool_stream_events(
+        self, kwargs: dict, state: dict
+    ) -> AsyncGenerator[ToolStreamEvent, None]:
+        """开流消费 SDK 事件并按分派表转换；SDK 异常就地翻译（H-06 语义保持）。"""
+        try:
+            async with self.client.messages.stream(**kwargs) as stream:
+                async for event in stream:
+                    handler = self._TOOL_STREAM_HANDLERS.get(event.type)
+                    out = handler(self, event, state) if handler else None
+                    if out is not None:
+                        yield out
+        except Exception as e:
+            logger.warning("Anthropic 工具流式请求失败", model=self.model, error=str(e)[:200])
+            raise translate_provider_error(e, model=self.model) from e
+
     async def generate_with_tools_stream(
         self,
         prompt: str | list,
@@ -616,77 +731,12 @@ class AnthropicLLM(BaseLLM):
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 
-            active_tools: dict[int, dict] = {}
-            usage_data: dict[str, int] | None = None
-            finish_reason = "stop"
-
-            try:
-                async with self.client.messages.stream(**kwargs) as stream:
-                    async for event in stream:
-                        etype = event.type
-                        if etype == "message_start":
-                            usage_data = self._normalize_usage(
-                                getattr(event.message, "usage", None)
-                            )
-                        elif etype == "content_block_start":
-                            block = event.content_block
-                            if getattr(block, "type", None) == "tool_use":
-                                active_tools[event.index] = {
-                                    "id": block.id,
-                                    "name": block.name,
-                                    "arguments": "",
-                                }
-                                yield ToolStreamEvent(
-                                    type="tool_call_start",
-                                    tool_call_id=block.id,
-                                    tool_name=block.name,
-                                )
-                        elif etype == "content_block_delta":
-                            delta = event.delta
-                            delta_type = getattr(delta, "type", None)
-                            if delta_type == "text_delta":
-                                yield ToolStreamEvent(type="content", content=delta.text)
-                            elif delta_type == "thinking_delta":
-                                yield ToolStreamEvent(type="reasoning", content=delta.thinking)
-                            elif delta_type == "input_json_delta":
-                                tc = active_tools.get(event.index)
-                                if tc is not None:
-                                    tc["arguments"] += delta.partial_json
-                                    yield ToolStreamEvent(
-                                        type="tool_call_args",
-                                        tool_call_id=tc["id"],
-                                        tool_arguments_delta=delta.partial_json,
-                                    )
-                        elif etype == "content_block_stop":
-                            tc = active_tools.pop(event.index, None)
-                            if tc is not None:
-                                yield ToolStreamEvent(
-                                    type="tool_call_end",
-                                    tool_call_id=tc["id"],
-                                    tool_name=tc["name"],
-                                    tool_arguments_delta=tc["arguments"],
-                                )
-                        elif etype == "message_delta":
-                            delta_usage = self._normalize_usage(event.usage)
-                            if delta_usage:
-                                usage_data = {
-                                    **(usage_data or {}),
-                                    "completion_tokens": delta_usage["completion_tokens"],
-                                    "total_tokens": (
-                                        (usage_data or {}).get("prompt_tokens", 0)
-                                        + delta_usage["completion_tokens"]
-                                    ),
-                                    "cache_read_tokens": delta_usage.get("cache_read_tokens", 0),
-                                    "cache_write_tokens": delta_usage.get("cache_write_tokens", 0),
-                                }
-                            if event.delta.stop_reason == "tool_use":
-                                finish_reason = "tool_calls"
-            except Exception as e:
-                logger.warning("Anthropic 工具流式请求失败", model=self.model, error=str(e)[:200])
-                raise translate_provider_error(e, model=self.model) from e
+            state = {"active_tools": {}, "usage": None, "finish_reason": "stop"}
+            async for out in self._iter_tool_stream_events(kwargs, state):
+                yield out
 
             yield ToolStreamEvent(
-                type="done", usage=usage_data, finish_reason=finish_reason,
+                type="done", usage=state["usage"], finish_reason=state["finish_reason"],
             )
 
     async def generate_text_structured(
@@ -798,7 +848,10 @@ class AnthropicLLM(BaseLLM):
                     # 时截断语义（max_tokens→length）会在下游被兜底成 stop
                     final_message = getattr(stream, "get_final_message", None)
                     if final_message is not None:
-                        stop_reason = getattr(final_message(), "stop_reason", None)
+                        # get_final_message 是协程函数（anthropic SDK），漏 await
+                        # 只拿到协程对象 → stop_reason 恒 None，截断语义丢失
+                        final = await final_message()
+                        stop_reason = getattr(final, "stop_reason", None)
                     else:
                         stop_reason = None
                     yield StreamChunk(

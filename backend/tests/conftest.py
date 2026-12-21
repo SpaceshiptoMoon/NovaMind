@@ -27,6 +27,19 @@ from novamind.core.database.base import Base
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
+@pytest.fixture(autouse=True)
+def _strong_security_keys(monkeypatch):
+    """测试环境统一注入强随机 SECRET_KEY/ENCRYPTION_KEY（M-05 启动阻断的测试配套）。
+
+    M-05 落地后 create_app() 对空/占位密钥拒绝启动；测试不依赖开发者本机
+    .env 是否存在，每个测试独立注入随机密钥，既不互相污染也不落盘。
+    """
+    import secrets
+
+    monkeypatch.setenv("SECRET_KEY", secrets.token_urlsafe(48))
+    monkeypatch.setenv("ENCRYPTION_KEY", secrets.token_hex(32))
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _register_prompt_templates() -> None:
     """注册全部 feature 提示词模板，供绕过 lifespan 的单元测试使用。

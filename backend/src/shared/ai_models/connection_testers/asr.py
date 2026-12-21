@@ -1,6 +1,7 @@
 """ASR 连通测试器（local / openai / dashscope 三协议）。
 
-local 只验模型目录与文件完整性及可加载性，不实际推理；openai 发 0.1s 静音 WAV，2xx/4xx 均视为服务可达（401/403/5xx 报错）。
+local 只验模型目录与文件完整性及可加载性，不实际推理；openai 发 0.1s 静音 WAV，
+仅 2xx 与 400 视为服务可达（400 是静音探测的已知副作用；401/403/404/429/5xx 报错）。
 """
 from __future__ import annotations
 
@@ -138,27 +139,43 @@ class ASRConnectionTester:
                 raise ValueError("ASR API Key 无效（401）")
             if resp.status_code == 403:
                 raise ValueError("ASR API Key 无权限（403）")
+            if resp.status_code == 404:
+                # 模型名/路径错在探针期就该拦下：ASR 保存时不验证，探针是唯一
+                # 闸门，放行会拖到音视频解析才暴露（audit L-13）。
+                raise ValueError("ASR 模型或接口路径不存在（404），请检查模型名拼写与 Base URL")
+            if resp.status_code == 429:
+                raise ValueError("ASR 服务触发限流（429），请稍后重试")
             if resp.status_code >= 500:
                 raise ValueError(f"ASR 服务端错误（{resp.status_code}）")
-            # 2xx 或 4xx（模型不存在等）均视为连接可达
+            # 仅 2xx 与 400 视为可达：400 是静音探测的已知副作用（部分服务商
+            # 对静音样本回 400），配置可用性其余维度已由上述分支覆盖
 
     async def _test_dashscope(self, *, model: str, api_key: str, base_url: str | None) -> None:
         """测试 ASR 连接（DashScope Paraformer；协议胶水走 shared/ai_models/asr 唯一实现）"""
         from novamind.shared.ai_models.asr import (
             await_transcription_async,
-            configure_dashscope,
             submit_transcription,
         )
 
-        configure_dashscope(api_key, base_url)
+        # 空 key 显式报错：凭据逐调用透传后没有"沿用残留全局"的隐式回退，
+        # 无 key 的探测必然失败，早失败并给出可操作指引（audit H-05）。
+        if not api_key:
+            raise ValueError("DashScope 协议需要 API Key，请在配置中填写后重试")
 
         # 提交官方示例音频 → 轮询到完成（验证真实可用性，而非仅提交成功）。
         # 轮询走 async 包装：SDK wait 是同步 sleep 循环，直接调用会冻结 API 服务
         # 事件循环导致全部请求无响应（2026-09 链路审计 P0）。
+        # 凭据/端点逐调用透传，不写 dashscope 进程级全局（audit H-05）。
         task_response = submit_transcription(
             model=model,
             file_urls=[DASHSCOPE_ASR_SAMPLE_URL],
             language_hints=["zh", "en"],
+            api_key=api_key,
+            base_url=base_url,
         )
-        await await_transcription_async(task_response.output.task_id)
+        await await_transcription_async(
+            task_response.output.task_id,
+            api_key=api_key,
+            base_url=base_url,
+        )
         # 转写成功 = 连接可达

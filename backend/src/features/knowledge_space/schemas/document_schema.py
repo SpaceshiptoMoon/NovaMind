@@ -436,3 +436,15 @@ class DocumentLifecycleActionResponse(BaseModel):
 
     document_id: int = Field(..., description="文档 ID")
     lifecycle_status: str = Field(..., description="动作后的生命周期状态")
+
+
+class PlaybackTicketResponse(BaseModel):
+    """视频播放票据（H-03：短期作用域收窄凭证，替代 access token 拼进媒体 URL）"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    ticket: str = Field(
+        ...,
+        description="播放票据；TTL 内可复用（<video> 拖动进度条会发多次 Range 子请求）",
+    )
+    expires_in: int = Field(..., description="票据有效期（秒）")

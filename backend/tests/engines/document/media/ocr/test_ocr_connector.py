@@ -49,6 +49,7 @@ class TestResolveRoute:
         assert route.protocol == "dashscope"
         assert route.ocr_task == "multi_lan"
         assert route.render_dpi == 300
+        assert route.max_page_pixels == CONFIG.max_page_pixels, "像素预算应随路由透传"
 
     def test_image_routes_multi_lan(self):
         connector = OcrConnector(CONFIG)
@@ -123,9 +124,9 @@ class TestRecognizeDispatch:
     async def test_pdf_multi_lan_merges_pages_single_page_failure_tolerated(self, monkeypatch):
         fake_pages = [(b"png0", 0), (b"png1", 1)]
 
-        def fake_render(content, dpi):
+        def fake_render(content, dpi, max_page_pixels=None):
             assert dpi == 300
-            return fake_pages
+            yield from fake_pages
 
         calls: list[int] = []
 
@@ -137,7 +138,7 @@ class TestRecognizeDispatch:
             return _result(text=f"第{image_bytes.decode()}文本")
 
         monkeypatch.setattr(
-            "novamind.engines.document.media.ocr.qwen.render_pdf_page_images", fake_render
+            "novamind.engines.document.media.ocr.qwen.iter_render_pdf_page_images", fake_render
         )
         monkeypatch.setattr(
             "novamind.engines.document.media.ocr.qwen.recognize_image_with_qwen_ocr",
@@ -153,8 +154,8 @@ class TestRecognizeDispatch:
     @pytest.mark.asyncio
     async def test_pdf_multi_lan_all_pages_fail_raises(self, monkeypatch):
         monkeypatch.setattr(
-            "novamind.engines.document.media.ocr.qwen.render_pdf_page_images",
-            lambda content, dpi: [(b"png0", 0)],
+            "novamind.engines.document.media.ocr.qwen.iter_render_pdf_page_images",
+            lambda content, dpi, max_page_pixels=None: iter([(b"png0", 0)]),
         )
 
         async def fake_recognize(**kw):

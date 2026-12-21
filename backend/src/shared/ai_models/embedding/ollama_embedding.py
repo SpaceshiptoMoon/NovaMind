@@ -6,13 +6,12 @@ Ollama 原生 Embedding 客户端
 
 
 import httpx
-from novamind.shared.ai_models.base_model import BaseEmbedding
+from novamind.shared.ai_models.base_model import BaseEmbedding, InstanceRetryStop
 from novamind.shared.ai_models.constants import OLLAMA_DEFAULT_BASE_URL
 from novamind.shared.logging import get_logger
 from tenacity import (
     retry,
     retry_if_exception_type,
-    stop_after_attempt,
     wait_exponential,
 )
 
@@ -36,6 +35,7 @@ class OllamaEmbedding(BaseEmbedding):
         timeout: int = 60,
         max_retries: int = 3,
         max_concurrent: int = 5,
+        batch_size: int = 20,
         **kwargs,
     ):
         """
@@ -49,6 +49,7 @@ class OllamaEmbedding(BaseEmbedding):
             timeout: API 调用超时（秒）
             max_retries: 最大重试次数
             max_concurrent: 最大并发数
+            batch_size: 批处理大小（与 openai 线同语义：方法传 None 时回退此值）
         """
         super().__init__(
             api_key=api_key,
@@ -59,6 +60,7 @@ class OllamaEmbedding(BaseEmbedding):
             max_retries=max_retries,
             max_concurrent=max_concurrent,
         )
+        self.batch_size = batch_size
         self._http_client: httpx.AsyncClient | None = None
 
     async def _get_http_client(self) -> httpx.AsyncClient:
@@ -87,7 +89,7 @@ class OllamaEmbedding(BaseEmbedding):
                 )
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=InstanceRetryStop(),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type((httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError, OSError)),
         reraise=True,
@@ -118,6 +120,14 @@ class OllamaEmbedding(BaseEmbedding):
             # Ollama 响应格式: {"embeddings": [[...], [...], ...]}
             embeddings = result.get("embeddings", [])
 
+            # /api/embed 按输入列表逐条返回：数量漂移说明服务端 schema 异常，
+            # 静默吞掉会让整篇文档分块缺向量入库且无告警（audit L-14）。
+            if len(embeddings) != len(texts):
+                raise ValueError(
+                    f"Ollama Embedding 返回数量与输入不符: "
+                    f"输入 {len(texts)} 条, 返回 {len(embeddings)} 条"
+                )
+
             for emb in embeddings:
                 self._validate_dimension(emb)
 
@@ -144,26 +154,32 @@ class OllamaEmbedding(BaseEmbedding):
         return embeddings[0]
 
     async def generate_embeddings_batch(
-        self, texts: list[str], batch_size: int = 20
+        self, texts: list[str], batch_size: int | None = None
     ) -> list[list[float]]:
         """
         批量生成文本的嵌入向量
 
-        Ollama 原生支持列表输入，按 batch_size 分批调用。
+        Ollama 原生支持列表输入，按 batch_size 分批调用。batch_size 为 None
+        时使用构造器配置的 self.batch_size（与 openai 线签名语义一致，
+        履行基类抽象方法契约，显式传 None 不再 TypeError）。
 
         Args:
             texts: 输入文本列表
-            batch_size: 批次大小
+            batch_size: 批次大小；None 用构造器配置的批次大小
 
         Returns:
             嵌入向量列表
+
+        Raises:
+            ValueError: 服务端返回向量数量与输入条数不符（含空返回）。
         """
         if not texts:
             return []
 
+        effective_batch_size = batch_size or self.batch_size
         all_embeddings = []
-        for i in range(0, len(texts), batch_size):
-            batch = texts[i : i + batch_size]
+        for i in range(0, len(texts), effective_batch_size):
+            batch = texts[i : i + effective_batch_size]
             embeddings = await self._embed(batch)
             all_embeddings.extend(embeddings)
 
