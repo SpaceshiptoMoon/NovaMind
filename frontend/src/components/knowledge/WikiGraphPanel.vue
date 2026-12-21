@@ -459,7 +459,9 @@ let panning = false
 let downX = 0
 let downY = 0
 let clickSlug: string | null = null
-let clickTimer: number | null = null
+// ReturnType 而非写死 number：裸 setTimeout 在 DOM 工程返回 number、
+// 在 vitest 工程（types 含 node）返回 Timeout，写死会在后者编译失败
+let clickTimer: ReturnType<typeof setTimeout> | null = null
 let needsDraw = true
 let rafId = 0
 
