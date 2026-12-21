@@ -16,7 +16,10 @@ class ModelProviderError(Exception):
     """模型服务商返回错误的统一异常。
 
     Attributes:
-        message: 面向用户的中文说明（含厂商原文摘要）。
+        message: 面向用户的中文说明（含厂商原文摘要，供连接测试/任务失败
+            详情等内部消费方定位）。
+        human_message: 面向外部调用方的裁剪文案（不含上游端点/trace_id 等
+            内部细节）；直构实例未提供时回退 message。
         status_code: 服务商 HTTP 状态码；无法判定时为 None。
         model: 关联的模型名，可为 None。
     """
@@ -26,6 +29,7 @@ class ModelProviderError(Exception):
         message: str,
         status_code: int | None = None,
         model: str | None = None,
+        human_message: str | None = None,
     ):
         """初始化统一异常。
 
@@ -33,9 +37,12 @@ class ModelProviderError(Exception):
             message: 面向用户的中文说明。
             status_code: 服务商 HTTP 状态码。
             model: 关联的模型名。
+            human_message: 对外裁剪文案；None 时回退 message（审计 L-08：
+                上游错误原文只进日志与内部消费方，不出对外网关）。
         """
         super().__init__(message)
         self.message = message
+        self.human_message = message if human_message is None else human_message
         self.status_code = status_code
         self.model = model
 
@@ -183,11 +190,17 @@ def translate_provider_error(exc: BaseException, model: str | None = None) -> Mo
     message = f"{human}。服务商返回：{raw_detail}" if raw_detail else human
 
     if status_code == 429:
-        return ModelRateLimitError(message, status_code=429, model=model)
+        # 子类构造器不带 human_message 形参——构造后补属性（L-08 复核修正）：
+        # 对外只给固定中文文案，原文（可能含端点/trace_id）留在 message 与日志
+        err = ModelRateLimitError(message, status_code=429, model=model)
+        err.human_message = _STATUS_MESSAGES[429]
+        return err
     if _is_quota_error(status_code, raw_detail):
         # 额度类错误给短文案 + 行动指引，不再拼「请求参数」类误导前缀
         quota_message = "模型额度不可用（欠费或免费额度耗尽），请充值或在服务商控制台调整"
         if raw_detail:
             quota_message += f"。服务商返回：{raw_detail}"
-        return ModelQuotaError(quota_message, status_code=status_code, model=model)
-    return ModelProviderError(message, status_code=status_code, model=model)
+        err = ModelQuotaError(quota_message, status_code=status_code, model=model)
+        err.human_message = "模型额度不可用（欠费或免费额度耗尽），请充值或在服务商控制台调整"
+        return err
+    return ModelProviderError(message, status_code=status_code, model=model, human_message=human)

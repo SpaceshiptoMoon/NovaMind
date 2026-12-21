@@ -37,6 +37,10 @@ def provider_error_to_openai(exc: ModelProviderError) -> tuple[int, dict]:
     映射依据官方语义：429→rate_limit_error（SDK 自动退避重试）、
     额度类→insufficient_quota（OpenAI 同款 code）、5xx→api_error、
     其余 4xx→invalid_request_error。
+
+    信封 message 取 ``human_message``（对外裁剪文案，不含上游端点/
+    trace_id 等内部细节；审计 L-08）——含原文的完整 ``message`` 留给
+    内部日志与连接测试等内部消费方。
     """
     status = exc.status_code
     if isinstance(exc, ModelRateLimitError):
@@ -54,7 +58,7 @@ def provider_error_to_openai(exc: ModelProviderError) -> tuple[int, dict]:
             status = 502
     return status, {
         "error": {
-            "message": exc.message,
+            "message": exc.human_message,
             "type": err_type,
             "param": None,
             "code": code,
@@ -419,6 +423,11 @@ class OpenAiGatewayService:
                         # 上游显式 finish_reason（如 Anthropic length 截断）优先于 stop 兜底
                         finish_reason = chunk.finish_reason
         except ModelProviderError as e:
+            # 对外信封只带 human_message（L-08）；上游原文（含端点/trace_id
+            # 等内部细节）进日志供排障，不直出外部调用方
+            logger.warning(
+                "网关流式上游模型调用失败", model=model, error=str(e),
+            )
             _, body = provider_error_to_openai(e)
             yield self._sse(body)
             yield "data: [DONE]\n\n"
