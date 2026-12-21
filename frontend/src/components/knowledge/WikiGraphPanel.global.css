@@ -1,0 +1,4 @@
+
+/* 中心下拉的 teleported popper 挂在 body 下，scoped 样式够不到，须用全局块。
+   EP 默认 .el-select-dropdown__wrap 固定 max-height:274px，矮视口（如 F12 停靠后）
+   flip 四个候选位置都放不下时会选「溢出最小」处顶出屏幕；改视口扣减让弹层始终放得下 */

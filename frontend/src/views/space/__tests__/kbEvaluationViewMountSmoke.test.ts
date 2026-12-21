@@ -101,6 +101,15 @@ async function mountEvaluation() {
 }
 
 describe('KbEvaluationView mount-smoke', () => {
+  it('scoped 样式语义在位：根元素携带 data-v 编译属性', async () => {
+    const wrapper = await mountEvaluation()
+
+    const rootAttrs = wrapper.find('.kb-evaluation-view').attributes()
+    expect(Object.keys(rootAttrs).some((k) => k.startsWith('data-v-'))).toBe(true)
+
+    wrapper.unmount()
+  })
+
   it('挂载不抛错，评估范围条与双页签骨架在位', async () => {
     const wrapper = await mountEvaluation()
 

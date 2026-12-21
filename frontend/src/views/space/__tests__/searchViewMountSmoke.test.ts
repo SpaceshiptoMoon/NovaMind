@@ -99,6 +99,15 @@ async function mountSearch() {
 }
 
 describe('SearchView mount-smoke', () => {
+  it('scoped 样式语义在位：根元素携带 data-v 编译属性', async () => {
+    const wrapper = await mountSearch()
+
+    const rootAttrs = wrapper.find('.search-view').attributes()
+    expect(Object.keys(rootAttrs).some((k) => k.startsWith('data-v-'))).toBe(true)
+
+    wrapper.unmount()
+  })
+
   it('挂载不抛错，未检索时 hero 空态主区在位', async () => {
     const wrapper = await mountSearch()
 

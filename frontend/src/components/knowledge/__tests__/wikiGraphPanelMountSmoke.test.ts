@@ -62,6 +62,18 @@ async function mountPanel(props = { spaceId: 1, kbId: 2 }) {
 }
 
 describe('WikiGraphPanel mount-smoke', () => {
+  it('scoped 样式语义在位：根元素携带 data-v 编译属性', async () => {
+    wikiApiMocks.getGraph.mockResolvedValue({ nodes: [], edges: [] })
+    wikiApiMocks.listPages.mockResolvedValue({ pages: [] })
+
+    const wrapper = await mountPanel()
+
+    const rootAttrs = wrapper.find('.wiki-graph-panel').attributes()
+    expect(Object.keys(rootAttrs).some((k) => k.startsWith('data-v-'))).toBe(true)
+
+    wrapper.unmount()
+  })
+
   it('挂载不抛错，画布骨架在位，图数据加载后图例与搜索框出现', async () => {
     wikiApiMocks.getGraph.mockResolvedValue({ nodes: GRAPH_NODES, edges: [] })
     wikiApiMocks.listPages.mockResolvedValue({ pages: [] })
