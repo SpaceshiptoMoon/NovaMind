@@ -60,6 +60,13 @@ jobs:
           fi
           exit $code
 
+      - name: Dependency audit (pip-audit)
+        working-directory: backend
+        continue-on-error: true   # 长尾清零前观察模式；每批升级翻正为阻断
+        run: |
+          uv export --frozen --no-emit-project --format requirements-txt -o /tmp/reqs.txt
+          uvx pip-audit --strict --progress-spinner off -r /tmp/reqs.txt
+
   frontend-quality:
     name: Frontend Quality
     runs-on: ubuntu-latest
