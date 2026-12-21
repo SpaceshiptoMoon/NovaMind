@@ -368,6 +368,8 @@ async def execute_document_pipeline(
 
     if parse_snapshot_payload is not None:
         # ===== 快照命中：复用解析产物，跳过解析/图片上传 =====
+        # 写入侧 build_parse_snapshot_payload 保证 parse_metadata 恒为 dict（or {}），
+        # 此处 or {} 兜底后即定型，下游读取点无需再 isinstance 守卫。
         resume_meta = parse_snapshot_payload.get("parse_metadata") or {}
         resume_prechunked = [
             (str(text), dict(meta or {}))
@@ -426,15 +428,13 @@ async def execute_document_pipeline(
             resume_prechunked = None
             resume_chunks = []
             # 重切后 per-chunk 元数据失效，置空防张冠李戴（与批 H 的 rechunk 防错位一致）
-            resume_meta = {k: v for k, v in (resume_meta if isinstance(resume_meta, dict) else {}).items()
-                           if k != "chunk_structure"}
+            resume_meta = {k: v for k, v in resume_meta.items() if k != "chunk_structure"}
 
         await begin_step(session, task, "parsed")
         await finish_step_committed(session, task, "parsed", metrics={
                     "char_count": len(full_text),
                     "chunk_count": len(resume_chunks),
-                    "parse_strategy": (resume_meta.get("strategy") if isinstance(resume_meta, dict) else None)
-                    or "resumed",
+                    "parse_strategy": resume_meta.get("strategy") or "resumed",
                     "file_type": document.file_type,
                     "resumed": True,
                     **({"split_config_drifted": True} if split_config_drifted else {}),
@@ -464,26 +464,24 @@ async def execute_document_pipeline(
             # drifted 时 prechunked_items=None + full_text 兜底 → tail 走重切分支
             prechunked_items=resume_prechunked,
             full_text=full_text if resume_prechunked is None else "",
-            parse_metadata=resume_meta if isinstance(resume_meta, dict) else {},
+            parse_metadata=resume_meta,
             parse_fingerprint=parse_fingerprint,
             frame_paths=resumed_frame_paths or None,
             time_alignment=restore_time_alignment(resumed_time_alignment),
             user_id=document.uploader_id,
         ))
-        parse_summary = extract_parse_metadata_summary(resume_meta if isinstance(resume_meta, dict) else {})
+        parse_summary = extract_parse_metadata_summary(resume_meta)
         # parse_duration_ms 口径 = 本次续跑尾段耗时（started_at 仍是原任务起点，
         # 快照命中的解析阶段被跳过，差额即尾段实际开销），与正常路径的全程口径不同源。
         parse_duration_ms = (
             int((now_china() - task.started_at).total_seconds() * 1000) if task.started_at else None
         )
-        _resume_reading_orders = (
-            resume_meta.get("reading_order") if isinstance(resume_meta, dict) else None
-        )
+        _resume_reading_orders = resume_meta.get("reading_order")
         task.mark_completed(
             result=_build_completion_result(
                 chunk_count=_resume_tail_result["chunk_count"],
                 total_tokens=sum(len(c.split()) for c in resume_chunks),
-                parse_strategy=(resume_meta.get("strategy") if isinstance(resume_meta, dict) else None) or "",
+                parse_strategy=resume_meta.get("strategy") or "",
                 splitting_config=splitting_config,
                 parse_summary=parse_summary,
                 reading_order_count=(
