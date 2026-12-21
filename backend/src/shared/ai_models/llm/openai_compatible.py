@@ -305,7 +305,18 @@ class OpenAICompatibleLLM(BaseLLM):
                     )
                     kwargs["extra_body"]["enable_thinking"] = forced
                     self._apply_thinking_budget(kwargs["extra_body"], max_tokens)
-                    response = await self.client.chat.completions.create(**kwargs)
+                    try:
+                        response = await self.client.chat.completions.create(**kwargs)
+                    except Exception as e2:
+                        # 重试支路与 else 主路径同收口：不翻译会让业务侧拿到英文
+                        # SDK 原文，且文档 worker 的额度归类被旁路（首败终判）
+                        logger.warning(
+                            "强制 thinking 自适应重试失败",
+                            model=self.model,
+                            error_type=type(e2).__name__,
+                            error=str(e2)[:200],
+                        )
+                        raise translate_provider_error(e2, model=self.model) from e2
                 elif is_stream_only_error(str(e)):
                     logger.warning(
                         "模型仅支持流式调用（未声明 stream_only），流式聚合重试",

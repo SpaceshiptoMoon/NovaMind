@@ -6,14 +6,14 @@ from novamind.shared.ai_models.asr.dashscope_client import (
     DashScopeTranscriptionError,
     await_transcription,
     await_transcription_async,
-    configure_dashscope,
     extract_segments,
+    resolve_dashscope_base_address,
     submit_transcription,
 )
 
 __all__ = [
     "DashScopeTranscriptionError",
-    "configure_dashscope",
+    "resolve_dashscope_base_address",
     "submit_transcription",
     "await_transcription",
     "await_transcription_async",

@@ -90,7 +90,7 @@ def test_async_wrapper_runs_polling_off_event_loop(monkeypatch):
 
     poll_thread_ids: list[int] = []
 
-    def fake_sync_wait(task_id: str) -> dict:
+    def fake_sync_wait(task_id: str, **kwargs) -> dict:
         poll_thread_ids.append(threading.get_ident())
         return {"task_status": "SUCCEEDED", "results": []}
 
@@ -128,7 +128,7 @@ def test_async_wrapper_translates_timeout_to_business_error(monkeypatch):
     """
     import time
 
-    def hanging_wait(task_id: str) -> dict:
+    def hanging_wait(task_id: str, **kwargs) -> dict:
         time.sleep(30)  # 远超测试超时
         return {}
 

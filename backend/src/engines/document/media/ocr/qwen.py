@@ -268,7 +268,7 @@ async def recognize_image_with_qwen_ocr(
         OcrRequestError: SDK 调用失败或响应非成功状态。
     """
     from novamind.engines.document.media.vlm import build_image_data_url
-    from novamind.shared.ai_models.asr.dashscope_client import configure_dashscope
+    from novamind.shared.ai_models.asr.dashscope_client import resolve_dashscope_base_address
 
     def _call() -> str:
         from dashscope import MultiModalConversation
@@ -278,16 +278,12 @@ async def recognize_image_with_qwen_ocr(
                 "OCR multi_lan 配置缺失：model/api_key 必须由宿主透传（OcrEngineConfig），当前为空"
             )
 
-        # api_key 恒 per-call 传递；base url 仅在偏离 SDK 默认（私有化部署）时
-        # 写全局——标准百炼场景与 ASR 并发的全局互踩窗口由此根除（批次 6.3）
-        if config.dashscope_base_url and config.dashscope_base_url.rstrip("/") != "https://dashscope.aliyuncs.com/api/v1":
-            configure_dashscope(config.api_key, config.dashscope_base_url)
-            logger.warning(
-                "OCR 使用非默认 DashScope 地址（私有化部署），base url 为进程级全局，"
-                "与 ASR Paraformer 并发时存在互踩窗口"
-            )
+        # api_key 与 base_address 均 per-call 透传，不写进程级全局——此前仅非默认
+        # 地址时写全局，与 ASR Paraformer 并发仍存互踩窗口，H-05 一并根除；
+        # base_address=None 时 SDK 回落官方默认端点（标准百炼场景）。
         response = MultiModalConversation.call(
             api_key=config.api_key or None,
+            base_address=resolve_dashscope_base_address(config.dashscope_base_url),
             model=config.model,
             messages=[{
                 "role": "user",

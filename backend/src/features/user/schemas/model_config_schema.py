@@ -35,6 +35,16 @@ _DECLARED_ENUM_KEYS: dict[str, frozenset[str]] = {
     "auth_type": frozenset({"api_key", "bearer"}),
 }
 
+# 数值型扩展配置键 → (下界, 上界) 闭区间。bool/非整数/越界一律显式报错：
+# "timeout": null 会直达 httpx 变无限超时（None 不触发 .get 默认值），
+# "max_concurrent": 0 会构造出 asyncio.Semaphore(0) 永久挂起（audit M-11）。
+# max_retries=0 合法（表示禁用重试），故下界含 0；超时上界 1 小时已是极宽松上界。
+_EXTRA_CONFIG_RANGES: dict[str, tuple[int, int]] = {
+    "timeout": (1, 3600),
+    "max_retries": (0, 10),
+    "max_concurrent": (1, 100),
+}
+
 
 class _CredentialGuards(BaseModel):
     """凭据/端点/声明字段的通用格式守卫（厂商无关）。
@@ -80,6 +90,32 @@ class _CredentialGuards(BaseModel):
             if key in v and v[key] not in allowed:
                 raise ValueError(
                     f"扩展配置 {key}={v[key]!r} 非法，合法值: {sorted(allowed)}"
+                )
+        return v
+
+    @field_validator('extra_config', check_fields=False)
+    @classmethod
+    def _guard_extra_config_numeric_ranges(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        """数值型扩展配置键（timeout/max_retries/max_concurrent）须为域内整数。
+
+        bool 是 int 子类但语义不是数值，显式拒绝；None/非整数/越界同样显式
+        报错（fail fast），不放行到 httpx/asyncio 构造层变成无限超时或零信号量
+        挂起。service 读取点另有 _bounded_knob 二道闸兜底存量脏数据。
+        """
+        if not v:
+            return v
+        for key, (lo, hi) in _EXTRA_CONFIG_RANGES.items():
+            if key not in v:
+                continue
+            value = v[key]
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(
+                    f"扩展配置 {key} 须为整数，收到 {value!r}"
+                    f"（{key}: null/小数/布尔均不合法）"
+                )
+            if not (lo <= value <= hi):
+                raise ValueError(
+                    f"扩展配置 {key}={value} 越界，合法范围 [{lo}, {hi}]"
                 )
         return v
 
