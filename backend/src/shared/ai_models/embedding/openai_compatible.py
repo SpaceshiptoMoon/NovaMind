@@ -354,6 +354,13 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
                     input=[sanitize_text_for_embedding(t) for t in batch_texts],
                 )
                 batch_embeddings = [data.embedding for data in response.data]
+                # schema 合法的空数组/数量漂移必须显式失败：静默返回 [] 会让整篇
+                # 文档分块缺向量入库且无告警（audit L-14，与 ollama 线同款校验）。
+                if len(batch_embeddings) != len(batch_texts):
+                    raise ValueError(
+                        f"Embedding 返回数量与输入不符: "
+                        f"输入 {len(batch_texts)} 条, 返回 {len(batch_embeddings)} 条"
+                    )
                 for embedding in batch_embeddings:
                     self._validate_dimension(embedding)
                 return batch_embeddings
