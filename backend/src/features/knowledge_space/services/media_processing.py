@@ -1398,7 +1398,7 @@ async def _dispatch_video_vlm_descriptions(
             rewrite_prompt = PromptManager.get_template("video_frame_rewrite_prompt")
             # 严格模式：rewrite 策略的 LLM 必须显式配置（rewrite_llm_model），
             # 不回落用户默认
-            llm_model_name = video_config.get("rewrite_llm_model")
+            llm_model_name = stage.video_config.get("rewrite_llm_model")
             if not llm_model_name:
                 raise PermanentProcessingError(
                     document_id=document.id,

@@ -33,7 +33,6 @@ from novamind.shared.ai_models.llm.quirks import resolve_quirks
 from novamind.shared.ai_models.rerank import BaseRerank, create_rerank_client
 from novamind.shared.ai_models.vlm import create_vlm_client
 from novamind.shared.utils.crypto import decrypt_api_key_async, encrypt_api_key_async
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # 批次 5b 历史：原对 ``knowledge_space.models.KnowledgeSpace`` 的反向依赖已按 R2 防环细则
