@@ -4,7 +4,6 @@
 from enum import IntEnum
 from typing import Any
 
-from novamind.core.auth.hashing import verify_password
 from novamind.core.database.base import BaseModel
 from novamind.shared.utils.time_utils import now_china
 from sqlalchemy import (
@@ -115,18 +114,6 @@ class User(BaseModel):
         uid = self.__dict__.get('id', '?')
         uname = self.__dict__.get('username', '?')
         return f"<User(id={uid}, username='{uname}')>"
-
-    # ========== 密码验证 ==========
-    def check_password(self, plain_password: str) -> bool:
-        """校验明文密码与存储的 Argon2 哈希是否匹配。
-
-        Args:
-            plain_password: 用户输入的明文密码。
-
-        Returns:
-            匹配返回 True；不匹配或哈希格式异常返回 False。
-        """
-        return verify_password(plain_password, self.password_hash)
 
     # ========== 状态检查 ==========
     def is_active(self) -> bool:
