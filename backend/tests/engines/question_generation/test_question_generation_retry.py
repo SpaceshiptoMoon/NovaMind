@@ -259,7 +259,7 @@ async def test_generate_questions_for_chunks_metrics_passthrough(monkeypatch):
     questions_list, embeddings_list, stats = await pipeline_steps.generate_questions_for_chunks(
         chunks=["块A", "块B"],
         document_title="Demo",
-        kb_config={"question_generation": {"enabled": True}},
+        kb_config={"question_generation": {"enabled": True, "llm": {"model": "test-llm"}}},
         embedding_config={"model": "emb"},
         user_id=7,
         session=SimpleNamespace(),

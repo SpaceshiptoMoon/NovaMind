@@ -1132,9 +1132,18 @@ class EvaluationService:
                 if llm_client is None and embedding_client is None:
                     raise RuntimeError(f"无法获取 LLM 和 Embedding 客户端，测评任务 {task_id} 无法执行")
 
-                # 部分客户端获取失败时记录警告
+                # 严格模式：任一客户端缺失/解析失败即任务失败暴露，
+                # 不做「部分维度跳过」的静默降级
                 if llm_client is None or embedding_client is None:
-                    logger.warning("部分模型客户端获取失败", has_llm=llm_client is not None, has_embedding=embedding_client is not None)
+                    missing = []
+                    if llm_client is None:
+                        missing.append(f"LLM（config.llm_model={config.llm_model!r}）")
+                    if embedding_client is None:
+                        missing.append(f"Embedding（config.embedding_model={config.embedding_model!r}）")
+                    raise RuntimeError(
+                        f"测评任务 {task_id} 模型客户端不可用：{ '、'.join(missing) }。"
+                        "请在创建测评任务时显式选择 LLM 与 Embedding 模型"
+                    )
 
                 # kb-ops backlog：共享级 bg_retrieval_port 与串行锁已删——每协程
                 # 在 evaluate_case 内用自己的 session_factory/retrieval_factory
@@ -1754,7 +1763,9 @@ class EvaluationService:
         """
         mcs = model_config_service or self.model_config_service
         try:
-            client, resolved = await mcs.resolve_llm_with_model(user_id, model or None)
+            # 严格模式：只解析显式配置的模型，不回落用户默认（缺失由调用方
+            # 统一判 None 后任务失败暴露）
+            client, resolved = await mcs.resolve_llm_with_model(user_id, model)
             return (client, resolved)
         except Exception as e:
             logger.warning("获取 LLM 客户端失败", error=str(e))
@@ -1763,21 +1774,22 @@ class EvaluationService:
     async def _get_embedding_client(
         self, user_id: int, model: str | None = None, *, model_config_service=None,
     ) -> tuple:
-        """按指定模型或用户默认配置解析 Embedding 客户端，失败返回 (None, None)。
+        """按显式配置的模型解析 Embedding 客户端，失败/未配置返回 (None, None)。
+
+        严格模式：不回落用户默认（缺失由调用方统一判 None 后任务失败暴露）。
 
         Args:
             model_config_service: 后台协程须传入独立会话构造的实例（同 _get_llm_client）。
         """
         mcs = model_config_service or self.model_config_service
         try:
-            if not model:
-                model = await mcs.get_user_default_model_name(user_id, "embedding")
             if model:
                 client = await mcs.get_embedding_client_by_model(user_id, model)
                 return (client, model)
             return (None, None)
         except Exception as e:
             logger.warning("获取 Embedding 客户端失败", error=str(e))
+            return (None, None)
             return (None, None)
 
     # ========== 孤儿任务恢复 ==========

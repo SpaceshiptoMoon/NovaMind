@@ -19,33 +19,17 @@ class SpaceEmbeddingConfig(BaseModel):
     normalize: bool = Field(default=True, description="是否归一化")
 
 
-class SpaceLLMConfig(BaseModel):
-    """空间默认 LLM 配置（用于问题生成、查询改写、摘要等语言任务）"""
-    model: str | None = Field(default=None, description="LLM 模型名称")
-
-
-class SpaceASRConfig(BaseModel):
-    """空间默认 ASR 配置（用于音频 → 文字转写）"""
-    model: str | None = Field(default=None, description="ASR 模型名称（如 whisper-1）")
-
-
-class SpaceVLMConfig(BaseModel):
-    """空间默认 VLM 配置（用于图片/视频帧 → 文字描述）"""
-    model: str | None = Field(default=None, description="VLM 模型名称")
-
-
 class SpaceConfig(BaseModel):
-    """空间配置（对应模型中的 config JSON 字段）"""
+    """空间配置（对应模型中的 config JSON 字段）
+
+    模型选择口径：空间级只承载 embedding（向量口径与空间 ES 索引维度绑定，
+    必须全空间一致）；LLM/VLM/ASR 等解析类模型在知识库级配置
+    （parsing.* / question_generation.llm / wiki.llm）。
+    """
     description: str | None = Field(default="", max_length=2000, description="空间描述")
     tags: list[str] = Field(default_factory=list, max_length=20, description="标签（最多20个）")
     # Embedding 配置（空间级别，所有知识库共享）
     embedding: SpaceEmbeddingConfig | None = Field(default=None, description="Embedding 配置")
-    # LLM 配置（问题生成、查询改写、摘要等）
-    llm: SpaceLLMConfig | None = Field(default=None, description="默认 LLM 配置")
-    # ASR 配置（音频转文字）
-    asr: SpaceASRConfig | None = Field(default=None, description="默认 ASR 配置")
-    # VLM 配置（图片/视频帧描述，暂未启用）
-    vlm: SpaceVLMConfig | None = Field(default=None, description="默认 VLM 配置（暂未启用）")
     # 存储配置
     storage: dict[str, Any] | None = Field(None, description="存储配置")
     # UI 配置
@@ -144,13 +128,11 @@ class SpaceConfigUpdate(BaseModel):
     - 解析配置（parsing）和切分配置（splitting）属于知识库级别，请通过
       PATCH /spaces/{space_id}/knowledge-bases/{kb_id}/config 更新。
     - 此接口不接受 parsing、splitting、question_generation 字段。
+    - LLM/VLM/ASR 等解析类模型在知识库级选择，空间级只管 embedding。
     """
     description: str | None = Field(None, max_length=2000, description="空间描述")
     tags: list[str] | None = Field(None, max_length=20, description="标签")
     embedding: SpaceEmbeddingConfig | None = Field(None, description="Embedding 配置")
-    llm: SpaceLLMConfig | None = Field(None, description="默认 LLM 配置")
-    asr: SpaceASRConfig | None = Field(None, description="默认 ASR 配置")
-    vlm: SpaceVLMConfig | None = Field(None, description="默认 VLM 配置")
     defaults: dict[str, Any] | None = Field(None, description="默认配置")
     limits: dict[str, Any] | None = Field(None, description="限制配置")
 

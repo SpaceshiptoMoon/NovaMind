@@ -27,12 +27,10 @@ class KnowledgeBase(BaseModel):
     """
     知识库模型
 
-    存储知识库的配置和统计信息
-
-    Embedding 模型配置存储在 config.embedding 中：
-    - embedding_model: 模型名称
-    - embedding_config_version: 版本号
-    - vector_index_status: 索引状态
+    存储知识库的配置和统计信息。config 承载知识库级解析/切分/问题生成/
+    Wiki 等策略及解析类模型选择（parsing.* 的 vlm/asr/llm、
+    question_generation.llm、wiki.llm）；embedding 归空间级配置
+    （knowledge_spaces.config.embedding），知识库级不持有。
     """
     __tablename__ = "knowledge_bases"
 

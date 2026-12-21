@@ -74,8 +74,6 @@ async def describe_single(
     max_tokens: int = _DEFAULT_SINGLE_MAX_TOKENS,
     temperature: float = _DEFAULT_TEMPERATURE,
     max_desc_len: int = _DEFAULT_MAX_DESC_LEN,
-    vlm_fallback_client: Any | None = None,
-    vlm_fallback_model: str | None = None,
     is_quota_error: QuotaErrorPredicate | None = None,
     log_context: dict[str, Any] | None = None,
     cancelled_check: CancelledCheck | None = None,
@@ -85,11 +83,10 @@ async def describe_single(
 ) -> list[tuple[str, float, int]]:
     """逐帧单图 VLM 描述（有界并发）。
 
-    返回 ``[(desc, ts, frame_idx), ...]``，按帧顺序。单帧失败记录 warning 并跳过；主 client
-    配额/鉴权失败且配置了 ``vlm_fallback_client`` 时回退重试一次。全部帧失败抛
-    ``AllFrameDescriptionsFailedError``。``concurrency`` 控制 VLM 逐帧并发数（默认 4），
-    缓解长视频串行逼近 arq job_timeout；用 ``asyncio.Semaphore``+``gather`` 保序、保
-    quota 累计、保 fallback、保取消检查。
+    返回 ``[(desc, ts, frame_idx), ...]``，按帧顺序。单帧失败记录 warning 并跳过。
+    全部帧失败抛 ``AllFrameDescriptionsFailedError``。``concurrency`` 控制 VLM 逐帧
+    并发数（默认 4），缓解长视频串行逼近 arq job_timeout；用 ``asyncio.Semaphore``
+    +``gather`` 保序、保 quota 累计、保取消检查。
 
     ``stats`` 传入 dict 时写入 ``{"failed": 部分失败帧数}``（含空响应帧；全失败
     抛错路径不写），供编排层把失败帧计入 task metrics——单帧 VLM 失败不再静默留洞。
@@ -112,30 +109,11 @@ async def describe_single(
                 )
             except Exception as exc:
                 is_quota = is_quota_error is not None and is_quota_error(exc)
-                if is_quota and vlm_fallback_client is not None:
-                    logger.warning(
-                        "视频帧VLM主模型配额/鉴权失败，回退备用模型",
-                        fallback_model=vlm_fallback_model, frame_index=frame_idx,
-                        error=str(exc), **base_ctx,
-                    )
-                    try:
-                        desc = await generate_vlm_text_with_fallback(
-                            vlm_fallback_client, messages,
-                            max_tokens=max_tokens, temperature=temperature,
-                            logger=logger, vlm_model=vlm_fallback_model or "", log_context=frame_ctx,
-                        )
-                    except Exception as fb_exc:
-                        logger.warning(
-                            "视频帧VLM备用模型也失败, 跳过",
-                            frame_index=frame_idx, error=str(fb_exc), **base_ctx,
-                        )
-                        return (frame_idx, ts, None, fb_exc, is_quota)
-                else:
-                    logger.warning(
-                        "视频帧VLM描述失败, 跳过",
-                        frame_index=frame_idx, error=str(exc), **base_ctx,
-                    )
-                    return (frame_idx, ts, None, exc, is_quota)
+                logger.warning(
+                    "视频帧VLM描述失败, 跳过",
+                    frame_index=frame_idx, error=str(exc), **base_ctx,
+                )
+                return (frame_idx, ts, None, exc, is_quota)
             if desc and desc.strip():
                 return (frame_idx, ts, desc.strip()[:max_desc_len], None, False)
             return (frame_idx, ts, None, None, False)
@@ -181,8 +159,6 @@ async def describe_grouped(
     max_tokens: int = _DEFAULT_GROUPED_MAX_TOKENS,
     temperature: float = _DEFAULT_TEMPERATURE,
     max_desc_len: int = _DEFAULT_MAX_DESC_LEN * 4,
-    vlm_fallback_client: Any | None = None,
-    vlm_fallback_model: str | None = None,
     is_quota_error: QuotaErrorPredicate | None = None,
     log_context: dict[str, Any] | None = None,
     cancelled_check: CancelledCheck | None = None,
@@ -208,7 +184,6 @@ async def describe_grouped(
             logger=logger, vlm_model=vlm_model,
             max_tokens=_DEFAULT_SINGLE_MAX_TOKENS, temperature=temperature,
             max_desc_len=_DEFAULT_MAX_DESC_LEN,
-            vlm_fallback_client=vlm_fallback_client, vlm_fallback_model=vlm_fallback_model,
             is_quota_error=is_quota_error, log_context=base_ctx,
             cancelled_check=cancelled_check, cancel_every=5,
             concurrency=concurrency,
@@ -252,7 +227,6 @@ async def describe_grouped(
                         logger=logger, vlm_model=vlm_model,
                         max_tokens=_DEFAULT_SINGLE_MAX_TOKENS, temperature=temperature,
                         max_desc_len=_DEFAULT_MAX_DESC_LEN,
-                        vlm_fallback_client=vlm_fallback_client, vlm_fallback_model=vlm_fallback_model,
                         is_quota_error=is_quota_error, log_context=base_ctx,
                         concurrency=1,
                     )
@@ -318,8 +292,6 @@ async def describe_rewrite(
     rewrite_max_tokens: int = _DEFAULT_REWRITE_MAX_TOKENS,
     temperature: float = _DEFAULT_TEMPERATURE,
     max_desc_len: int = _DEFAULT_MAX_DESC_LEN,
-    vlm_fallback_client: Any | None = None,
-    vlm_fallback_model: str | None = None,
     is_quota_error: QuotaErrorPredicate | None = None,
     log_context: dict[str, Any] | None = None,
     cancelled_check: CancelledCheck | None = None,
@@ -346,7 +318,6 @@ async def describe_rewrite(
         frames, vlm_client, single_prompt,
         logger=logger, vlm_model=vlm_model,
         max_tokens=max_tokens, temperature=temperature, max_desc_len=max_desc_len,
-        vlm_fallback_client=vlm_fallback_client, vlm_fallback_model=vlm_fallback_model,
         is_quota_error=is_quota_error, log_context=base_ctx,
         cancelled_check=cancelled_check, cancel_every=cancel_every,
         concurrency=concurrency, stats=stats,

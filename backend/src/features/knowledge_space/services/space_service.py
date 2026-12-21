@@ -158,68 +158,56 @@ class SpaceService:
                 invited_by=owner_id,
             )
 
-        # 3. 自动填充默认 Embedding 模型（如果用户未指定）
+        # 3. 严格模式：Embedding 模型必须显式选择（建空间对话框必选项）。
+        # 不再自动填充「第一个可用模型」——隐式选型会把非预期模型+维度固化进空间。
         embedding_model_name = space.embedding_model
-        if not embedding_model_name and self.model_config_service:
-            model_type = _resolve_model_type()
-            available_models = await self.model_config_service.list_available_models(
-                owner_id, model_type,
+        if not embedding_model_name:
+            raise InvalidParameterError(
+                "创建空间必须选择 Embedding 模型：向量口径与空间索引维度绑定，"
+                "请在创建对话框中选择后重试"
             )
-            if available_models:
-                default_model = available_models[0]
-                space_config = space.get_config()
-                space_config["embedding"] = {
-                    "model": default_model,
-                    "batch_size": 32,
-                    "normalize": True,
-                }
-                space.config = space_config
-                flag_modified(space, "config")
-                embedding_model_name = default_model
-                self.logger.info(
-                    "自动填充默认 Embedding 模型",
-                    model=default_model,
-                    owner_id=owner_id,
-                )
-                await self.session.flush()
 
         # 4. 自动回填 Embedding 维度（从模型配置表读取）
-        if embedding_model_name:
-            dim_model_type = _resolve_model_type()
-            embedding_dim = await self._get_embedding_dimension(
-                model_name=embedding_model_name,
-                owner_id=owner_id,
-                model_type=dim_model_type,
+        embedding_dim = await self._get_embedding_dimension(
+            model_name=embedding_model_name,
+            owner_id=owner_id,
+            model_type=_resolve_model_type(),
+        )
+        if embedding_dim:
+            self._write_embedding_dimension(space, embedding_dim)
+            self.logger.info(
+                "自动回填 Embedding 维度",
+                model=embedding_model_name,
+                dimension=embedding_dim,
             )
-            if embedding_dim:
-                self._write_embedding_dimension(space, embedding_dim)
-                self.logger.info(
-                    "自动回填 Embedding 维度",
-                    model=embedding_model_name,
-                    dimension=embedding_dim,
-                )
-                await self.session.flush()
+            await self.session.flush()
 
-        # 5. 创建 ES 空间索引（在 commit 之前，失败则整个事务回滚）
+        # 5. 创建 ES 空间索引（在 commit 之前，失败则整个事务回滚）。
+        # 严格模式：维度必须已确定（空间配置或模型配置表），缺失即报错——
+        # 不再按 YAML default_embedding_dim 猜测建索引（猜测维度与模型真实
+        # 输出不符时，解析期才暴露，修复需删索引重建）。
         if self.es_client:
             embedding_dim = space.embedding_dimension
-            model_type = _resolve_model_type()
-
-            # 从模型配置表重新查询维度（确保拿到真实值）
-            if not embedding_dim and embedding_model_name and self.model_config_service:
+            if not embedding_dim:
                 embedding_dim = await self._get_embedding_dimension(
                     model_name=embedding_model_name,
                     owner_id=owner_id,
-                    model_type=model_type,
+                    model_type=_resolve_model_type(),
                 )
                 # 查到了就回写到 space config
                 if embedding_dim:
                     self._write_embedding_dimension(space, embedding_dim)
                     await self.session.flush()
 
-            # 最终兜底：使用 YAML 配置的默认维度
             if not embedding_dim:
-                embedding_dim = self.es_client.default_embedding_dim
+                # 使用处绝不探测（2026-12-18 用户裁定）：只读模型配置里的维度；
+                # 缺失 = 该模型/所属实例自上次保存后未成功探测，报错指引用户去
+                # 模型管理重新保存（保存/实例更新时会自动探测回写）
+                raise InvalidParameterError(
+                    f"无法确定 Embedding 模型 {embedding_model_name} 的向量维度："
+                    "请在模型管理中重新保存该模型（或编辑其所属实例的 Base URL/"
+                    "API Key 并保存，保存时会自动探测维度回写）"
+                )
 
             try:
                 create_kwargs = self._build_es_create_kwargs(space.id, embedding_dim)
@@ -412,6 +400,21 @@ class SpaceService:
         # 过滤保护字段
         _protected = {"id", "owner_id", "created_at", "deleted_at"}
         data = {k: v for k, v in data.items() if k not in _protected}
+
+        # config 深合并而非整体替换：基本信息保存（PUT）只携带 description/tags
+        # 等少量键，整体替换会把未携带的 embedding 等键冲掉——embedding 承载
+        # 空间向量口径，误删会让解析/检索静默回落默认模型造成维度漂移。一级
+        # 字典按键合并（嵌入嵌套子键如 embedding.model 更新时保留 dimension），
+        # 其余标量直接覆盖；键级删除仍走 PATCH /config 的专用门槛。
+        new_config = data.get("config")
+        if isinstance(new_config, dict):
+            merged = dict(space.config or {})
+            for key, value in new_config.items():
+                if isinstance(value, dict) and isinstance(merged.get(key), dict):
+                    merged[key] = {**merged[key], **value}
+                else:
+                    merged[key] = value
+            data = {**data, "config": merged}
 
         space = await self.space_repo.update(space_id, data)
         await self.session.commit()
@@ -608,25 +611,18 @@ class SpaceService:
     async def _get_effective_embedding_config(
         self, space: KnowledgeSpace, current_config: dict[str, Any],
     ) -> dict[str, Any]:
-        """空间实际生效的 embedding 语义：已固化配置，或未固化时的用户默认模型。
+        """空间实际生效的 embedding 语义（严格模式）。
 
-        与处理管道 / 检索侧一致：空间未配 model 时按用户默认 embedding 模型出向量
-        （前端状态标签同样显示「默认 · 模型名」）。门禁比较必须用生效语义，
-        否则「把当前默认模型固化进空间配置」会被误判为换模型而永久拒绝。
+        只认空间已固化的配置，不回落用户默认模型——与解析/检索严格口径一致：
+        空间未绑定即无生效模型（维度同样不代查）。门禁据此比较：未固化时固化
+        任何模型都视为「从无到有」，允许（无已完成文档门禁仍生效）。
         """
         embedding = current_config.get("embedding") or {}
         model = embedding.get("model")
         dimension = embedding.get("dimension")
         if model and dimension:
             return {"model": model, "dimension": dimension}
-        if self.model_config_service:
-            if not model:
-                model = await self.model_config_service.get_user_default_model_name(
-                    space.owner_id, "embedding"
-                )
-            if not dimension and model:
-                dimension = await self._get_embedding_dimension(model, space.owner_id)
-        return {"model": model, "dimension": dimension}
+        return {"model": None, "dimension": None}
 
     def _is_embedding_changed(
         self,

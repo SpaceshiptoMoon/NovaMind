@@ -680,17 +680,17 @@ async def get_embedding_client(
     model_name: str | None = None,
     model_config_port: ModelConfigService | None = None,
 ) -> EmbeddingClient:
-    """获取 Embedding 客户端（静态方法用）
+    """获取 Embedding 客户端（静态方法用）。
+
+    严格模式：模型名必须由调用方显式给出（空间绑定），不回落用户默认。
 
     批次 5b：model_config_port 由调用方注入，不再内部自建 ModelConfigService。
     """
     model_config_service = model_config_port
-    if not model_name and user_id:
-        model_name = await model_config_service.get_user_default_model_name(user_id, "embedding")
     if not model_name:
         raise PermanentProcessingError(
             document_id=0,
-            error_message="未配置 Embedding 模型，请在模型配置中添加",
+            error_message="未指定 Embedding 模型：空间未绑定 Embedding 模型，请在空间设置中配置",
         )
     effective_user_id = user_id or 0
     return await model_config_service.get_embedding_client_by_model(
@@ -819,14 +819,15 @@ async def generate_questions_for_chunks(
         max_questions_per_chunk=qg_config.max_questions_per_chunk,
         prompt_template=qg_config.prompt_template,
     )
-    # 凭证解析属业务：未指定模型取用户默认，引擎只收现成客户端
+    # 凭证解析属业务：严格模式——engine_config.model 必须显式配置（KB 配置
+    # 中选择），不回落用户默认
     if not model_config_port:
         raise QuestionGenerationError("未配置模型配置服务，无法解析问题生成 LLM 客户端")
-    model_name = engine_config.model or await model_config_port.get_user_default_model_name(
-        user_id or 0, "llm"
-    )
+    model_name = engine_config.model
     if not model_name:
-        raise QuestionGenerationError("未配置 LLM 模型，请在模型配置中添加")
+        raise QuestionGenerationError(
+            "未配置问题生成 LLM 模型，请在知识库配置的问题生成分区中选择"
+        )
     llm_client = await model_config_port.get_llm_client_by_model(
         user_id=user_id or 0, model=model_name
     )
@@ -892,15 +893,21 @@ async def resolve_embedding_config(
     dimension=None 走到索引步骤，被 bulk_index_chunks 拒绝，且报错发生在切分之后，
     用户看到的是「解析失败」，实际解析早已成功。
 
-    本函数补齐 model / dimension：维度优先取空间配置，其次按有效模型
-    （空间模型 > 用户默认模型）从 user_model_configs.extra_config.dimension 读取；
-    仍无法确定则抛 PermanentProcessingError（配置缺口重试不会成功）。
-    返回新 dict，不回写 space 配置——保留「空间是否固化配置」的语义，修复由用户在
-    空间设置中显式完成。dimension 保持数值原样，不在此处推断或降级。
+    严格模式：模型只认空间绑定的 embedding_model，不回落用户默认——空间未
+    绑定即抛 PermanentProcessingError（配置缺口重试不会成功）。维度优先取空间
+    配置，其次按空间模型从 user_model_configs.extra_config.dimension 读取；
+    仍无法确定同样抛错。返回新 dict，不回写 space 配置——修复由用户在空间
+    设置中显式完成。dimension 保持数值原样，不在此处推断或降级。
     """
     model_name = embedding_config.get("model") or None
-    if not model_name and user_id and model_config_port:
-        model_name = await model_config_port.get_user_default_model_name(user_id, "embedding")
+    if not model_name:
+        raise PermanentProcessingError(
+            document_id=document_id,
+            error_message=(
+                "空间未绑定 Embedding 模型，无法确定向量化口径与维度。"
+                "请在空间设置中选择 Embedding 模型后重新解析"
+            ),
+        )
     dimension = embedding_config.get("dimension")
     if not dimension and model_name and model_config_port:
         try:
@@ -918,13 +925,12 @@ async def resolve_embedding_config(
         raise PermanentProcessingError(
             document_id=document_id,
             error_message=(
-                "无法确定 embedding 向量维度：空间或用户默认 embedding 模型均未配置"
-                "（或该模型配置缺少 dimension）。请在空间设置中选择 Embedding 模型后重新解析"
+                f"无法确定 embedding 向量维度：模型 {model_name} 的配置缺少 dimension。"
+                "请在空间设置中确认 Embedding 模型后重新解析"
             ),
         )
     resolved = dict(embedding_config)
-    if model_name:
-        resolved["model"] = model_name
+    resolved["model"] = model_name
     resolved["dimension"] = dimension
     return resolved
 

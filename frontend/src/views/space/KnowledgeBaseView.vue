@@ -29,6 +29,12 @@
                   @keydown.enter="pickSpace(filteredSpaces[0]?.id ?? recentSpaces[0]?.id ?? null)"
                 />
               </div>
+              <div class="sp-actions">
+                <button type="button" class="sp-action" @click="createVisible = true">
+                  <el-icon :size="12"><Plus /></el-icon>
+                  新建空间
+                </button>
+              </div>
               <template v-if="!spKeyword.trim() && recentSpaces.length">
                 <p class="sp-group-title">最近使用</p>
                 <button
@@ -267,6 +273,9 @@
         <el-button type="primary" :loading="submitLoading" @click="handleSubmit"> 保存 </el-button>
       </template>
     </el-dialog>
+
+    <!-- 新建空间（共享弹窗）：成功后直达新空间 KB 列表 -->
+    <SpaceCreateDialog v-model:visible="createVisible" @created="onSpaceCreated" />
   </div>
 </template>
 
@@ -301,6 +310,7 @@ import { useUserStore } from '@/stores/user'
 import type { KnowledgeBase, Space } from '@/api/types'
 import type { FormInstance, FormRules } from 'element-plus'
 import EmptyState from '@/components/common/EmptyState.vue'
+import SpaceCreateDialog from '@/components/workbench/SpaceCreateDialog.vue'
 import { avatarColor } from '@/components/workbench/avatar'
 
 const route = useRoute()
@@ -321,8 +331,14 @@ function onSpaceChange(id: number) {
   router.replace(`/home/spaces/${id}/knowledge-bases`)
 }
 
-// ===== 空间切换器下拉（命令面板式：面板内搜索 + 最近使用 + 全部空间） =====
+// ===== 空间切换器下拉（命令面板式：面板内搜索 + 最近使用 + 全部空间 + 新建空间） =====
 const pickerVisible = ref(false)
+const createVisible = ref(false)
+/** 新建空间成功：关选择器并直达新空间的 KB 列表 */
+function onSpaceCreated(space: Space) {
+  pickerVisible.value = false
+  router.replace(`/home/spaces/${space.id}/knowledge-bases`)
+}
 const spKeyword = ref('')
 const spSearchRef = ref<HTMLInputElement | null>(null)
 
@@ -698,6 +714,28 @@ watch(
 }
 
 /* 命令面板式下拉本体（el-popover 内，宽度 360 由 popper prop 定） */
+.sp-actions {
+  display: flex;
+  padding: 2px 6px 6px;
+}
+
+.sp-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.sp-action:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
 .sp-panel {
   max-height: 380px;
   overflow-y: auto;

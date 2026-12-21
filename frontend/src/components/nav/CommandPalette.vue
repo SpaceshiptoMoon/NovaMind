@@ -118,7 +118,8 @@ function onKey(e: KeyboardEvent) {
     return
   }
   if (e.key === 'Enter') {
-    if (results.value.length > 0 && results.value[0]) openResult(results.value[0])
+    const selected = results.value[sel.value]
+    if (selected) openResult(selected)
     else deepSearch()
     return
   }
@@ -129,7 +130,7 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
-/* sel 与 selKey 双状态：↑↓ 高亮 + ↵ 打开 */
+/* sel 单状态：↑↓/悬停高亮 + ↵ 打开选中项（与底部提示语一致） */
 const sel = ref(0)
 watch(() => results.value.length, () => {
   sel.value = 0

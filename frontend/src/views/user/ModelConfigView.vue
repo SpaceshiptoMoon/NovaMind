@@ -8,7 +8,6 @@
       </div>
       <div class="header-actions">
         <el-button type="primary" @click="openWizardForType(null)">+ 添加模型</el-button>
-        <el-button @click="instancesVisible = true">实例管理</el-button>
         <el-button @click="fetchAll" :loading="loading">刷新</el-button>
       </div>
     </div>
@@ -22,9 +21,7 @@
     <template v-if="activeTab === 'models'">
       <ModelByTypeView
         :providers="providers"
-        :instances="instances"
-        :legacy-configs="legacyConfigs"
-        :instance-names="instanceNames"
+        :configs="configs"
         @bind="openWizardForType"
         @test="handleTestSavedModel"
         @edit="openModelEdit"
@@ -35,21 +32,6 @@
 
     <!-- 搜索引擎（原样抽出，行为不变） -->
     <SearchEngineSection v-else />
-
-    <!-- 实例管理：列出模型服务实例（端点），支持删除（其下模型由后端先删/迁移） -->
-    <el-dialog v-model="instancesVisible" title="实例管理" width="600px">
-      <el-empty v-if="!instances.length" description="暂无模型服务实例" :image-size="72" />
-      <div v-for="inst in instances" :key="inst.id" class="inst-row">
-        <div class="inst-info">
-          <span class="inst-name">{{ inst.label || inst.name }}</span>
-          <span class="inst-meta">{{ inst.protocol }} · {{ inst.base_url || '—' }}</span>
-        </div>
-        <el-button size="small" type="danger" plain @click="handleDeleteInstance(inst)">
-          删除
-        </el-button>
-      </div>
-      <p class="inst-tip">删除实例时，其下绑定的模型配置会被一并删除或迁移（后端处理）</p>
-    </el-dialog>
 
     <!-- 模型编辑对话框：模型名 + 端点凭据（Base URL/API Key，留空 = 不修改）+ 扩展配置 -->
     <el-dialog v-model="modelDialogVisible" title="编辑模型" width="520px" destroy-on-close>
@@ -81,7 +63,7 @@
               link
               type="info"
               size="small"
-              @click="modelExtraStr = extraConfigTemplate(editingModel.model_type)"
+              @click="modelExtraStr = extraConfigTemplate(editingModel.model_type, editingModel.protocol)"
               >填入默认值</el-button
             >
             <span v-if="editingModel && !supportsExtraConfig(editingModel.model_type)" class="form-tip">
@@ -115,7 +97,6 @@
     <ModelAddWizard
       v-model="wizardVisible"
       :providers="providers"
-      :instances="instances"
       :initial-type="wizardInitialType"
       @registered="fetchAll"
     />
@@ -145,7 +126,6 @@ import SearchEngineSection from '@/components/user/SearchEngineSection.vue'
 import type {
   ModelConfig,
   ModelConfigTestResponse,
-  ModelInstance,
   ModelProviderInfo,
   ModelType,
 } from '@/api/types'
@@ -162,30 +142,21 @@ function openWizardForType(t: ModelType | null) {
   wizardVisible.value = true
 }
 
-/** 实例 id → 展示名（端点名），供类型视图归属列 */
-const instanceNames = computed<Record<number, string>>(() =>
-  Object.fromEntries(instances.value.map((i) => [i.id, i.name])),
-)
-
 // ===================== 数据加载 =====================
 
 const loading = ref(false)
 const providers = ref<ModelProviderInfo[]>([])
-const instances = ref<ModelInstance[]>([])
-/** 经典配置（instance_id 为空的内联凭据行，正常经回填应趋零） */
-const legacyConfigs = ref<ModelConfig[]>([])
+const configs = ref<ModelConfig[]>([])
 
 async function fetchAll() {
   loading.value = true
   try {
-    const [providerResp, instanceResp, configResp] = await Promise.all([
+    const [providerResp, configResp] = await Promise.all([
       userApi.getModelProviders(),
-      userApi.getModelInstances(),
       userApi.getModelConfigs(),
     ])
     providers.value = providerResp.items
-    instances.value = instanceResp.items
-    legacyConfigs.value = configResp.items.filter((c) => c.instance_id == null)
+    configs.value = configResp.items
   } finally {
     loading.value = false
   }
@@ -196,35 +167,7 @@ async function fetchAll() {
 const testResult = ref<ModelConfigTestResponse | null>(null)
 const testResultVisible = ref(false)
 
-// ===== 实例管理 =====
-const instancesVisible = ref(false)
-const instanceDeleting = ref<number | null>(null)
 
-/** 删除实例：confirm 后调后端（其下模型先删/迁移），成功后整页刷新 */
-async function handleDeleteInstance(inst: ModelInstance) {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除实例「${inst.label || inst.name}」？其下绑定的模型配置将被一并删除或迁移。`,
-      '删除实例',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  instanceDeleting.value = inst.id
-  try {
-    await userApi.deleteModelInstance(inst.id)
-    ElMessage.success('实例已删除')
-    instancesVisible.value = false
-    await fetchAll()
-  } catch {
-    // 失败提示由拦截器统一给出
-  } finally {
-    instanceDeleting.value = null
-  }
-}
-
-/** 行级测试：服务端用已存凭据发起真实请求（前端不持有明文 Key）。 */
 async function handleTestSavedModel(row: ModelConfig) {
   try {
     const result = await userApi.testSavedModelConfig(row.id)
@@ -249,15 +192,13 @@ const modelFormRef = ref<FormInstance>()
 const modelForm = ref({ model: '', base_url: '', api_key: '' })
 const modelExtraStr = ref('')
 
-/** 扩展配置背景占位：该类型合法键 + 默认值的 JSON 模板 */
+/** 扩展配置背景占位：该类型×协议合法键 + 默认值的 JSON 模板 */
 const advancedPlaceholder = computed(() =>
   editingModel.value && supportsExtraConfig(editingModel.value.model_type)
-    ? extraConfigTemplate(editingModel.value.model_type)
+    ? extraConfigTemplate(editingModel.value.model_type, editingModel.value.protocol || undefined)
     : '该类型不支持扩展配置（相关参数在知识库解析配置中设置）',
 )
 /** 扩展配置 JSON 文本（空 = 未设置） */
-
-const editingModelIsBound = computed(() => editingModel.value?.instance_id != null)
 
 const modelFormRules = computed<FormRules>(() => ({
   model: [{ required: true, message: '请输入模型名称', trigger: 'blur' }],
@@ -265,13 +206,9 @@ const modelFormRules = computed<FormRules>(() => ({
 
 function openModelEdit(row: ModelConfig) {
   editingModel.value = row
-  // 端点凭据预填：绑定行取所属端点的 Base URL（协议优先下每条绑定自带端点）
-  const inst = row.instance_id != null
-    ? instances.value.find((i) => i.id === row.instance_id)
-    : null
   modelForm.value = {
     model: row.model,
-    base_url: inst?.base_url || row.base_url || '',
+    base_url: row.base_url || '',
     api_key: '', // 留空 = 不修改
   }
   modelExtraStr.value = row.extra_config ? JSON.stringify(row.extra_config, null, 2) : ''
@@ -289,27 +226,13 @@ async function handleSubmitModelEdit() {
   }
   modelSubmitLoading.value = true
   try {
-    if (editingModelIsBound.value) {
-      // 绑定行：先更新所属端点的 Base URL/API Key（留空 = 沿用），再改模型行本身
-      const instId = editingModel.value.instance_id
-      if (instId != null) {
-        await userApi.updateModelInstance(instId, {
-          base_url: modelForm.value.base_url.trim() || undefined,
-          api_key: modelForm.value.api_key.trim() || undefined, // 留空 = 沿用原值
-        })
-      }
-      await userApi.updateModelConfig(editingModel.value.id, {
-        model: modelForm.value.model,
-        extra_config: extra,
-      })
-    } else {
-      await userApi.updateModelConfig(editingModel.value.id, {
-        model: modelForm.value.model,
-        base_url: modelForm.value.base_url || undefined,
-        api_key: modelForm.value.api_key || undefined, // 留空 = 不修改
-        extra_config: extra,
-      })
-    }
+    // 单表内联：Base URL/API Key 直接落本行（api_key 留空 = 不修改）
+    await userApi.updateModelConfig(editingModel.value.id, {
+      model: modelForm.value.model,
+      base_url: modelForm.value.base_url || undefined,
+      api_key: modelForm.value.api_key || undefined,
+      extra_config: extra,
+    })
     ElMessage.success('模型已更新')
     modelDialogVisible.value = false
     fetchAll()

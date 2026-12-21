@@ -444,30 +444,27 @@ class AttributionAnalyzer:
     async def _generate_answer(self, question: str, chunks: list[dict[str, Any]]) -> str | None:
         """基于给定上下文生成回答（gold 替换重生成用，复用评测同款模板）。"""
         context_text = "\n\n".join(f"[{i + 1}] {c.get('content', '')}" for i, c in enumerate(chunks))
-        try:
-            prompt = self.prompts.format_prompt("eval_generate_answer", context_text=context_text, question=question)
-            return await self.llm_client.generate_text(prompt=prompt, max_tokens=1024, temperature=0.3)
-        except Exception as e:
-            logger.warning("归因重生成失败（跳过）", error=str(e))
-            return None
+        # 严格模式：LLM 失败原样上抛（归因任务显式失败暴露），不做静默跳过
+        prompt = self.prompts.format_prompt("eval_generate_answer", context_text=context_text, question=question)
+        return await self.llm_client.generate_text(prompt=prompt, max_tokens=1024, temperature=0.3)
 
     # ========== LLM 判定（每步失败降级，不阻断） ==========
 
     async def _llm_json(self, template_key: str, **variables: str) -> dict[str, Any] | None:
-        """跑一个判定 prompt 并解析 JSON 输出；失败返回 None（调用方按降级处理）。"""
-        try:
-            prompt = self.prompts.format_prompt(template_key, **variables)
-            raw = await self.llm_client.generate_text(prompt=prompt, max_tokens=512, temperature=0.0)
-            if not raw:
-                return None
-            match = _JSON_OBJECT_RE.search(raw)
-            if not match:
-                return None
-            parsed = json.loads(match.group(0))
-            return parsed if isinstance(parsed, dict) else None
-        except Exception as e:
-            logger.warning("归因 LLM 判定失败（降级）", template=template_key, error=str(e))
+        """跑一个判定 prompt 并解析 JSON 输出。
+
+        严格模式：LLM 调用失败原样上抛（归因任务显式失败暴露）；
+        仅「输出无法解析为 JSON」返回 None（模型输出格式问题，调用方按降级处理）。
+        """
+        prompt = self.prompts.format_prompt(template_key, **variables)
+        raw = await self.llm_client.generate_text(prompt=prompt, max_tokens=512, temperature=0.0)
+        if not raw:
             return None
+        match = _JSON_OBJECT_RE.search(raw)
+        if not match:
+            return None
+        parsed = json.loads(match.group(0))
+        return parsed if isinstance(parsed, dict) else None
 
     async def _llm_scope_check(self, question: str, test_set_obj: Any) -> bool:
         """Q2：问题是否超出知识库定位或本身歧义。"""

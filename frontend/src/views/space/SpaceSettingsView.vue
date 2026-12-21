@@ -93,7 +93,8 @@
         <el-tab-pane label="模型配置" name="models">
           <div class="settings-section">
             <p class="section-desc">
-              配置空间级别的 AI 模型。所有知识库默认使用此配置，知识库可在其自身配置中选择覆盖。
+              配置空间级 Embedding（向量口径与空间索引绑定，全空间统一）。LLM / VLM / ASR
+              等解析类模型在各知识库的「配置」页按任务选择。
             </p>
 
             <!-- 空间模态：中性 chip（语义靠文字，不上彩色） -->
@@ -120,25 +121,18 @@
                   :content="
                     embeddingForm.model
                       ? '空间已固化 Embedding 配置'
-                      : effectiveEmbeddingModel
-                        ? '空间未单独配置，当前使用「模型管理」中的默认 Embedding 模型（文档处理/检索均 fallback 到此）'
-                        : '尚未配置任何 Embedding 模型'
+                      : '尚未配置 Embedding 模型：文档解析与向量检索将显式报错（严格模式，无默认回退）'
                   "
                   placement="top"
                 >
                   <span
                     class="model-status-chip"
-                    :class="{
-                      'is-set': !!embeddingForm.model,
-                      'is-fallback': !embeddingForm.model && !!effectiveEmbeddingModel,
-                    }"
+                    :class="{ 'is-set': !!embeddingForm.model }"
                   >
                     {{
                       embeddingForm.model
                         ? `已配置 · ${embeddingForm.model}`
-                        : effectiveEmbeddingModel
-                          ? `默认 · ${effectiveEmbeddingModel}`
-                          : '未配置'
+                        : '未配置'
                     }}
                   </span>
                 </el-tooltip>
@@ -175,8 +169,8 @@
                     </el-button>
                   </div>
                 </el-form-item>
-                <el-form-item v-if="embeddingForm.dimension" label="向量维度">
-                  <span class="dimension-display">{{ embeddingForm.dimension }}（自动检测）</span>
+                <el-form-item label="向量维度">
+                  <span class="dimension-display">{{ displayDimension }}</span>
                 </el-form-item>
                 <el-form-item label="批处理大小">
                   <el-input-number
@@ -188,127 +182,6 @@
                 </el-form-item>
                 <el-form-item label="向量归一化">
                   <el-switch v-model="embeddingForm.normalize" />
-                </el-form-item>
-              </el-form>
-            </div>
-
-            <!-- ─── LLM 模型 ─── -->
-            <div class="model-card">
-              <div class="model-card-header">
-                <span class="model-card-icon">
-                  <el-icon :size="18"><MagicStick /></el-icon>
-                </span>
-                <div class="model-card-title-wrap">
-                  <h4 class="model-card-title">LLM 模型</h4>
-                  <p class="model-card-desc">
-                    用于问题生成（HyDE）、查询改写、摘要生成等通用语言任务。
-                  </p>
-                </div>
-                <span class="model-status-chip" :class="{ 'is-set': !!modelForm.llm_model }">
-                  {{ modelForm.llm_model ? `已配置 · ${modelForm.llm_model}` : '未配置' }}
-                </span>
-              </div>
-              <el-form label-width="130px" class="model-card-form">
-                <el-form-item label="LLM 模型">
-                  <el-select
-                    v-if="llmModels.length"
-                    v-model="modelForm.llm_model"
-                    placeholder="选择 LLM 模型"
-                    clearable
-                    filterable
-                    style="width: 100%"
-                  >
-                    <el-option
-                      v-for="m in llmModels"
-                      :key="m.model"
-                      :label="m.model"
-                      :value="m.model"
-                    />
-                  </el-select>
-                  <div v-else class="model-empty-state">
-                    <span>尚未在「模型管理」中配置 LLM 模型</span>
-                    <el-button type="primary" link size="small" @click="goToModelConfig">
-                      前往模型管理
-                    </el-button>
-                  </div>
-                </el-form-item>
-              </el-form>
-            </div>
-
-            <!-- ─── ASR 模型 ─── -->
-            <div v-if="hasAudio" class="model-card">
-              <div class="model-card-header">
-                <span class="model-card-icon">
-                  <el-icon :size="18"><Microphone /></el-icon>
-                </span>
-                <div class="model-card-title-wrap">
-                  <h4 class="model-card-title">ASR 模型</h4>
-                  <p class="model-card-desc">
-                    用于音频文件转文字（语音识别），仅含「音频」模态的空间需要。
-                  </p>
-                </div>
-                <span class="model-status-chip" :class="{ 'is-set': !!modelForm.asr_model }">
-                  {{ modelForm.asr_model ? `已配置 · ${modelForm.asr_model}` : '未配置' }}
-                </span>
-              </div>
-              <el-form label-width="130px" class="model-card-form">
-                <el-form-item label="ASR 模型">
-                  <el-select
-                    v-if="asrModels.length"
-                    v-model="modelForm.asr_model"
-                    placeholder="选择 ASR 模型（如 whisper-1）"
-                    clearable
-                    filterable
-                    style="width: 100%"
-                  >
-                    <el-option
-                      v-for="m in asrModels"
-                      :key="m.model"
-                      :label="m.model"
-                      :value="m.model"
-                    />
-                  </el-select>
-                  <div v-else class="model-empty-state">
-                    <span>尚未在「模型管理」中配置 ASR 模型</span>
-                    <el-button type="primary" link size="small" @click="goToModelConfig">
-                      前往模型管理
-                    </el-button>
-                  </div>
-                </el-form-item>
-              </el-form>
-            </div>
-
-            <!-- ─── VLM 模型 ─── -->
-            <div v-if="hasImageModality || hasVideo" class="model-card">
-              <div class="model-card-header">
-                <span class="model-card-icon">
-                  <el-icon :size="18"><View /></el-icon>
-                </span>
-                <div>
-                  <h4 class="model-card-title">VLM 模型</h4>
-                  <p class="model-card-desc">
-                    用于图片/视频帧转文字描述，将视觉内容转为可检索的文本。
-                  </p>
-                </div>
-                <span class="model-status-chip is-dev">开发中</span>
-              </div>
-              <el-form label-width="130px" class="model-card-form">
-                <el-form-item label="VLM 模型">
-                  <el-select
-                    v-model="modelForm.vlm_model"
-                    placeholder="选择 VLM 模型"
-                    clearable
-                    filterable
-                    disabled
-                    style="width: 100%"
-                  >
-                    <el-option
-                      v-for="m in vlmModels"
-                      :key="m.model"
-                      :label="m.model"
-                      :value="m.model"
-                    />
-                  </el-select>
                 </el-form-item>
               </el-form>
             </div>
@@ -545,9 +418,6 @@ import {
   Plus,
   UserFilled,
   Coordinate,
-  MagicStick,
-  Microphone,
-  View,
   Lock,
   Document,
   Picture,
@@ -600,9 +470,6 @@ const infoSaving = ref(false)
 // 空间模态 = 该空间下各 KB 的 space_type 并集（space_type 是 KB 级配置，
 // 空间 config 里没有此字段；含任一 KB 未显式配置时的 text 兜底）。
 const spaceTypes = ref<string[]>(['text'])
-const hasImageModality = computed(() => spaceTypes.value.includes('image'))
-const hasVideo = computed(() => spaceTypes.value.includes('video'))
-const hasAudio = computed(() => spaceTypes.value.includes('audio'))
 
 // 模态 chip 的图标与文案映射（统一中性色，仅靠形状区分——不上 emoji 不上彩色）
 const modalityIcons: Record<string, Component> = {
@@ -644,34 +511,33 @@ function deriveSpaceTypesFromKbs(kbs: { config: { space_type?: string[] } | null
 // Embedding 表单
 const embeddingForm = reactive({
   model: '',
-  dimension: 1024,
+  dimension: null as number | null,
   batch_size: 32,
   normalize: true,
 })
 
-// 实际生效的 Embedding 模型：空间已固化 → 用空间配置；否则 fallback 到用户默认（首个可用）。
-// 后端文档处理/检索在空间未配时同样 fallback 到用户默认模型（document_pipeline._get_embedding_client_static）。
+// 实际生效的 Embedding 模型（严格模式）：空间已固化 → 用空间配置；未固化 → 无生效模型
+// （后端解析/检索在空间未绑定时显式报错，不再回落用户默认）。
 const effectiveEmbeddingModel = computed(
-  () => embeddingForm.model || embeddingModels.value[0]?.model || '',
+  () => embeddingForm.model || '',
 )
+// 维度展示：已保存值优先；未保存时实时取所选模型的探测维度
+// （模型配置保存/测试连接时自动探测写入 extra_config.dimension）
+const displayDimension = computed(() => {
+  if (embeddingForm.dimension) return embeddingForm.dimension
+  const selected = embeddingModels.value.find((m) => m.model === embeddingForm.model)
+  return selected?.dimension ?? "未检测（该模型尚未探测维度，保存/测试连接后自动写入）"
+})
 
 // Embedding 变更保护：空间已有文档时锁定 Embedding select，禁止修改
 // （不同模型向量不兼容，后端 _check_embedding_change_allowed 同样拒绝）。无文档时可自由修改。
 const documentCount = computed(() => stats.value?.document_count ?? 0)
 const embeddingLocked = computed(() => documentCount.value > 0)
 
-// LLM / ASR / VLM 表单
-const modelForm = reactive({
-  llm_model: '',
-  asr_model: '',
-  vlm_model: '',
-})
+// LLM/ASR/VLM 在知识库级配置（KbConfigView），空间级只承载 embedding
 
 const modelsSaving = ref(false)
 const embeddingModels = ref<AvailableModelItem[]>([])
-const llmModels = ref<AvailableModelItem[]>([])
-const vlmModels = ref<AvailableModelItem[]>([])
-const asrModels = ref<AvailableModelItem[]>([])
 
 // === 标签 ===
 
@@ -1023,10 +889,6 @@ async function fetchConfig() {
     configData.value = config
     stats.value = config.stats
     embeddingModels.value = modelData.embedding || []
-    llmModels.value = modelData.llm || []
-    // VLM 通用下拉：图片池 + 视频池合并（图片流解析在服务端有视频池回落）
-    vlmModels.value = [...(modelData.vlm_image || []), ...(modelData.vlm_video || [])]
-    asrModels.value = modelData.asr || []
 
     // 填充基本信息
     infoForm.name = config.name
@@ -1037,17 +899,9 @@ async function fetchConfig() {
     const emb = config.config?.embedding
     spaceTypes.value = deriveSpaceTypesFromKbs(kbList.items)
     embeddingForm.model = emb?.model || ''
-    embeddingForm.dimension = emb?.dimension ?? 1024
+    embeddingForm.dimension = emb?.dimension ?? null
     embeddingForm.batch_size = emb?.batch_size ?? 32
     embeddingForm.normalize = emb?.normalize ?? true
-
-    // 填充 LLM / ASR / VLM
-    const llmCfg = config.config?.llm as Record<string, unknown> | undefined
-    const asrCfg = config.config?.asr as Record<string, unknown> | undefined
-    const vlmCfg = config.config?.vlm as Record<string, unknown> | undefined
-    modelForm.llm_model = (llmCfg?.model as string) || ''
-    modelForm.asr_model = (asrCfg?.model as string) || ''
-    modelForm.vlm_model = (vlmCfg?.model as string) || ''
 
     // 从 space 对象取 visibility 与 owner（成员表自助退出口判据）
     const space = await spaceApi.getSpace(spaceId.value)
@@ -1096,15 +950,6 @@ async function handleSaveModels() {
         model: embeddingForm.model || undefined,
         batch_size: embeddingForm.batch_size,
         normalize: embeddingForm.normalize,
-      },
-      llm: {
-        model: modelForm.llm_model || undefined,
-      },
-      asr: {
-        model: modelForm.asr_model || undefined,
-      },
-      vlm: {
-        model: modelForm.vlm_model || undefined,
       },
     }
     await spaceApi.updateConfig(spaceId.value, payload)

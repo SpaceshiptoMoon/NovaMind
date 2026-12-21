@@ -566,6 +566,7 @@ async def process_document_task(
             # 任务状态回退到 PENDING，不累加重试次数
             task.status = TaskStatus.PENDING
             task.started_at = None
+            task.step_progress = None  # 延迟重跑从干净节点日志开始（防新旧两轮混线）
             task.error_message = f"[ASR 忙碌，{asr_defer_seconds}s 后重试] {asr_busy.message}"
             await session.commit()
 
@@ -771,6 +772,7 @@ async def _mark_retrying(
 
         task.retry_count = retry_count
         task.status = TaskStatus.PENDING
+        task.step_progress = None  # 自动重试从干净节点日志开始（防新旧两轮混线）
         task.error_message = f"[自动重试 {retry_count}/{max_tries}, 间隔 {retry_delay_seconds}s] {error_message[:300]}"
         task.queued_at = now_china()
         task.started_at = None
@@ -1086,7 +1088,11 @@ async def recover_orphan_documents() -> int:
                     trace_id=structlog.contextvars.get_contextvars().get("trace_id"),
                 )
 
-                # 复用原 task item，仅更新恢复后的入队状态
+                # 复用原 task item，仅更新恢复后的入队状态。
+                # 严格清空上一轮节点进度（2026-12-19 用户裁定修复）：不清空的话，
+                # 新旧两轮的节点记录混在同一张时间线里——上一轮「切分完成 03:29」+
+                # 本轮「解析处理中 22:14」会被渲染成「未解析就切分」的矛盾状态。
+                # 重跑的阶段由 begin_step 重新写入，不依赖残留记录。
                 task.retry_count = retry_count + 1
                 task.job_id = job.job_id
                 task.status = TaskStatus.PENDING
@@ -1094,6 +1100,7 @@ async def recover_orphan_documents() -> int:
                 task.started_at = None
                 task.completed_at = None
                 task.error_message = None
+                task.step_progress = None
                 await session.commit()
                 await bind_job_to_document(task.document_id, job.job_id)
                 # 清理旧残留 job（含 job_id 已不被任何 DB 字段引用的旧 job，如 doc-task-{task_id}），

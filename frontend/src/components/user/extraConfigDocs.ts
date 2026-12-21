@@ -1,14 +1,24 @@
 /**
  * 扩展配置（extra_config）文档数据：键清单/类型/默认值/说明。
- * 与后端消费点同源审计（model_config_service 构造点 + quirks._OVERRIDE_KEYS +
- * embedding dimension），后端不认识的键静默忽略——这里只列真实生效的键。
+ *
+ * 反向对齐约定：以后端客户端源码为唯一事实源，按 (model_type, protocol) 枚举
+ * 真实消费的键——后端不认识的键静默忽略，因此这里只列真实生效的键：
+ * - 构造参数：model_config_service 各 create_from_credentials 转发
+ *   （timeout/max_retries/max_concurrent/dimension）。
+ * - quirks 覆盖白名单（llm/quirks.py _OVERRIDE_KEYS）：stream_only/force_thinking/
+ *   supports_tools/supports_thinking/use_max_completion_tokens/think/auth_type。
+ * - 协议线消费差异：openai 兼容家族（OpenAICompatibleLLM 及 qwen_video 子类）消费
+ *   stream_only/use_max_completion_tokens/prompt_cache_key；ollama 线消费 think
+ *   （payload["think"]）；anthropic 线消费 auth_type（凭据头语义）。
+ * 注意：thinking_budget_ratio 后端有消费但不在 quirks 覆盖白名单内，
+ * extra_config 写了会被静默忽略，故刻意不列。
  */
 import type { ModelType } from '@/api/types'
 
 export interface ExtraConfigField {
   key: string
   type: 'boolean' | 'number' | 'string'
-  /** 建议默认（插入模板时写入的值） */
+  /** 建议默认（插入模板时写入的值）；undefined = 选择性声明键，不进模板 */
   default?: boolean | number | string
   desc: string
   /** 适用范围标注（如仅某协议） */
@@ -17,56 +27,154 @@ export interface ExtraConfigField {
   enum?: string[]
 }
 
-/** LLM/VLM 族共有键构造器 */
-function llmFamilyFields(modelType: 'llm' | 'vlm_image' | 'vlm_video'): ExtraConfigField[] {
-  const isOpenAiFamily = modelType !== 'vlm_video'
+/** 协议名（与后端 protocol 白名单同源：openai/qwen_video/anthropic/ollama/cohere） */
+type Protocol = string
+
+/** openai 兼容家族：OpenAICompatibleLLM 及其子类（qwen_video）共用同一套键 */
+const OPENAI_FAMILY_PROTOCOLS: Protocol[] = ['openai', 'qwen_video']
+
+/** 构造参数键：全模型类型通用，model_config_service 构造点逐一转发 */
+function commonFields(timeoutDefault: number): ExtraConfigField[] {
   return [
-    { key: 'timeout', type: 'number', default: 120, desc: '请求超时（秒）' },
+    { key: 'timeout', type: 'number', default: timeoutDefault, desc: '请求超时（秒）' },
     { key: 'max_retries', type: 'number', default: 3, desc: '失败重试次数' },
     { key: 'max_concurrent', type: 'number', default: 5, desc: '并发上限' },
-    { key: 'stream_only', type: 'boolean', default: false, desc: '模型仅支持流式调用，自动改走流式聚合' },
-    { key: 'force_thinking', type: 'boolean', default: false, desc: '连接探针直接带 enable_thinking', note: '仅 openai / qwen_video 协议（Qwen 系）' },
-    { key: 'supports_tools', type: 'boolean', default: false, desc: '显式声明工具调用能力（覆盖类默认）' },
-    { key: 'supports_thinking', type: 'boolean', default: false, desc: '显式声明思考模式能力（覆盖类默认）' },
-    { key: 'use_max_completion_tokens', type: 'boolean', default: false, desc: '输出上限改用 max_completion_tokens', note: '仅 OpenAI reasoning 系需要' },
-    ...(isOpenAiFamily
-      ? [{ key: 'prompt_cache_key', type: 'string' as const, desc: '提示缓存键（OpenAI 兼容）' }]
-      : []),
-    { key: 'auth_type', type: 'string', default: 'api_key', desc: '凭据头语义：x-api-key 或 Bearer', note: '仅 Anthropic 协议', enum: ['api_key', 'bearer'] },
   ]
 }
 
-/** 每个数据类型支持的扩展配置键（与后端消费点一一对应） */
-export const EXTRA_CONFIG_DOCS: Record<ModelType, ExtraConfigField[]> = {
-  llm: llmFamilyFields('llm'),
-  vlm_image: llmFamilyFields('vlm_image'),
-  vlm_video: llmFamilyFields('vlm_video'),
-  embedding: [
-    { key: 'timeout', type: 'number', default: 60, desc: '请求超时（秒）' },
-    { key: 'max_retries', type: 'number', default: 3, desc: '失败重试次数' },
-    { key: 'max_concurrent', type: 'number', default: 5, desc: '并发上限' },
-    { key: 'dimension', type: 'number', desc: '期望向量维度（注册时自动探测写回，一般无需手填）' },
-  ],
-  rerank: [
-    { key: 'timeout', type: 'number', default: 30, desc: '请求超时（秒）' },
-    { key: 'max_retries', type: 'number', default: 3, desc: '失败重试次数' },
-    { key: 'max_concurrent', type: 'number', default: 5, desc: '并发上限' },
-  ],
-  asr: [],
+/**
+ * 能力声明键（resolve_capabilities 消费）：显式 false 会覆盖客户端类默认——
+ * 例如 ollama/anthropic 客户端类默认支持工具，模板若自动填 false 会把工具
+ * 能力关掉。因此不带默认值，仅在类默认与实际模型不符时选择性填写。
+ */
+function capabilityFields(): ExtraConfigField[] {
+  return [
+    {
+      key: 'supports_tools',
+      type: 'boolean',
+      desc: '显式声明工具调用能力（覆盖类默认，仅在类默认与实际模型不符时填写）',
+    },
+    {
+      key: 'supports_thinking',
+      type: 'boolean',
+      desc: '显式声明思考模式能力（覆盖类默认，仅在类默认与实际模型不符时填写）',
+    },
+  ]
 }
 
-/** 该类型是否支持扩展配置 */
+/** openai 兼容家族键：false 与后端默认同值，模板填充不改变行为 */
+function openAiFamilyFields(): ExtraConfigField[] {
+  return [
+    {
+      key: 'stream_only',
+      type: 'boolean',
+      default: false,
+      desc: '模型仅支持流式调用，自动改走流式聚合',
+    },
+    {
+      key: 'force_thinking',
+      type: 'boolean',
+      default: false,
+      desc: '连接探针直接带 enable_thinking（Qwen 系强制思考场景）',
+      note: '仅影响连接测试探针，不改变运行时请求',
+    },
+    {
+      key: 'use_max_completion_tokens',
+      type: 'boolean',
+      default: false,
+      desc: '输出上限改用 max_completion_tokens',
+      note: '仅 OpenAI 官方 reasoning 系需要',
+    },
+    {
+      key: 'prompt_cache_key',
+      type: 'string',
+      desc: '提示缓存路由键：布尔 true 按模型名生成稳定键，或直接填字符串',
+    },
+  ]
+}
+
+/**
+ * 按 (model_type, protocol) 返回真实生效的键清单。
+ *
+ * Args:
+ *     t: 模型类型。
+ *     protocol: 协议名；未选时返回协议中立子集（构造参数 + 能力声明）。
+ */
+export function extraConfigFields(t: ModelType, protocol?: Protocol): ExtraConfigField[] {
+  if (t === 'embedding') {
+    return [
+      ...commonFields(60),
+      {
+        key: 'dimension',
+        type: 'number',
+        desc: '期望向量维度（注册时自动探测写回，一般无需手填）',
+      },
+    ]
+  }
+  if (t === 'rerank') {
+    return commonFields(30)
+  }
+  if (t === 'asr') {
+    return []
+  }
+  // llm / vlm_image / vlm_video：按协议分线（与后端 llm/vlm 注册表同源）
+  const base = [...commonFields(120), ...capabilityFields()]
+  if (protocol && OPENAI_FAMILY_PROTOCOLS.includes(protocol)) {
+    return [...base, ...openAiFamilyFields()]
+  }
+  if (protocol === 'anthropic') {
+    return [
+      ...base,
+      {
+        key: 'auth_type',
+        type: 'string',
+        default: 'api_key',
+        desc: '凭据头语义：x-api-key 或 Authorization: Bearer',
+        note: 'Anthropic 协议专属',
+        enum: ['api_key', 'bearer'],
+      },
+    ]
+  }
+  if (protocol === 'ollama') {
+    return [
+      ...base,
+      {
+        key: 'think',
+        type: 'boolean',
+        default: false,
+        desc: 'Ollama 思考开关：false 强制关（非思考模型静默忽略，无副作用）',
+        note: '仅 ollama 协议；思考型模型服务端默认开，配 false 可全链路默认关',
+      },
+      {
+        key: 'num_ctx',
+        type: 'number',
+        desc: '上下文窗口 token 数（不配则跟随服务端默认，RAG 长提示可能被静默截断）',
+        note: '仅 ollama 协议；部署物理属性，长上下文场景显式声明',
+      },
+    ]
+  }
+  return base
+}
+
+/** 该类型是否支持扩展配置（协议未选时按协议中立子集判断） */
 export function supportsExtraConfig(t: ModelType): boolean {
-  return (EXTRA_CONFIG_DOCS[t]?.length ?? 0) > 0
+  return extraConfigFields(t).length > 0
 }
 
-/** 生成 JSON 模板（写入建议默认值，可直接改值后提交） */
-export function extraConfigTemplate(t: ModelType): string {
+/**
+ * 生成 JSON 模板（写入建议默认值，可直接改值后提交）。
+ *
+ * 选择性声明键（无 default 的能力声明/路由键）不写入模板——写 false 或空串
+ * 都会被后端当作显式声明而改变行为。
+ *
+ * Args:
+ *     t: 模型类型。
+ *     protocol: 协议名；未选时按协议中立子集生成。
+ */
+export function extraConfigTemplate(t: ModelType, protocol?: Protocol): string {
   const skeleton: Record<string, boolean | number | string> = {}
-  for (const f of EXTRA_CONFIG_DOCS[t] ?? []) {
+  for (const f of extraConfigFields(t, protocol)) {
     if (f.default !== undefined) skeleton[f.key] = f.default
-    else if (f.type === 'number') skeleton[f.key] = 0
-    else skeleton[f.key] = ''
   }
   return JSON.stringify(skeleton, null, 2)
 }

@@ -215,6 +215,9 @@ class BaseLLM(ABC):
         top_p: float = 0.8,
         response_format: dict[str, Any] | None = None,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> str:
         """
         生成文本
@@ -229,6 +232,18 @@ class BaseLLM(ABC):
                 anthropic/ollama 收参但静默丢弃（约束退化为纯提示词）。
                 调用方不应假设约束一定生效，JSON 输出须配提取容错
                 （见 shared/utils/llm_response）。
+            thinking: 统一思考控制。None=跟随模型级默认（extra_config 经 quirks
+                下发，不声明则跟随服务端默认）；bool=强制开/关；
+                "low"/"medium"/"high"=档位，各线按模型能力静默降级，永不报错。
+                各线映射：ollama→payload.think；openai 兼容→extra_body.enable_thinking
+                （官方端点改发 reasoning_effort）；anthropic→thinking{type,budget}。
+                优先级高于 enable_thinking 旧参数。
+            stop: 停机序列（str 或 list[str]）。openai→stop、ollama→options.stop、
+                anthropic→stop_sequences。
+            seed: 随机种子。openai/ollama 生效；anthropic 无对应参数，静默忽略。
+            enable_thinking: 旧布尔参数，保留兼容：openai/anthropic 线视作 thinking
+                的布尔别名；ollama 线忽略（布尔无法区分显式 False），思考开关
+                用 thinking 或 extra_config.think。
 
         Returns:
             生成的文本
@@ -243,6 +258,9 @@ class BaseLLM(ABC):
         temperature: float = 0.7,
         top_p: float = 0.8,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> AsyncGenerator[str, None]:
         """
         流式生成文本
@@ -252,6 +270,7 @@ class BaseLLM(ABC):
             max_tokens: 最大生成 token 数
             temperature: 温度参数
             top_p: top_p 参数
+            thinking/stop/seed/enable_thinking: 语义同 generate_text。
 
         Yields:
             str: 生成的文本片段
@@ -275,6 +294,9 @@ class BaseLLM(ABC):
         top_p: float = 0.8,
         tool_choice: str = "auto",
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> "LLMResponseWithTools":
         """支持工具调用的文本生成
 
@@ -285,6 +307,7 @@ class BaseLLM(ABC):
             temperature: 温度参数
             top_p: top_p 参数
             tool_choice: 工具选择策略，"auto"/"none"/"required"
+            thinking/stop/seed/enable_thinking: 语义同 generate_text。
 
         Returns:
             LLMResponseWithTools: 包含 content、tool_calls、finish_reason
@@ -302,6 +325,9 @@ class BaseLLM(ABC):
                 temperature=temperature,
                 top_p=top_p,
                 enable_thinking=enable_thinking,
+                thinking=thinking,
+                stop=stop,
+                seed=seed,
             )
             return LLMResponseWithTools(content=content, tool_calls=None, finish_reason="stop")
         raise NotImplementedError("此 LLM 后端不支持工具调用")
@@ -315,6 +341,9 @@ class BaseLLM(ABC):
         top_p: float = 0.8,
         tool_choice: str = "auto",
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> AsyncGenerator[ToolStreamEvent, None]:
         """支持工具调用的流式生成。
 
@@ -322,6 +351,7 @@ class BaseLLM(ABC):
         有工具时默认不支持（抛 NotImplementedError），支持原生流式工具调用的
         后端（如 OpenAICompatibleLLM）覆盖此方法。上层（AgentLLM）捕获
         NotImplementedError 后降级为非流式。
+        thinking/stop/seed/enable_thinking: 语义同 generate_text。
         """
         if not tools:
             async for chunk in self.generate_text_stream(
@@ -330,6 +360,9 @@ class BaseLLM(ABC):
                 temperature=temperature,
                 top_p=top_p,
                 enable_thinking=enable_thinking,
+                thinking=thinking,
+                stop=stop,
+                seed=seed,
             ):
                 yield ToolStreamEvent(type="content", content=chunk)
             yield ToolStreamEvent(type="done", finish_reason="stop")
@@ -346,10 +379,14 @@ class BaseLLM(ABC):
         top_p: float = 0.8,
         response_format: dict[str, Any] | None = None,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> "LLMResponse":
         """非流式结构化生成——默认委托给 generate_text()
 
         子类（如 OpenAICompatibleLLM）可覆盖以提取 reasoning_content。
+        thinking/stop/seed/enable_thinking: 语义同 generate_text。
         """
         content = await self.generate_text(
             prompt=prompt,
@@ -358,6 +395,9 @@ class BaseLLM(ABC):
             top_p=top_p,
             response_format=response_format,
             enable_thinking=enable_thinking,
+            thinking=thinking,
+            stop=stop,
+            seed=seed,
         )
         return LLMResponse(content=content)
 
@@ -368,11 +408,15 @@ class BaseLLM(ABC):
         temperature: float = 0.7,
         top_p: float = 0.8,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> AsyncGenerator["StreamChunk", None]:
         """流式结构化生成——默认委托给 generate_text_stream()
 
         将纯文本块封装为 StreamChunk(type="content")，
         子类（如 OpenAICompatibleLLM）可覆盖以分离 reasoning/content。
+        thinking/stop/seed/enable_thinking: 语义同 generate_text。
         """
         async for chunk in self.generate_text_stream(
             prompt=prompt,
@@ -380,6 +424,9 @@ class BaseLLM(ABC):
             temperature=temperature,
             top_p=top_p,
             enable_thinking=enable_thinking,
+            thinking=thinking,
+            stop=stop,
+            seed=seed,
         ):
             yield StreamChunk(type="content", text=chunk)
 

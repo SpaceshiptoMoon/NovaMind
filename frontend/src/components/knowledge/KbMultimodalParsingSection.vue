@@ -60,29 +60,10 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="configForm.imageStrategy !== 'deepdoc_ocr'" label="备用 VLM">
-          <el-select
-            v-model="configForm.imageVlmFallbackModel"
-            clearable
-            filterable
-            placeholder="留空：主模型配额/鉴权失败时不回退"
-            style="width: 100%"
-          >
-            <el-option
-              v-for="model in vlmModels"
-              :key="model.model"
-              :label="model.model"
-              :value="model.model"
-            />
-          </el-select>
-          <span class="field-hint">
-            主模型因配额/鉴权失败时，用该备用模型重试一次（建议选不同厂商模型）
-          </span>
-        </el-form-item>
         <el-form-item v-if="configForm.imageStrategy !== 'deepdoc_ocr'" label="配额失败跳过">
           <el-switch v-model="configForm.imageVlmSkipOnQuotaError" />
           <span class="field-hint">
-            主备模型均因配额/鉴权失败时写占位描述继续（文档不失败）；默认关闭=任务失败可修复配置后重试
+            主模型因配额/鉴权失败时写占位描述继续（文档不失败）；默认关闭=任务失败可修复配置后重试
           </span>
         </el-form-item>
       </el-form>
@@ -260,25 +241,6 @@
             仅列出 VLM(视频) 类型模型（注册时类型选「VLM 视频」，协议 qwen_video）；图片模型不支持视频输入
           </span>
         </el-form-item>
-        <el-form-item label="备用 VLM">
-          <el-select
-            v-model="configForm.videoVlmFallbackModel"
-            clearable
-            filterable
-            placeholder="留空：主模型配额/鉴权失败时不回退"
-            style="width: 100%"
-          >
-            <el-option
-              v-for="model in vlmVideoModels"
-              :key="model.model"
-              :label="model.model"
-              :value="model.model"
-            />
-          </el-select>
-          <span class="field-hint">
-            主模型因配额/鉴权失败时，用该备用模型对失败帧重试一次（建议选不同厂商模型）
-          </span>
-        </el-form-item>
         <el-form-item label="配额失败跳过">
           <el-switch v-model="configForm.videoVlmSkipOnQuotaError" />
           <span class="field-hint">
@@ -339,6 +301,25 @@
             <el-option label="韩文" value="ko" />
           </el-select>
         </el-form-item>
+        <el-form-item v-if="configForm.videoStrategy === 'rewrite'" label="重写 LLM">
+          <el-select
+            v-model="configForm.videoRewriteLlmModel"
+            clearable
+            filterable
+            placeholder="必选：rewrite 策略需润色 LLM，留空解析期报错"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="model in llmModels"
+              :key="model.model"
+              :label="model.model"
+              :value="model.model"
+            />
+          </el-select>
+          <span class="field-hint">
+            逐帧描述完成后，用该 LLM 重写润色为连贯叙述（严格模式：留空解析期报错）
+          </span>
+        </el-form-item>
         <el-form-item label="步骤综合">
           <el-switch v-model="configForm.videoStepsEnabled" />
           <span class="field-hint">
@@ -350,7 +331,7 @@
             v-model="configForm.videoStepsLlmModel"
             clearable
             filterable
-            placeholder="留空时继承空间默认 LLM"
+            placeholder="留空时使用用户默认 LLM"
             style="width: 100%"
           >
             <el-option
@@ -381,7 +362,7 @@
             v-model="configForm.videoNarrativeLlmModel"
             clearable
             filterable
-            placeholder="留空时继承空间默认 LLM"
+            placeholder="留空时使用用户默认 LLM"
             style="width: 100%"
           >
             <el-option
@@ -562,7 +543,6 @@ type MultimodalParsingFormModel = {
   imageStrategy: ImageStrategy
   imageOcrTask: 'document_parsing' | 'multi_lan' | null
   imageVlmModel: string
-  imageVlmFallbackModel: string
   imageVlmSkipOnQuotaError: boolean
   videoStrategy: VideoStrategy
   videoFrameInterval: number
@@ -581,9 +561,9 @@ type MultimodalParsingFormModel = {
   videoAsrModel: string
   videoAsrLanguage: string
   videoHotwordsText: string
-  videoVlmFallbackModel: string
   videoVlmSkipOnQuotaError: boolean
   videoStepsEnabled: boolean
+  videoRewriteLlmModel: string
   videoStepsLlmModel: string
   videoStepsMaxSteps: number
   videoNarrativeSynthesis: boolean

@@ -265,20 +265,6 @@ def build_engine_mineru_config() -> "MineruEngineConfig":
     )
 
 
-def _resolve_default_local_asr_model() -> str:
-    """解析本地 ASR 默认档位名（faster-whisper-{slug}）。
-
-    与引擎、部署预装同一解析（``resolve_local_whisper_model_slug``）：YAML
-    ``knowledge_base.parsing.local_whisper_model`` 显式档位优先；未配置时按推理
-    设备选默认档（有 CUDA → large-v3，仅 CPU → small，无 GPU 自动降级）。此名字
-    同时用于路由判定、转写日志/pipeline_result 透出与解析快照指纹，保证
-    「配置 → 路由 → 产物标注」全链一致——实际生效的档位变了，指纹也随之变化。
-    """
-    from novamind.engines.document.media.audio import resolve_local_whisper_model_slug
-
-    return f"faster-whisper-{resolve_local_whisper_model_slug(_build_engine_audio_config())}"
-
-
 async def _run_asr_transcription(
     *,
     file_content: bytes,
@@ -408,15 +394,14 @@ async def _transcribe_video_audio(
 
     音轨提取必须有原始文件（归一化产物带 ``-an`` 已丢音轨）：优先
     ``file_path``（worker 落盘路径），否则 ``file_content`` 写临时文件。
-    两者均缺时返回空列表（能力缺失方向安全——告警跳过，文档不失败）。
 
-    失败语义（与音频文档的致命语义不同：视频旁白是增强能力，帧描述
-    独立可用，旁白获取失败不应拖死文档）：
-    - 本地 ASR 忙碌（LocalASRBusyError）原样上抛：延后重入队不吞；
-    - 凭证缺失 / 提取失败 / ASR 失败：告警跳过返回空列表。
+    严格模式（transcribe_audio 为用户显式开启）：配置错误/凭证缺失/提取
+    失败/ASR 失败一律抛错暴露，不做「告警跳过旁白继续」的静默降级。
+    仅文件本身无音轨（提取产物为空）视为内容属性返回空列表。
+    本地 ASR 忙碌（LocalASRBusyError）原样上抛：延后重入队不吞。
 
     Returns:
-        ASR segments（可为空列表 = 无音轨/转写失败/无可用输入）。
+        ASR segments（空列表 = 文件本身无音轨）。
     """
     # 音轨源文件就位：file_path 直用；bytes 落临时盘
     audio_source: str | None = file_path
@@ -432,27 +417,17 @@ async def _transcribe_video_audio(
         audio_source = tmp_audio_src
     try:
         if audio_source is None:
-            logger.warning(
-                "视频音轨转写跳过：无原始文件可用（file_path/file_content 均缺）",
-                document_id=document.id,
+            raise RuntimeError(
+                "视频音轨转写失败：无原始文件可用（file_path/file_content 均缺）"
             )
-            return []
 
         from novamind.engines.document.media.video import (
-            AudioTrackExtractionError,
             extract_audio_track,
         )
 
-        try:
-            asr_protocol, asr_model, asr_api_key, asr_base_url = await _resolve_asr_route(
-                document, model_config_port, asr_model
-            )
-        except PermanentProcessingError as exc:
-            logger.warning(
-                "视频音轨 ASR 凭证缺失，跳过音轨（帧描述继续）",
-                document_id=document.id, error=str(exc),
-            )
-            return []
+        asr_protocol, asr_model, asr_api_key, asr_base_url = await _resolve_asr_route(
+            document, model_config_port, asr_model
+        )
 
         # 本地 ASR：锁在音轨提取前获取——忙碌重入队时不白跑 ffmpeg 提取
         local_lock_acquired = False
@@ -469,6 +444,7 @@ async def _transcribe_video_audio(
         try:
             audio_bytes = await asyncio.to_thread(extract_audio_track, audio_source)
             if not audio_bytes:
+                # 文件本身无音轨：内容属性而非失败
                 return []
             return await _run_asr_transcription(
                 file_content=audio_bytes,
@@ -483,18 +459,6 @@ async def _transcribe_video_audio(
                 hotwords=hotwords,
                 logger=logger,
             )
-        except AudioTrackExtractionError as exc:
-            logger.warning(
-                "视频音轨提取失败，跳过音轨继续帧描述",
-                document_id=document.id, error=str(exc),
-            )
-            return []
-        except Exception as exc:
-            logger.warning(
-                "视频音轨 ASR 失败，跳过音轨继续帧描述（旁白信息缺失但文档不失败）",
-                document_id=document.id, error=str(exc),
-            )
-            return []
         finally:
             if local_lock_acquired:
                 from novamind.engines.document.media.audio import release_asr_slot
@@ -638,11 +602,12 @@ async def _synthesize_steps(
                 response_format={"type": "json_object"},
             )
         except Exception as exc:
-            logger.warning(
-                "步骤综合 LLM 调用失败，跳过步骤 chunks（帧级 chunks 保留）",
-                document_id=document.id, attempt=attempt + 1, error=str(exc),
-            )
-            return None
+            # 严格模式：LLM 调用失败直接抛错暴露（步骤综合已显式启用），
+            # 不静默降级为无步骤 chunks
+            raise PermanentProcessingError(
+                document_id=document.id,
+                error_message=f"步骤综合 LLM 调用失败：{exc}",
+            ) from exc
 
         steps = _parse_steps_json(response)
         if not steps:
@@ -859,8 +824,7 @@ async def process_video_document(
     strategy = video_config.get("strategy") or parsing_config.get("video_strategy") or "simple"
     frame_interval = video_config.get("frame_interval", 5)
     max_frames = video_config.get("max_frames", 60)
-    # VLM 降级开关：主模型配额/鉴权失败时回退的备用模型；以及全帧失败时是否跳过 VLM。
-    vlm_fallback_model = video_config.get("vlm_fallback_model")
+    # VLM 降级开关：全帧失败时是否跳过 VLM 写占位继续。
     vlm_skip_on_quota_error = bool(video_config.get("vlm_skip_on_quota_error", False))
     # VLM 逐帧/逐组描述并发数：系统级性能旋钮，由 YAML 配置
     # knowledge_base.parsing.video_vlm_concurrency 控制（默认 4，范围 1~20），
@@ -940,9 +904,16 @@ async def process_video_document(
         # video.language），热词沿用同一视频子配置，留空 = 不注入；引擎参数
         # （档位/设备/束宽/VAD）与音频文档共用 YAML 全局配置（_build_engine_audio_config）。
         engine_audio_config = _build_engine_audio_config()
-        audio_asr_model = (
-            video_config.get("asr_model") or _resolve_default_local_asr_model()
-        )
+        # 严格模式：音轨转写已显式启用即必须选择 ASR 模型
+        audio_asr_model = video_config.get("asr_model")
+        if not audio_asr_model:
+            raise PermanentProcessingError(
+                document_id=document.id,
+                error_message=(
+                    f"视频 {document.filename} 已启用旁白转写但未配置 ASR 模型，"
+                    "请在知识库视频解析配置中选择（本地 Whisper 各档位或云端模型）"
+                ),
+            )
         audio_segments = await _transcribe_video_audio(
             document=document,
             file_path=file_path,
@@ -1054,7 +1025,7 @@ async def process_video_document(
     # 不读扁平 parsing_config["vlm_model"]：build_runtime_parsing_config 把 image.vlm_model
     # 与 video.vlm_model 共写同一扁平 result["vlm_model"]，video 留空时残留 image 的模型，
     # 视频会静默串用图片的 VLM（跨模态污染，且是不可追踪的兜底）。留空即抛错，不回退用户
-    # 默认（守"没选不兜底"原则，与图片路径一致）。vlm_fallback_model 是用户显式配置的备用，保留。
+    # 默认（守"没选不兜底"原则，与图片路径一致）。
     vlm_model_name = video_config.get("vlm_model")
     if not vlm_model_name:
         raise PermanentProcessingError(
@@ -1064,11 +1035,6 @@ async def process_video_document(
             ),
         )
     vlm_client = await mcs.get_vlm_client_by_model(document.uploader_id, vlm_model_name, model_type="vlm_video")
-    vlm_fallback_client = None
-    if vlm_fallback_model:
-        vlm_fallback_client = await mcs.get_vlm_client_by_model(
-            document.uploader_id, vlm_fallback_model, model_type="vlm_video"
-        )
 
     from novamind.shared.prompts.templates import PromptManager
 
@@ -1093,7 +1059,6 @@ async def process_video_document(
             grouped_descs = await describe_grouped(
                 frames, group_size, vlm_client, grouped_prompt,
                 logger=logger, vlm_model=vlm_model_name,
-                vlm_fallback_client=vlm_fallback_client, vlm_fallback_model=vlm_fallback_model,
                 is_quota_error=_is_vlm_quota_or_auth_error,
                 log_context=base_log_ctx, cancelled_check=cancelled_check,
                 concurrency=vlm_concurrency, stats=vlm_stats,
@@ -1308,17 +1273,21 @@ async def process_video_document(
             # rewrite：逐帧 single 描述 + LLM 重写连贯（保留锚点）；返回 (full_text, descriptions)
             single_prompt = PromptManager.get_template("video_frame_description")
             rewrite_prompt = PromptManager.get_template("video_frame_rewrite_prompt")
-            llm_model_name = await mcs.get_user_default_model_name(document.uploader_id, "llm")
+            # 严格模式：rewrite 策略的 LLM 必须显式配置（rewrite_llm_model），
+            # 不回落用户默认
+            llm_model_name = video_config.get("rewrite_llm_model")
             if not llm_model_name:
                 raise PermanentProcessingError(
                     document_id=document.id,
-                    error_message=f"视频 {document.filename} rewrite 策略需配置 LLM 模型",
+                    error_message=(
+                        f"视频 {document.filename} rewrite（重写连贯）策略需配置 LLM 模型，"
+                        "请在知识库视频解析配置中选择重写 LLM"
+                    ),
                 )
             llm_client = await mcs.get_llm_client_by_model(document.uploader_id, llm_model_name)
             full_text, descriptions = await describe_rewrite(
                 frames, vlm_client, llm_client, single_prompt, rewrite_prompt,
                 logger=logger, vlm_model=vlm_model_name, llm_model=llm_model_name,
-                vlm_fallback_client=vlm_fallback_client, vlm_fallback_model=vlm_fallback_model,
                 is_quota_error=_is_vlm_quota_or_auth_error,
                 log_context=base_log_ctx, cancelled_check=cancelled_check,
                 concurrency=vlm_concurrency, stats=vlm_stats,
@@ -1330,7 +1299,6 @@ async def process_video_document(
             descriptions = await describe_single(
                 frames, vlm_client, single_prompt,
                 logger=logger, vlm_model=vlm_model_name,
-                vlm_fallback_client=vlm_fallback_client, vlm_fallback_model=vlm_fallback_model,
                 is_quota_error=_is_vlm_quota_or_auth_error,
                 log_context=base_log_ctx, cancelled_check=cancelled_check,
                 concurrency=vlm_concurrency, stats=vlm_stats,
@@ -1366,8 +1334,8 @@ async def process_video_document(
             hint = ""
             if all_quota:
                 hint = (
-                    "（VLM 配额/鉴权不可用。可在知识库视频解析配置中设置 vlm_fallback_model "
-                    "回退备用模型，或开启 vlm_skip_on_quota_error 跳过 VLM。）"
+                    "（VLM 配额/鉴权不可用。可更换知识库视频解析配置中的 VLM 模型，"
+                    "或开启 vlm_skip_on_quota_error 跳过 VLM。）"
                 )
             raise DocumentProcessingError(
                 document_id=document.id,
@@ -1398,19 +1366,20 @@ async def process_video_document(
     # 失败/缺口重试 1 次后降级 None（帧级 chunks 保留，文档不失败）。
     steps_items: list[tuple[str, dict[str, Any]]] | None = None
     if bool(video_config.get("steps_enabled", False)):
+        # 严格模式：步骤综合已启用即必须显式配置 LLM，缺失直接失败暴露
         steps_llm_name = video_config.get("steps_llm_model")
         if not steps_llm_name:
-            steps_llm_name = await mcs.get_user_default_model_name(document.uploader_id, "llm")
+            raise PermanentProcessingError(
+                document_id=document.id,
+                error_message=(
+                    f"视频 {document.filename} 已启用步骤综合但未配置 LLM 模型，"
+                    "请在知识库视频解析配置中选择综合 LLM"
+                ),
+            )
         steps_ok = bool(steps_llm_name)
         if steps_llm_name:
-            try:
-                steps_llm_client = await mcs.get_llm_client_by_model(document.uploader_id, steps_llm_name)
-            except Exception as exc:
-                logger.warning(
-                    "步骤综合 LLM 客户端装配失败，跳过步骤 chunks（帧级 chunks 保留）",
-                    document_id=document.id, model=steps_llm_name, error=str(exc),
-                )
-                steps_ok = False
+            # 严格模式：客户端装配失败直接失败暴露，不再跳过步骤 chunks
+            steps_llm_client = await mcs.get_llm_client_by_model(document.uploader_id, steps_llm_name)
         if steps_ok and steps_llm_name:
             max_steps = int(video_config.get("steps_max_steps") or 30)
             steps = await _synthesize_steps(
@@ -1592,17 +1561,6 @@ def _audio_clean_fingerprint_params(audio_config: dict[str, Any]) -> dict[str, A
     }
 
 
-def _space_asr_cfg(space_config: dict | None) -> dict:
-    """取空间默认 ASR 配置节，显式 null 视同未配置。
-
-    历史空间行的 config 可能存显式 "asr": null（旧创建序列化未 exclude_none），
-    而 dict.get(key, default) 的默认值只对键缺失生效、对显式 null 不生效——
-    直接 .get("asr", {}).get("model") 会对未配置 ASR 的新空间 AttributeError
-    （2026-10 配置矩阵真测暴露），故统一在此 or {} 归一。
-    """
-    return (space_config or {}).get("asr") or {}
-
-
 def _parsing_media_section(pipeline_config: dict | None, name: str) -> dict:
     """取解析配置的媒体模态配置节（audio/video/image），显式 null 视同未配置。
 
@@ -1610,7 +1568,7 @@ def _parsing_media_section(pipeline_config: dict | None, name: str) -> dict:
     显式 null 键；dict.get(key, {}) 的默认值只对键缺失生效、对显式 null
     不生效，直接链式 .get 会让下游在 None 上 AttributeError（2026-10-29
     端到端实测：未配 audio/video 的知识库上传音频/视频必崩）。统一在此
-    ``or {}`` 归一，读法与 :func:`_space_asr_cfg` 同款。
+    ``or {}`` 归一。
     """
     parsing = (pipeline_config or {}).get("parsing", {}) or {}
     return parsing.get(name) or {}
@@ -1635,19 +1593,19 @@ async def process_audio_document(
     ctx = await load_pipeline_context(session, document, task)
     pipeline_config = ctx.pipeline_config
     audio_config = _parsing_media_section(pipeline_config, "audio")
-    space_asr_cfg = _space_asr_cfg(ctx.space.config if ctx.space else None)
-    # 默认本地 ASR（用户裁定 2026-09-23）：未显式选 ASR 模型时默认走本地
-    # faster-whisper（本地推理免费，部署期预装模型，见 deploy.sh
-    # prepare_local_whisper_model）——这不是「串用别的云端配置」的静默兜底，
-    # 而是有明确默认语义的降级路径；转写日志会记录实际生效的 protocol:model。
-    # 显式配置了云端模型但凭证缺失时仍然抛错（不串用其它配置，审计 P1#8）。
-    # 默认档位来自 YAML local_whisper_model（留空时按推理设备自动选择：有 CUDA →
-    # large-v3，仅 CPU → small）。
-    asr_model = (
-        audio_config.get("asr_model")
-        or space_asr_cfg.get("model")
-        or _resolve_default_local_asr_model()
-    )
+    # 严格模式（2026-12-18 用户裁定，取代旧「未选默认走本地」语义）：ASR 模型
+    # 必须在知识库音频解析配置中显式选择（本地 Whisper 各档位或云端模型），
+    # 缺失直接失败暴露，不做任何默认回退。显式配置了云端模型但凭证缺失时
+    # 仍然抛错（不串用其它配置，审计 P1#8）。
+    asr_model = audio_config.get("asr_model")
+    if not asr_model:
+        raise PermanentProcessingError(
+            document_id=document.id,
+            error_message=(
+                f"音频 {document.filename} 解析需配置 ASR 模型："
+                "请在知识库音频解析配置中选择（本地 Whisper 各档位或云端模型）"
+            ),
+        )
     language = audio_config.get("language")
     # ASR 热词：仅本地协议生效（云端协议在 _run_asr_transcription 内告警忽略）
     asr_hotwords: list[str] | None = audio_config.get("hotwords") or None
@@ -1877,22 +1835,17 @@ async def process_audio_document(
     clean_enabled = bool(audio_config.get("clean_enabled"))
     clean_full_text = ""
     if clean_enabled:
+        # 严格模式：清洗已启用即必须显式配置清洗 LLM，缺失/失败直接抛错暴露
         clean_llm_model = str(audio_config.get("clean_llm_model") or "")
-        try:
-            if not clean_llm_model:
-                clean_llm_model = await mcs.get_user_default_model_name(
-                    document.uploader_id, "llm"
-                ) or ""
-            clean_llm = (
-                await mcs.get_llm_client_by_model(document.uploader_id, clean_llm_model)
-                if clean_llm_model else None
+        if not clean_llm_model:
+            raise PermanentProcessingError(
+                document_id=document.id,
+                error_message=(
+                    f"音频 {document.filename} 已启用清洗但未配置清洗 LLM 模型，"
+                    "请在知识库音频解析配置中选择清洗模型"
+                ),
             )
-        except Exception as llm_exc:
-            logger.warning(
-                "清洗 LLM 客户端获取失败，本次跳过清洗（raw 入库）",
-                document_id=document.id, model=clean_llm_model, error=str(llm_exc),
-            )
-            clean_llm = None
+        clean_llm = await mcs.get_llm_client_by_model(document.uploader_id, clean_llm_model)
         if clean_llm is not None:
             cleaned_lines, clean_metrics = await clean_transcript_lines(
                 transcript_lines, clean_llm, logger, document_id=document.id,

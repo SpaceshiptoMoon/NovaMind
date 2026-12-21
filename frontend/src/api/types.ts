@@ -181,6 +181,8 @@ export interface ModelConfigTestResponse {
 export interface AvailableModelItem {
   model: string
   protocol: string
+  /** 向量维度（仅 embedding 类型；保存/测试连接时自动探测） */
+  dimension?: number | null
 }
 
 export interface AvailableModelsResponse {
@@ -232,53 +234,7 @@ export interface ModelProviderListResponse {
   items: ModelProviderInfo[]
 }
 
-export interface ModelInstance {
-  id: number
-  user_id: number
-  provider: string
-  /** 厂商展示名 */
-  label: string
-  name: string
-  /** 通信协议（创建时从目录固化） */
-  protocol: string
-  base_url: string | null
-  /** 已脱敏：'****' 表示已设置 */
-  api_key: string | null
-  api_key_configured: boolean
-  extra_config: Record<string, unknown> | null
-  /** 实例下的模型行 */
-  models: ModelConfig[]
-  created_at: string
-  updated_at: string
-}
-
-export interface CreateModelInstanceRequest {
-  provider: string
-  name: string
-  base_url?: string
-  api_key?: string
-  extra_config?: Record<string, unknown>
-}
-
-export interface UpdateModelInstanceRequest {
-  name?: string
-  base_url?: string
-  api_key?: string // 留空 = 沿用原值
-  extra_config?: Record<string, unknown>
-}
-
-export interface ModelInstanceListResponse {
-  total: number
-  items: ModelInstance[]
-}
-
 /** 在实例下注册模型（凭据从实例取，不允许行内凭据） */
-export interface AddInstanceModelRequest {
-  model_type: ModelType
-  model: string
-  extra_config?: Record<string, unknown>
-}
-
 export interface SetDefaultModelRequest {
   model_type: ModelType
 }
@@ -344,18 +300,6 @@ export interface SpaceConfigEmbeddingUpdate {
   normalize?: boolean
 }
 
-export interface SpaceLLMConfig {
-  model?: string // LLM 模型名称
-}
-
-export interface SpaceASRConfig {
-  model?: string // ASR 模型名称（如 whisper-1）
-}
-
-export interface SpaceVLMConfig {
-  model?: string // VLM 模型名称（视频帧/图片描述）
-}
-
 export interface SpaceConfig {
   /**
    * 遗留字段：数据类型（space_type）已下放到知识库（KB）级配置。
@@ -365,9 +309,6 @@ export interface SpaceConfig {
   description?: string
   tags?: string[]
   embedding?: SpaceConfigEmbedding
-  llm?: SpaceLLMConfig // 默认 LLM 配置（问题生成、查询改写、摘要）
-  asr?: SpaceASRConfig // 默认 ASR 配置（音频转文字）
-  vlm?: SpaceVLMConfig // 默认 VLM 配置（暂未启用）
   storage?: Record<string, unknown>
   ui?: Record<string, unknown>
   defaults?: Record<string, unknown>
@@ -423,9 +364,6 @@ export interface SpaceConfigUpdateRequest {
   description?: string
   tags?: string[]
   embedding?: SpaceConfigEmbeddingUpdate
-  llm?: SpaceLLMConfig
-  asr?: SpaceASRConfig
-  vlm?: SpaceVLMConfig
   defaults?: Record<string, unknown>
   limits?: Record<string, unknown>
 }
@@ -473,7 +411,6 @@ export interface VideoParsingConfig {
   max_frames?: number
   vlm_description_enabled?: boolean
   vlm_model?: string
-  vlm_fallback_model?: string
   vlm_skip_on_quota_error?: boolean
   /** 场景抽帧切换点阈值（strategy=scene），0~1，默认 0.3 */
   scene_threshold?: number
@@ -503,13 +440,15 @@ export interface VideoParsingConfig {
   hotwords?: string[]
   /** 步骤综合：LLM 汇总双轨描述输出带时间区间的操作步骤（覆盖率校验防遗漏） */
   steps_enabled?: boolean
-  /** 步骤综合 LLM 模型名（留空 = 用户默认 LLM） */
+  /** 重写连贯策略（strategy=rewrite）的润色 LLM 模型名；严格模式：未选解析期报错 */
+  rewrite_llm_model?: string
+  /** 步骤综合 LLM 模型名（已启用时必填，留空解析期报错） */
   steps_llm_model?: string
   /** 步骤条目上限，1~200，默认 30 */
   steps_max_steps?: number
   /** 叙事合成：解析完成后自动合成章节化连贯叙事文档（Map-Reduce，与碎片块并存；检索命中后附章节摘要） */
   narrative_synthesis?: boolean
-  /** 叙事合成 LLM 模型名（留空 = 用户默认 LLM） */
+  /** 叙事合成 LLM 模型名（叙事合成启用时必填；缺失时触发/解析期报错——严格模式） */
   narrative_llm_model?: string
 }
 
@@ -573,9 +512,7 @@ export interface ImageParsingConfig {
   /** 仅 external_ocr 消费：document_parsing(PDF 整本直传带版面)/multi_lan(逐页纯文本)；空=按文件形态自动 */
   ocr_task?: 'document_parsing' | 'multi_lan' | null
   vlm_model?: string
-  /** VLM 主模型配额/鉴权失败时回退的备用模型名；空=不回退（与视频同名参数同语义） */
-  vlm_fallback_model?: string
-  /** 主备均配额/鉴权失败时写占位描述继续；默认 false=fail fast */
+  /** 主模型配额/鉴权失败时写占位描述继续；默认 false=fail fast */
   vlm_skip_on_quota_error?: boolean
 }
 
@@ -623,6 +560,8 @@ export interface QuestionGenerationConfig {
 export interface WikiGenerationConfig {
   enabled?: boolean
   llm?: QuestionGenerationLLMConfig
+  /** Wiki 页是否向量化入库参与检索；false=仅浏览层。开启时 embedding 失败显式报错 */
+  vector_index_enabled?: boolean
   granularity?: 'focused' | 'standard' | 'exhaustive'
   max_pages_per_ingest?: number
   content_instructions?: string | null

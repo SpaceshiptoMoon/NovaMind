@@ -2,13 +2,12 @@
 
 历史空间行（旧创建序列化未 exclude_none）的 config JSON 存显式 null 段
 （"asr": null / "limits": null 等），而 dict.get(key, default) 的默认值只对
-键缺失生效——读侧拿到 None 后下游属性访问直接 AttributeError，音频文档
-对未配置 ASR 的新空间解析必崩（'NoneType' object has no attribute 'get'）。
+键缺失生效——读侧拿到 None 后下游属性访问直接 AttributeError。
 
 三层防线各覆盖正反用例：
 - 写侧：SpaceConfig.model_dump(exclude_none=True) 不再持久化 null 段；
 - 模型读侧：KnowledgeSpace 各段 getter 对显式 null 返回空默认；
-- 消费读侧：media_processing._space_asr_cfg 对 null/缺失/正常三态归一。
+- 媒体 ASR 解析已严格化：KB 未配置 asr_model 直接报错（严格模式，无回落）。
 """
 import sys
 from pathlib import Path
@@ -20,7 +19,6 @@ if str(BACKEND_ROOT) not in sys.path:
 import pytest
 from novamind.features.knowledge_space.models.knowledge_space import KnowledgeSpace
 from novamind.features.knowledge_space.schemas.space_schema import SpaceConfig
-from novamind.features.knowledge_space.services.media_processing import _space_asr_cfg
 
 pytestmark = pytest.mark.unit
 
@@ -32,15 +30,15 @@ def test_space_config_dump_excludes_unset_sections():
     cfg = SpaceConfig(embedding={"model": "m"})
     dumped = cfg.model_dump(exclude_none=True)
     assert dumped["embedding"]["model"] == "m"
-    for section in ("asr", "llm", "vlm", "limits", "storage", "defaults", "ui"):
+    for section in ("limits", "storage", "defaults", "ui"):
         assert section not in dumped, f"未配置段 {section} 不应被序列化"
 
 
 def test_space_config_dump_keeps_explicit_values():
     """反例不误伤：显式配置的段与空集合默认值正常保留。"""
-    cfg = SpaceConfig(asr={"model": "whisper-1"}, description="d", tags=["t"])
+    cfg = SpaceConfig(embedding={"model": "m"}, description="d", tags=["t"])
     dumped = cfg.model_dump(exclude_none=True)
-    assert dumped["asr"] == {"model": "whisper-1"}
+    assert dumped["embedding"]["model"] == "m"
     assert dumped["description"] == "d"
     assert dumped["tags"] == ["t"]
 
@@ -79,16 +77,3 @@ def test_space_getters_normal_config_unaffected():
     assert space.get_storage_config() == {"quota_gb": 10}
     assert space.get_description() == "desc"
 
-
-# ---------- 消费读侧：ASR 配置节三态归一 ----------
-
-def test_space_asr_cfg_null_becomes_empty():
-    """显式 null（历史行）与键缺失同归 {}——音频管道崩溃点。"""
-    assert _space_asr_cfg({"asr": None}) == {}
-    assert _space_asr_cfg({}) == {}
-    assert _space_asr_cfg(None) == {}
-
-
-def test_space_asr_cfg_passthrough_configured():
-    """反例不误伤：已配置的 ASR 节原样透传。"""
-    assert _space_asr_cfg({"asr": {"model": "paraformer-v2"}}) == {"model": "paraformer-v2"}

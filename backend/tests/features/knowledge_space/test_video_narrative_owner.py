@@ -94,11 +94,10 @@ async def test_narrative_user_id_none_falls_back_to_uploader(monkeypatch):
     captured = _patch_db_and_models(monkeypatch, uploader_id=42)
     result = await video_narrative_task.process_narrative_task(
         ctx=None, space_id=1, kb_id=2, document_id=3,
-        llm_model=None, user_id=None,
+        llm_model="qwen-plus", user_id=None,
     )
     assert result["status"] == "completed"
-    assert captured["default_model_user_id"] == 42, "未传 user_id 必须回退文档上传者"
-    assert captured["client_user_id"] == 42
+    assert captured["client_user_id"] == 42, "未传 user_id 必须回退文档上传者取凭证"
 
 
 @pytest.mark.asyncio
@@ -109,34 +108,23 @@ async def test_narrative_explicit_user_id_wins(monkeypatch):
     captured = _patch_db_and_models(monkeypatch, uploader_id=42)
     await video_narrative_task.process_narrative_task(
         ctx=None, space_id=1, kb_id=2, document_id=3,
-        llm_model=None, user_id=7,
+        llm_model="qwen-plus", user_id=7,
     )
-    assert captured["default_model_user_id"] == 7
+    assert captured["client_user_id"] == 7
 
 
 @pytest.mark.asyncio
-async def test_narrative_doc_missing_falls_back_to_safe_default(monkeypatch):
-    """文档查不到（repo 异常/None）：无兜底基准时退安全默认 1，不抛未定义。"""
+async def test_narrative_missing_llm_model_raises(monkeypatch):
+    """严格模式：llm_model 缺失（未显式配置）→ 直接报错暴露，不回落用户默认。"""
     from novamind.features.knowledge_space.tasks import video_narrative_task
 
-    captured = _patch_db_and_models(monkeypatch, uploader_id=42)
+    _patch_db_and_models(monkeypatch, uploader_id=42)
 
-    import novamind.features.knowledge_space.repository.document_repository as repo_mod
-
-    class _NoneDocRepo:
-        def __init__(self, session):
-            pass
-
-        async def get_by_id(self, document_id):
-            return None
-
-    monkeypatch.setattr(repo_mod, "DocumentRepository", _NoneDocRepo)
-
-    await video_narrative_task.process_narrative_task(
-        ctx=None, space_id=1, kb_id=2, document_id=3,
-        llm_model=None, user_id=None,
-    )
-    assert captured["default_model_user_id"] == 1, "无任何归属基准时才允许安全默认 1"
+    with pytest.raises(RuntimeError, match="需配置 LLM 模型"):
+        await video_narrative_task.process_narrative_task(
+            ctx=None, space_id=1, kb_id=2, document_id=3,
+            llm_model=None, user_id=None,
+        )
 
 
 @pytest.mark.asyncio

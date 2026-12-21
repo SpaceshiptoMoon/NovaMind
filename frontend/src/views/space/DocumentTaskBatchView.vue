@@ -332,10 +332,11 @@ import { formatDate } from '@/utils/format'
 const route = useRoute()
 const router = useRouter()
 
-// 状态筛选：''=全部（统计卡点击联动，route ?status= 同步——文档列表「失败 N」
-// 点击直达带预筛选；status_counts 由后端恒返回全量口径做徽标）
-type StatusFilter = '' | 'failed' | 'active' | 'completed'
-const statusFilter = ref<StatusFilter>('')
+// 状态筛选：'all'=全部（统计卡点击联动，route ?status= 同步——文档列表「失败 N」
+// 点击直达带预筛选；status_counts 由后端恒返回全量口径做徽标；'all' 发请求时
+// 归一为不带 status 参数，后端 pattern 只收 failed/active/completed）
+type StatusFilter = 'all' | 'failed' | 'active' | 'completed'
+const statusFilter = ref<StatusFilter>('all')
 const statusCounts = ref<{ all: number; active: number; completed: number; failed: number }>({
   all: 0, active: 0, completed: 0, failed: 0,
 })
@@ -353,7 +354,7 @@ function setStatusFilter(next: StatusFilter) {
   page.value = 1
   // route query 同步（replace 不留历史），与深链 ?status=failed 互为来源
   void router.replace({
-    query: { ...route.query, status: next || undefined },
+    query: { ...route.query, status: next === 'all' ? undefined : next },
   })
   fetchTasks()
 }
@@ -386,7 +387,7 @@ async function fetchTasks(silent = false) {
     const data = await documentApi.getDocumentTasksOverview(spaceId.value, kbId.value, {
       skip: (page.value - 1) * pageSize.value,
       limit: pageSize.value,
-      status: statusFilter.value || undefined,
+      status: statusFilter.value === 'all' ? undefined : statusFilter.value,
     })
 
     tasks.value = data.items || []

@@ -96,11 +96,12 @@ export const documentApi = {
     )
   },
 
-  /** 触发视频叙事合成（异步入队；重复调用覆盖旧文档） */
-  generateNarrative(spaceId: number, kbId: number, docId: number, llmModel?: string) {
+  /** 触发视频叙事合成（异步入队；重复调用覆盖旧文档）。llmModel 必填（严格模式，
+   *  取知识库视频解析配置的 narrative_llm_model；缺失时后端路由 422 拒收） */
+  generateNarrative(spaceId: number, kbId: number, docId: number, llmModel: string) {
     return request.post<VideoNarrativeTriggerResponse>(
       `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/narrative`,
-      { llm_model: llmModel || null },
+      { llm_model: llmModel },
     )
   },
 

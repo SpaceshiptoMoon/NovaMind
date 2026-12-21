@@ -191,8 +191,20 @@ async def process_wiki_ingest_task(
             outcome = await svc.ingest_document(full_text=full_text, chunks=chunks)
 
             # 6.5 wiki 页 ES 同步（批5 检索对齐：published 页进向量库参与检索）。
-            # best-effort：embedding 模型缺失/同步失败不影响管道结果。
-            await _sync_wiki_pages_to_es(session, kb_id, space_id)
+            # KB 级 vector_index_enabled 显式控制：关=仅浏览层（不同步 ES）；
+            # 开=embedding 解析/调用失败显式报错（error 日志），不做无向量静默
+            # 入库掩盖口径问题。同步失败不影响已生成的页面，重试解析可重新同步。
+            try:
+                await _sync_wiki_pages_to_es(
+                    session, kb_id, space_id,
+                    vector_index_enabled=bool(wiki_config.get("vector_index_enabled", True)),
+                )
+            except Exception as sync_exc:
+                logger.error(
+                    "wiki 页 ES 同步失败（KB 已启用向量入库，页面已生成；"
+                    "请检查 embedding 配置后重试解析触发重新同步）",
+                    kb_id=kb_id, space_id=space_id, error=str(sync_exc),
+                )
 
             record.mark_done(outcome.pages_created, outcome.pages_updated)
             await session.commit()
@@ -360,12 +372,20 @@ async def scrub_pending_wiki_ingest(session: AsyncSession, document_id: int, rea
     return cancelled
 
 
-async def _sync_wiki_pages_to_es(session, kb_id: int, space_id: int) -> int:
+async def _sync_wiki_pages_to_es(
+    session, kb_id: int, space_id: int, *, vector_index_enabled: bool = True,
+) -> int:
     """把本 KB 的 published wiki 页同步进 ES（全量收敛，幂等）。
 
-    逐页生成 embedding 后 upsert（wp-{page_id}）；embedding 模型缺失时整体
-    跳过（可装配语义）。完成后失效该 KB 的检索缓存。
+    逐页生成 embedding 后 upsert（wp-{page_id}）。``vector_index_enabled``
+    （KB wiki 配置）为 False 时显式跳过——页面仅浏览层，不进向量检索。
+    为 True 时 embedding 解析/调用失败抛错（由调用方 error 日志暴露），
+    不做无向量静默入库——掩盖口径问题的兜底已按用户裁定移除。
+    完成后失效该 KB 的检索缓存。
     """
+    if not vector_index_enabled:
+        logger.info("wiki ES 同步跳过：KB 配置关闭向量入库（仅浏览层）", kb_id=kb_id)
+        return 0
     try:
         from novamind.features.knowledge_space.models.wiki import WikiPageStatus
         from novamind.features.knowledge_space.repository.wiki_repository import WikiPageRepository
@@ -395,28 +415,13 @@ async def _sync_wiki_pages_to_es(session, kb_id: int, space_id: int) -> int:
             space = None
             embedding_model = None
         if not embedding_model:
-            # 空间绑定缺失/缓存陈旧时回退用户默认 embedding——与图片分支
-            # （document_pipeline 图片解析的 user default 回退）语义对齐，
-            # 避免 config PATCH 与缓存读路径不一致导致 wiki 页永不进向量检索
-            try:
-                from novamind.features.user.services.model_config_service import (
-                    ModelConfigService as _MCS,
-                )
-                owner_id = space.owner_id if space else None
-                if owner_id:
-                    embedding_model = await _MCS(session).get_user_default_model_name(
-                        owner_id, "embedding"
-                    )
-                    if embedding_model:
-                        logger.info(
-                            "wiki ES 同步：空间未配置 embedding，回退用户默认模型",
-                            kb_id=kb_id, model=embedding_model,
-                        )
-            except Exception as fb_err:
-                logger.warning("wiki ES 同步回退解析失败", kb_id=kb_id, error=str(fb_err))
-        if not embedding_model:
-            logger.info("wiki ES 同步跳过：空间未配置 embedding 模型", kb_id=kb_id)
-            return 0
+            # 严格模式：空间未绑定 embedding 直接报错暴露（不回落用户默认——
+            # 默认模型随用户设置漂移会掩盖口径问题）。若不希望 wiki 参与检索，
+            # 请在知识库 Wiki 配置关闭向量入库
+            raise RuntimeError(
+                "wiki ES 同步失败：空间未绑定 Embedding 模型，请在空间设置中绑定；"
+                "若不希望 wiki 参与检索，请在知识库 Wiki 配置关闭向量入库"
+            )
 
         model_config_service = ModelConfigService(session)
         # 凭证按空间属主解析（与 document_pipeline 的 ctx.space_owner_id 同口径）：
@@ -425,20 +430,18 @@ async def _sync_wiki_pages_to_es(session, kb_id: int, space_id: int) -> int:
             user_id=space.owner_id if space else 0, model=embedding_model,
         )
         if not embedding_client:
-            logger.info("wiki ES 同步跳过：embedding 客户端解析失败", kb_id=kb_id)
-            return 0
+            raise RuntimeError(
+                f"wiki ES 同步失败：embedding 客户端解析失败（model={embedding_model}），"
+                "请检查该模型的凭证配置"
+            )
 
         es_client = await ClientFactory.get_elasticsearch_client()
         sync_svc = WikiEsSyncService(session, es_client)
 
-        # 向量化一次批量生成（逐页单条调用在页多时是纯串行 HTTP 往返），
-        # 失败则整批跳过 embedding 由 sync_page 的无向量路径兜底
+        # 向量化一次批量生成（逐页单条调用在页多时是纯串行 HTTP 往返）。
+        # 失败直接抛错暴露（调用方 error 日志），不做无向量静默入库。
         page_texts = [f"{p.title}\n{p.summary or ''}\n{(p.content or '')[:2000]}" for p in pages]
-        try:
-            vectors = await embedding_client.generate_embeddings_batch(page_texts)
-        except Exception as emb_err:
-            logger.warning("wiki 页批量 embedding 失败，本次同步不带向量", kb_id=kb_id, error=str(emb_err))
-            vectors = [[] for _ in pages]
+        vectors = await embedding_client.generate_embeddings_batch(page_texts)
 
         synced = 0
         for p, vector in zip(pages, vectors):
@@ -455,8 +458,10 @@ async def _sync_wiki_pages_to_es(session, kb_id: int, space_id: int) -> int:
             logger.info("wiki 页 ES 同步完成", kb_id=kb_id, synced=synced, total=len(pages))
         return synced
     except Exception as e:
-        logger.warning("wiki 页 ES 同步失败（不影响管道）", kb_id=kb_id, error=str(e))
-        return 0
+        # 不吞错：记录后原样重抛，由调用方（process_wiki_ingest_task）以
+        # error 级别暴露——embedding 失败静默 return 0 会掩盖口径/凭证问题
+        logger.warning("wiki 页 ES 同步失败", kb_id=kb_id, error=str(e))
+        raise
 
 
 async def _load_parsed_text(document) -> str:
@@ -480,13 +485,25 @@ async def _load_parsed_text(document) -> str:
 
 
 async def _resolve_llm_client(model_config_service, wiki_config: dict, fallback_user_id: int | None):
-    """优先 wiki.llm.model，缺省回退 KB 创建者的默认 LLM"""
+    """严格模式：必须显式配置 wiki.llm.model，不回落创建者默认 LLM。
+
+    Args:
+        model_config_service: 模型配置服务。
+        wiki_config: KB 的 wiki 配置节。
+        fallback_user_id: 凭证归属用户（KB 创建者）。
+
+    Returns:
+        LLM 客户端。
+
+    Raises:
+        WikiGenerationError: wiki.llm.model 未配置或客户端解析失败。
+    """
     llm_config = wiki_config.get("llm") or {}
     model_name = llm_config.get("model")
     if not model_name:
-        model_name = await model_config_service.get_user_default_model_name(fallback_user_id or 0, "llm")
-    if not model_name:
-        raise WikiGenerationError("未配置 LLM 模型，请在模型配置中添加")
+        raise WikiGenerationError(
+            "未配置 Wiki LLM 模型，请在知识库配置的 Wiki 分区中选择 LLM 模型"
+        )
     return await model_config_service.get_llm_client_by_model(user_id=fallback_user_id or 0, model=model_name)
 
 

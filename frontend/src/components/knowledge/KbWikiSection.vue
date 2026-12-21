@@ -20,7 +20,7 @@
                 v-model="configForm.wikiLlmModel"
                 clearable
                 filterable
-                placeholder="留空时使用知识库默认模型"
+                placeholder="留空时使用用户默认 LLM"
                 style="width: 100%"
               >
                 <el-option
@@ -60,6 +60,17 @@
               />
             </el-form-item>
           </el-col>
+          <el-col :span="12">
+            <el-form-item label="向量入库">
+              <div class="vector-index-switch">
+                <el-switch v-model="configForm.wikiVectorIndexEnabled" />
+                <span class="field-hint">
+                  开启后 Wiki 页向量化入库参与语义检索（embedding 失败会显式报错）；
+                  关闭后仅在「Wiki」页签浏览，不进检索索引
+                </span>
+              </div>
+            </el-form-item>
+          </el-col>
         </el-row>
 
         <el-form-item label="内容风格指令">
@@ -94,6 +105,7 @@ import { wikiGranularityItems } from './kbConfig'
 type WikiFormModel = {
   wikiEnabled: boolean
   wikiLlmModel: string
+  wikiVectorIndexEnabled: boolean
   wikiGranularity: 'focused' | 'standard' | 'exhaustive'
   wikiMaxPages: number
   wikiContentInstructions: string
@@ -149,6 +161,20 @@ defineProps<{
 .granularity-desc {
   margin-left: 8px;
   color: var(--color-text-muted);
+}
+
+.vector-index-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.vector-index-switch .field-hint {
+  flex: 1;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-relaxed);
 }
 
 :deep(.el-textarea__inner) {

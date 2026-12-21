@@ -47,12 +47,10 @@ def test_audio_path_has_no_first_config_fallback():
     )
 
 
-def test_audio_unconfigured_model_defaults_to_local(monkeypatch):
-    """未配置 asr_model 时默认本地 faster-whisper-tiny（用户裁定 2026-09-23）。
+def test_audio_unconfigured_model_raises(monkeypatch):
+    """严格模式：音频解析未显式配置 asr_model → PermanentProcessingError。
 
-    本地模型不查凭证、协议恒为 local（部署期预装模型，本地推理免费无未授权
-    费用风险）；显式配云端模型但凭证缺失仍抛错（test_…_below）。
-    这里验证：走到转写时 protocol=local、模型名为默认值。
+    （2026-12-18 用户裁定，取代旧「未选默认走本地 faster-whisper-tiny」语义。）
     """
     import asyncio
     from types import SimpleNamespace
@@ -78,7 +76,7 @@ def test_audio_unconfigured_model_defaults_to_local(monkeypatch):
 
     async def _fake_load_ctx(session, document, task=None):
         return SimpleNamespace(
-            pipeline_config={"parsing": {"audio": {}}},  # 未配 asr_model → 默认本地
+            pipeline_config={"parsing": {"audio": {}}},  # 未配 asr_model → 严格报错
             space=SimpleNamespace(config={}),
         )
 
@@ -89,36 +87,19 @@ def test_audio_unconfigured_model_defaults_to_local(monkeypatch):
 
     monkeypatch.setattr(mp, "check_document_cancelled", _no_cancel)
 
-    # 记录实际路由到 _run_asr 的协议：local 协议走 transcribe_audio_local
-    captured: dict = {}
-
-    async def _fake_local(*a, **kw):
-        captured["called"] = "local"
-        from novamind.engines.document.media.audio import AudioFileInvalidError
-        raise AudioFileInvalidError("（测试探针）停止在转写入口")
-
-    # 连接器化后 transcribe_audio_local 经 audio 包延迟 import，打桩打在来源模块
-    import novamind.engines.document.media.audio as audio_pkg
-    monkeypatch.setattr(audio_pkg, "transcribe_audio_local", _fake_local)
-
-    # 凭证查找不应被触达（本地模型不查凭证）
-    async def _creds_should_not_be_called(*a, **kw):
-        raise AssertionError("本地默认模型不应查 ASR 凭证")
-
     def _noop(*a, **k):
         pass
 
     document = SimpleNamespace(id=1, space_id=1, kb_id=1, uploader_id=1,
                                filename="a.mp3", file_type="mp3")
-    mcs = SimpleNamespace(get_credentials_by_model=_creds_should_not_be_called)
+    mcs = SimpleNamespace()
 
-    with pytest.raises(Exception, match="测试探针"):
+    with pytest.raises(PermanentProcessingError, match="ASR 模型"):
         asyncio.run(mp.process_audio_document(
             document=document, file_content=b"x" * 2048, session=None,
             logger=SimpleNamespace(info=_noop, warning=_noop, error=_noop, debug=_noop),
             task=None, model_config_port=mcs,
         ))
-    assert captured.get("called") == "local", "未配置时未走本地 ASR 协议"
 
 
 def test_cloud_model_missing_credentials_still_raises_permanent(monkeypatch):

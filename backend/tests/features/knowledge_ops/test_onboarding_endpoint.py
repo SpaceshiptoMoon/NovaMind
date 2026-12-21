@@ -190,18 +190,15 @@ def test_ready_stage(onb_db, monkeypatch):
     assert "31 次" in by_key["query_volume"]["detail"]
 
 
-def test_embedding_user_default_fallback(onb_db, monkeypatch):
-    """生效语义：无显式配置但用户默认模型存在 → 判可检索，标注「用户默认」。"""
+def test_embedding_unbound_reported_not_configured(onb_db, monkeypatch):
+    """严格模式：空间未绑定 embedding → 判未配置（不再回落用户默认显示）。"""
     _user_default(monkeypatch, "default-emb")
     _add_space(onb_db, config=None)
     _add_documents(onb_db, 12)
     data = _onboarding(onb_db)
     by_key = {c["key"]: c for c in data["checks"]}
-    assert by_key["embedding"]["ok"] is True
-    assert "default-emb" in by_key["embedding"]["detail"]
-    assert "用户默认" in by_key["embedding"]["detail"]
-    # 采集期而非 empty：可检索 + 有内容
-    assert data["stage"] == "collecting"
+    assert by_key["embedding"]["ok"] is False
+    assert "未绑定" in by_key["embedding"]["detail"]
 
 
 def test_query_volume_window_counts_recent_only(onb_db, monkeypatch):

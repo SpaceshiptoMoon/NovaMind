@@ -77,7 +77,6 @@ async def test_build_response_deprecated_type_does_not_crash():
     assert resp.model_type == "unknown"
     assert resp.id == 1
     assert resp.api_key == "****"  # 脱敏，不泄露原值
-    assert resp.instance_id is None
     assert resp.is_default is False
 
 
@@ -118,7 +117,6 @@ async def test_list_configs_with_deprecated_type_does_not_500():
 
     svc = ModelConfigService(db=None)
     svc.repo = _FakeRepo([_make_config(5), _make_config(2)])
-    svc.instance_repo = _FakeInstanceRepo()
 
     result = await svc.list_configs(user_id=10, model_type=None)
 

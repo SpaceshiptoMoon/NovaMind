@@ -11,6 +11,7 @@ from novamind.core.auth import require_active_user
 from novamind.core.middleware.rate_limit import get_limiter
 from novamind.features.user.api.dependencies import get_model_config_service
 from novamind.features.user.exceptions import ModelConfigDeleteConflictError
+from novamind.features.user.model_provider_catalog import list_provider_specs
 from novamind.features.user.schemas.model_config_schema import (
     AvailableModelsWithInfoResponse,
     ModelConfigAvailableModelsResponse,
@@ -18,6 +19,8 @@ from novamind.features.user.schemas.model_config_schema import (
     ModelConfigListResponse,
     ModelConfigResponse,
     ModelConfigUpdate,
+    ModelProviderInfo,
+    ModelProviderListResponse,
     ModelTestRequest,
     ModelTestResponse,
     SetDefaultModelRequest,
@@ -26,6 +29,36 @@ from novamind.features.user.schemas.user_schema import UserMessageResponse
 from novamind.features.user.services.model_config_service import ModelConfigService
 
 router = APIRouter()
+
+
+
+# ========== 厂商目录（供前端注册表单：类型/协议/占位/必填语义） ==========
+
+@router.get(
+    "/model-providers",
+    response_model=ModelProviderListResponse,
+    summary="获取厂商目录",
+    description="后端权威厂商清单（目录声明顺序）；模型测试归模型管理页「测试连接」按钮",
+)
+async def list_model_providers(
+    current_user: Annotated[dict, Depends(require_active_user)],
+):
+    """下发厂商目录（纯目录，无实例统计）。"""
+    items = []
+    for spec in list_provider_specs():
+        items.append(ModelProviderInfo(
+            provider=spec.provider,
+            label=spec.label,
+            protocol=spec.protocol,
+            model_types=list(spec.model_types),
+            base_url=spec.base_url,
+            base_url_required=spec.base_url_required,
+            api_key_required=spec.api_key_required,
+            doc_link=spec.doc_link,
+            model_placeholder=spec.model_placeholder,
+            type_protocols=dict(spec.type_protocols),
+        ))
+    return ModelProviderListResponse(items=items)
 
 
 # ========== 可用模型列表（供前端下拉框） ==========

@@ -63,18 +63,6 @@
             </template>
           </div>
           <div class="right-actions">
-            <!-- 本页全选（半选态）：勾选追加当前页全部，取消移除当前页全部，其它页选择保留 -->
-            <el-checkbox
-              class="select-all-check"
-              :model-value="allSelected"
-              :indeterminate="someSelected"
-              @change="toggleSelectAllPage"
-            >
-              全选本页
-            </el-checkbox>
-            <el-button v-if="selectedIds.length > 0" @click="showProcessDialog(selectedIds)">
-              批量处理 ({{ selectedIds.length }})
-            </el-button>
             <el-input
               v-model="searchKeyword"
               class="search-input"
@@ -88,6 +76,9 @@
                 ><el-icon><Search /></el-icon
               ></template>
             </el-input>
+            <el-button v-if="selectedIds.length > 0" @click="showProcessDialog(selectedIds)">
+              批量处理 ({{ selectedIds.length }})
+            </el-button>
           </div>
         </div>
 
@@ -162,9 +153,9 @@
           </el-button>
         </div>
 
-        <!-- 文档卡片网格（类型色块 + 文件名 + 元信息 + hover 操作） -->
-        <div v-loading="loading" class="doc-grid-wrap">
-          <div v-if="documents.length === 0 && !loading" class="doc-grid-empty">
+        <!-- 文档列表（Drive/飞书式密集表格：类型图标 + 名称 + 状态点 + 元信息可排序 + 行内操作） -->
+        <div v-loading="loading" class="doc-table-wrap">
+          <div v-if="documents.length === 0 && !loading" class="doc-table-empty">
             <EmptyState
               :variant="hasActiveFilters ? 'search' : 'data'"
               :headline="hasActiveFilters ? '没有符合条件的文档' : '还没有文档'"
@@ -183,81 +174,78 @@
               </el-button>
             </EmptyState>
           </div>
-          <div v-for="doc in documents" :key="doc.id" class="doc-card" @click="goToDetail(doc.id)">
-            <!-- 选择复选框（hover / 已选显示），与 cover 顶对齐 -->
-            <el-checkbox
-              class="doc-card-check"
-              :model-value="selectedIds.includes(doc.id)"
-              @click.stop
-              @change="toggleDocSelection(doc)"
-            />
-
-            <!-- 类型色块（ima 缩略区语言） -->
-            <div
-              class="doc-card-cover"
-              :style="{
-                background: getFileTypeStyle(doc.file_type).bg,
-                color: getFileTypeStyle(doc.file_type).color,
-              }"
-            >
-              {{ doc.file_type.toUpperCase().slice(0, 3) }}
-            </div>
-
-            <!-- 主体：名称 + meta 行（纯间距语义分组，不用中点串） -->
-            <div class="doc-card-body">
-              <div class="doc-card-name" :title="doc.filename">{{ doc.filename }}</div>
-              <div class="doc-card-meta">
-                <el-tag :type="getStatusConfig(doc.status).type" effect="plain" size="small">
-                  {{ getStatusConfig(doc.status).text }}
-                </el-tag>
-                <span class="meta-seg">{{ formatFileSize(doc.file_size) }}</span>
-                <template v-if="doc.duration_seconds">
-                  <span class="meta-seg">{{ formatDuration(doc.duration_seconds) }}</span>
-                </template>
-                <span class="meta-seg">{{ doc.chunk_count ?? 0 }} 分块</span>
-                <span class="meta-seg meta-time">{{ formatShortDate(doc.created_at) }} 上传</span>
-                <!-- completed_at 列语义是任务终态时间（失败也写值），展示口径限定成功完成 -->
+          <el-table
+            v-else
+            :data="documents"
+            class="doc-table"
+            @selection-change="onSelectionChange"
+            @row-click="onRowClick"
+          >
+            <el-table-column type="selection" width="40" />
+            <el-table-column label="类型" width="70" align="center">
+              <template #default="{ row }">
                 <span
-                  v-if="doc.completed_at && doc.status === DOC_STATUS.COMPLETED"
-                  class="meta-seg meta-time is-done"
-                  >完成 {{ formatShortDate(doc.completed_at) }}</span
+                  class="doc-type-icon"
+                  :style="{
+                    background: getFileTypeStyle(row.file_type).bg,
+                    color: getFileTypeStyle(row.file_type).color,
+                  }"
+                  >{{ row.file_type.toUpperCase().slice(0, 3) }}</span
                 >
-              </div>
-            </div>
-
-            <!-- 操作钮组：右缘垂直居中，hover 卡片时 ghost 图标浮现（替代彩色实底圆钮） -->
-            <div class="doc-card-actions" @click.stop>
-              <el-tooltip v-if="canProcess(doc)" content="首次处理" placement="top">
-                <el-button :icon="VideoPlay" text size="small" @click="handleProcessSingle(doc)" />
-              </el-tooltip>
-              <el-tooltip v-if="canReprocess(doc)" content="重新处理" placement="top">
-                <el-button
-                  :icon="RefreshRight"
-                  text
-                  size="small"
-                  @click="handleProcessSingle(doc)"
-                />
-              </el-tooltip>
-              <el-tooltip v-if="canCancel(doc)" content="取消" placement="top">
-                <el-button :icon="Close" text size="small" @click="handleCancelSingle(doc)" />
-              </el-tooltip>
-              <el-tooltip v-if="canRetry(doc)" content="重试" placement="top">
-                <el-button :icon="RefreshRight" text size="small" @click="handleRetrySingle(doc)" />
-              </el-tooltip>
-              <el-tooltip content="详情" placement="top">
-                <el-button :icon="View" text size="small" @click="goToDetail(doc.id)" />
-              </el-tooltip>
-              <el-tooltip v-if="canDelete(doc)" content="删除" placement="top">
-                <el-button
-                  :icon="Delete"
-                  text
-                  size="small"
-                  class="is-danger-quiet"
-                  @click="handleDelete(doc)"
-                />
-              </el-tooltip>
-            </div>
-          </div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="filename" label="名称" min-width="420" sortable>
+              <template #default="{ row }">
+                <div class="doc-name-cell">
+                  <span class="doc-name" :title="row.filename" @click.stop="goToDetail(row.id)">{{
+                    row.filename
+                  }}</span>
+                  <span class="doc-name-sub">
+                    {{ formatFileSize(row.file_size) }}
+                    <template v-if="row.chunk_count"> · {{ row.chunk_count }} 分块</template>
+                    <template v-if="row.status === DOC_STATUS.COMPLETED && row.completed_at">
+                      · 完成 {{ formatShortDate(row.completed_at) }}</template
+                    >
+                    <template v-else> · {{ formatShortDate(row.created_at) }} 上传</template>
+                  </span>
+                </div>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="110">
+              <template #default="{ row }">
+                <span class="doc-status" :class="`is-s${row.status ?? 0}`">
+                  <span class="doc-status-dot"></span>{{ getStatusConfig(row.status).text }}
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="88" align="center">
+              <template #default="{ row }">
+                <el-dropdown
+                  class="doc-row-kebab"
+                  trigger="click"
+                  @command="(cmd: string) => handleRowCommand(cmd, row)"
+                >
+                  <el-button class="is-kebab" :icon="MoreFilled" text size="small" aria-label="文档操作" />
+                  <template #dropdown>
+                    <el-dropdown-menu>
+                      <el-dropdown-item v-if="canProcess(row)" :icon="VideoPlay" command="process">处理</el-dropdown-item>
+                      <el-dropdown-item v-if="canCancel(row)" :icon="Close" command="cancel">取消处理</el-dropdown-item>
+                      <el-dropdown-item v-if="canRetry(row)" :icon="RefreshRight" command="retry">重试</el-dropdown-item>
+                      <el-dropdown-item :icon="View" command="detail">详情</el-dropdown-item>
+                      <el-dropdown-item
+                        v-if="canDelete(row)"
+                        :icon="Delete"
+                        command="delete"
+                        class="is-danger-item"
+                        divided
+                        >删除</el-dropdown-item
+                      >
+                    </el-dropdown-menu>
+                  </template>
+                </el-dropdown>
+              </template>
+            </el-table-column>
+          </el-table>
         </div>
 
         <Pagination
@@ -383,6 +371,7 @@ import {
   UploadFilled,
   VideoPlay,
   View,
+  MoreFilled,
 } from '@element-plus/icons-vue'
 import type { UploadFile } from 'element-plus'
 
@@ -535,36 +524,24 @@ const uploadTipText = computed(() => {
   return `支持 ${parts.join(' + ')}${docHint}，视频最大 500MB，音频最大 200MB，其它最大 ${maxMB}MB，最多 ${MAX_UPLOAD_COUNT} 个`
 })
 
-// 卡片网格的选择切换（替代 el-table selection 事件）
-function toggleDocSelection(doc: DocType) {
-  const idx = selectedIds.value.indexOf(doc.id)
-  if (idx >= 0) {
-    selectedIds.value.splice(idx, 1)
-  } else {
-    selectedIds.value.push(doc.id)
-  }
+// 表格勾选：勾选集合跨页累积（批量处理按钮消费 selectedIds）
+function onSelectionChange(rows: DocType[]) {
+  selectedIds.value = rows.map((r) => r.id)
 }
 
-/** 全选态：当前页全部已选（列表非空才有全选语义） */
-const allSelected = computed(
-  () =>
-    documents.value.length > 0 && documents.value.every((d) => selectedIds.value.includes(d.id)),
-)
+/** 行点击 → 文档详情（勾选列点击不触发） */
+function onRowClick(row: DocType, column?: { type?: string }) {
+  if (column?.type === 'selection') return
+  goToDetail(row.id)
+}
 
-/** 半选态：当前页部分已选 */
-const someSelected = computed(
-  () => !allSelected.value && documents.value.some((d) => selectedIds.value.includes(d.id)),
-)
-
-/** 本页全选/清除：勾选追加当前页全部未选 id，取消移除当前页全部 id（其它页选择保留，
- * 支持跨页累积后一次批量处理）。 */
-function toggleSelectAllPage(checked: boolean | string | number) {
-  const pageIds = documents.value.map((d) => d.id)
-  if (checked) {
-    selectedIds.value = [...new Set([...selectedIds.value, ...pageIds])]
-  } else {
-    selectedIds.value = selectedIds.value.filter((id) => !pageIds.includes(id))
-  }
+/** 行尾 kebab 命令分发（处理/取消/重试/详情/删除） */
+function handleRowCommand(cmd: string, row: DocType) {
+  if (cmd === 'process') handleProcessSingle(row)
+  else if (cmd === 'cancel') handleCancelSingle(row)
+  else if (cmd === 'retry') handleRetrySingle(row)
+  else if (cmd === 'delete') handleDelete(row)
+  else goToDetail(row.id)
 }
 
 /**
@@ -1129,7 +1106,7 @@ onMounted(async () => {
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background: var(--color-primary);
+  background: var(--color-text-muted);
   flex-shrink: 0;
 }
 
@@ -1349,181 +1326,187 @@ onMounted(async () => {
   line-height: var(--leading-relaxed);
 }
 
-/* ========================================
-   文档卡片网格（ima 式：类型色块 + 文件名 + 元信息 + hover 操作）
-   ======================================== */
-.doc-grid-wrap {
-  display: grid;
-  /* 轨道均分整行宽度（无右侧留白），但卡片本体 max-width 420px 居中不拉伸 */
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: var(--space-3);
+
+/* ===== 文档列表（Drive/飞书式密集表格） ===== */
+.doc-table-wrap {
   min-height: 200px;
-  align-content: start;
 }
 
-.doc-grid-empty {
-  grid-column: 1 / -1;
-  padding: var(--space-6) var(--space-4) var(--space-10);
-}
-
-.doc-card {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  /* 轨道宽但卡片不跟宽：max-width 封顶 + 水平居中（视觉均匀，无大留白） */
-  max-width: 420px;
+.doc-table {
   width: 100%;
-  margin: 0 auto;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-card);
+}
+
+.doc-table :deep(.el-table__row) {
   cursor: pointer;
-  /* 文件名两行化后统一高度基准，单行名与双行名卡片不忽高忽低 */
-  min-height: 76px;
-  transition:
-    border-color var(--transition-fast),
-    box-shadow var(--transition-fast);
 }
 
-/* 密排网格不做位移上浮（transform 会扰动邻卡视觉），只提边框与阴影一档 */
-.doc-card:hover {
-  border-color: var(--color-border);
-  box-shadow: var(--shadow-sm);
+.doc-table :deep(.cell) {
+  line-height: 1.5;
 }
 
-/* 选择复选框：hover / 已选时可见，与 cover 顶对齐（负 margin 抵消卡片 padding） */
-.doc-card-check {
-  position: absolute;
-  top: 10px;
-  left: 10px;
+/* 行首类型图标：小尺寸彩色字母章（与卡片同色语言，尺寸收敛到表格密度） */
+.doc-type-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 26px;
+  border-radius: var(--radius-md);
+  font-size: 10px;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.04em;
+  user-select: none;
+}
+
+/* 名称：单行省略 + 悬浮下划线（整行点击也进详情） */
+.doc-name {
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.doc-name:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 行内操作：默认隐藏，hover 行时浮现（Drive ⋯ 同语义）；触屏视口常显 */
+.doc-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
   opacity: 0;
   transition: opacity var(--transition-fast);
 }
 
-.doc-card:hover .doc-card-check,
-.doc-card-check.is-checked {
+.doc-table :deep(.el-table__row:hover) .doc-row-actions {
   opacity: 1;
 }
 
-/* 类型色块（缩略区语言） */
-.doc-card-cover {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 52px;
-  height: 52px;
-  border-radius: var(--radius-lg);
-  font-size: 12px;
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.04em;
-  flex-shrink: 0;
-  user-select: none;
+@media (hover: none) {
+  .doc-row-actions {
+    opacity: 1;
+  }
 }
 
-/* 主体：名称 + meta（状态标签头随、元信息完整） */
-.doc-card-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  transition: padding-right var(--transition-base);
-}
-
-/* hover 时右上角浮现操作钮组，主体右缘同步让位防文字被背板压住 */
-.doc-card:hover .doc-card-body {
-  padding-right: 100px;
-}
-
-.doc-card-name {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-  /* 长文件名两行收敛（学术论文标题普遍超长，单行省略丢信息），配 line-clamp */
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
-  word-break: break-all;
-  line-height: 1.45;
-}
-
-/* meta 行：flex 容器内 text-overflow 不生效，放不下时整段换行而非截断——
-   单段省略号（"22..."）比换行更难读，wrap 后 grid stretch 保持卡片等高 */
-.doc-card-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  row-gap: 2px;
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  min-width: 0;
-}
-
-/* 状态标签内联在 meta 行首，与文件元信息同排（替代旧右侧独立列） */
-.doc-card-meta .el-tag {
-  flex-shrink: 0;
-}
-
-/* 元信息文本段：段内不换行，放不下时整段落到下一行（段级完整性） */
-.meta-seg {
-  white-space: nowrap;
-}
-
-/* 时间段降一档色阶（faint），与体量信息（muted）形成颜色分层——
-   靠色阶与间距分组，不靠中点分隔符 */
-.meta-time {
-  color: var(--color-text-faint);
-}
-
-/* 操作钮组：hover 时绝对定位浮现右上角（白底背板隔离文字），非 hover 不占视觉；
-   卡片 hover 时主体右缘同步让位（见 .doc-card:hover .doc-card-body），
-   避免 308px 窄卡上按钮组永久挤压名称/meta 列 */
-.doc-card-actions {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  display: flex;
-  align-items: center;
-  /* EP 相邻按钮默认 12px 间距对图标组过散，收敛为紧凑组 */
-  gap: 2px;
-  padding: 2px 4px;
-  border-radius: var(--radius-md);
-  background: var(--color-bg-card);
-  opacity: 0;
-  transition: opacity var(--transition-base);
-}
-
-.doc-card:hover .doc-card-actions {
-  opacity: 1;
-}
-
-.doc-card-actions :deep(.el-button + .el-button) {
+.doc-row-actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
 
-/* 安静破坏性：删除钮常态墨阶，hover 才显 danger 色（彩色实底圆钮的高饱和噪点收敛） */
-.doc-card-actions :deep(.el-button.is-danger-quiet) {
+/* 图标配色语义：默认墨阶灰（EP 文字钮默认主色蓝，5 个蓝图标/行是高饱和噪点），
+   hover 才显主色；删除 hover 显 danger（语义色只出现在交互反馈，不常驻） */
+.doc-row-actions :deep(.el-button) {
+  color: var(--color-text-secondary);
+}
+
+.doc-row-actions :deep(.el-button:hover) {
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+
+.doc-row-actions :deep(.el-button.is-danger-quiet) {
   color: var(--color-text-muted);
 }
 
-.doc-card-actions :deep(.el-button.is-danger-quiet:hover) {
+.doc-row-actions :deep(.el-button.is-danger-quiet:hover) {
   color: var(--color-danger);
   background: var(--color-danger-subtle);
 }
 
-/* 安静破坏性：删除钮常态墨阶，hover 才显 danger 色（彩色实底圆钮的高饱和噪点收敛） */
-.doc-card-actions :deep(.el-button.is-danger-quiet) {
-  color: var(--color-text-muted);
+/* 状态：轻量「色点+文字」语言（替代 tag 框）——完成绿点/处理中琥珀脉冲/失败红点 */
+.doc-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
-.doc-card-actions :deep(.el-button.is-danger-quiet:hover) {
+.doc-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-text-faint);
+  flex-shrink: 0;
+}
+
+.doc-status.is-s1 .doc-status-dot {
+  background: var(--color-warning);
+  animation: doc-status-halo 2s ease-in-out infinite;
+}
+
+@keyframes doc-status-halo {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(149, 100, 0, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(149, 100, 0, 0.12);
+  }
+}
+
+/* 名称副行：大小 · 分块 · 时间（Drive/飞书式次级信息位） */
+.doc-name-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--color-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-name-cell {
+  min-width: 0;
+}
+
+/* 行尾 kebab：常驻低强调（35% 不透明度），hover 行提亮 */
+.doc-row-kebab {
+  opacity: 0.35;
+  transition: opacity var(--transition-fast);
+}
+
+.el-table__row:hover .doc-row-kebab,
+.doc-row-kebab:focus-visible {
+  opacity: 1;
+}
+
+:deep(.el-table__cell) .doc-row-kebab :deep(.el-button) {
+  color: var(--color-text-secondary);
+}
+
+:deep(.el-table__cell) .doc-row-kebab :deep(.el-button:hover) {
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+
+/* 下拉删除项危险色 */
+:deep(.el-dropdown-menu__item.is-danger-item) {
   color: var(--color-danger);
+}
+
+:deep(.el-dropdown-menu__item.is-danger-item:hover) {
   background: var(--color-danger-subtle);
+}
+
+.doc-status.is-s2 .doc-status-dot {
+  background: var(--color-success);
+}
+
+.doc-status.is-s3 .doc-status-dot {
+  background: var(--color-danger);
+}
+
+@keyframes doc-status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
 }
 
 .document-view :deep(.el-upload-list) {
@@ -1539,10 +1522,13 @@ onMounted(async () => {
 }
 
 @media (max-width: 900px) {
-  /* 单列且允许轨道收到 0：极窄视口下卡片跟容器宽收缩（minmax 下限 0 防固定 min 300px
-     撑出容器内横向滚动——评审 320px 实测 362px 列宽溢出教训） */
-  .doc-grid-wrap {
-    grid-template-columns: minmax(0, 1fr);
+  /* 密集表格窄屏兜底：列多时容器内横向滚动（不挤压换行破版） */
+  .doc-table-wrap {
+    overflow-x: auto;
+  }
+
+  .doc-table {
+    min-width: 640px;
   }
 
   .list-toolbar {
@@ -1588,12 +1574,10 @@ onMounted(async () => {
   }
 }
 
-/* 极窄视口（≤480px）：hover 操作钮与复选框隐藏（触屏无 hover，操作入口由详情页承载），
-   卡片保持横向结构——tag 已内联在 meta 行，名称列不再被固定侧列挤压 */
+/* 极窄视口（≤480px）：触屏无 hover，行内操作常显（入口仍可达） */
 @media (max-width: 480px) {
-  .doc-card-actions,
-  .doc-card-check {
-    display: none;
+  .doc-row-actions {
+    opacity: 1;
   }
 }
 </style>

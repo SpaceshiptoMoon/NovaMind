@@ -18,6 +18,7 @@ from novamind.shared.ai_models.base_model import (
 )
 from novamind.shared.ai_models.constants import OLLAMA_DEFAULT_BASE_URL
 from novamind.shared.ai_models.errors import translate_provider_error
+from novamind.shared.ai_models.llm.quirks import normalize_thinking
 from novamind.shared.logging import get_logger
 from tenacity import (
     retry,
@@ -38,8 +39,9 @@ class OllamaLLM(BaseLLM):
     """
 
     # Ollama /api/chat 支持非流式 tools（0.3+ 模型侧支持不等，缺能力由模型报错），
-    # 思考模式不透传（enable_thinking 非该 API 字段）；流式工具不做（上层
-    # AgentLLM 捕获 NotImplementedError 降级非流式）。
+    # 思考模式仅在 quirks.think 显式声明时透传 think 字段（无条件透传会对
+    # 非思考型模型 400）；流式工具不做（上层 AgentLLM 捕获 NotImplementedError
+    # 降级非流式）。
     capabilities = LLMCapabilities(tools=True, thinking=False)
 
     def __init__(
@@ -83,6 +85,23 @@ class OllamaLLM(BaseLLM):
             self._http_client_lock = asyncio.Lock()
         return self._http_client_lock
 
+    def _declared_think(self) -> bool | None:
+        """取 quirks 显式声明的 think 开关。
+
+        quirks 由工厂在构造后补设为实例属性（构造器 **kwargs 不透传）；
+        未声明或非 ollama 工厂直构时返回 None，payload 不携带 think 字段。
+        """
+        quirks = getattr(self, "quirks", None)
+        return getattr(quirks, "think", None)
+
+    def _declared_num_ctx(self) -> int | None:
+        """取 quirks 显式声明的 num_ctx（上下文窗口，部署物理属性）。
+
+        未声明返回 None——payload 不带 options.num_ctx，跟随服务端默认
+        （常见 2048/4096；RAG 长提示场景应显式声明避免静默截断）。
+        """
+        return getattr(getattr(self, "quirks", None), "num_ctx", None)
+
     async def _get_http_client(self) -> httpx.AsyncClient:
         """获取 HTTP 客户端（延迟初始化）"""
         async with self._get_lock():
@@ -116,6 +135,9 @@ class OllamaLLM(BaseLLM):
         top_p: float = 0.8,
         response_format: dict | None = None,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> str:
         """
         生成文本（非流式）
@@ -125,6 +147,14 @@ class OllamaLLM(BaseLLM):
             max_tokens: 最大生成 token 数
             temperature: 温度参数
             top_p: top_p 参数
+            thinking: 统一思考控制（规则 R2）：None=跟随 extra_config.think 声明；
+                bool=强制开/关；档位降级为布尔（low→关，medium/high→开）。
+                优先级高于 quirks 声明。
+            stop: 停机序列 → options.stop。
+            seed: 随机种子 → options.seed。
+            enable_thinking: 旧布尔参数，ollama 线忽略（布尔无法区分显式 False，
+                且误传 True 会对非思考模型 400）；思考开关用 thinking 或
+                extra_config.think。
 
         Returns:
             生成的文本
@@ -133,19 +163,31 @@ class OllamaLLM(BaseLLM):
             client = await self._get_http_client()
             messages = self._build_messages(prompt)
 
-            response = await client.post(
-                f"{self.base_url}/api/chat",
-                json={
-                    "model": self.model,
-                    "messages": messages,
-                    "stream": False,
-                    "options": {
-                        "num_predict": max_tokens,
-                        "temperature": temperature,
-                        "top_p": top_p,
-                    },
+            payload: dict[str, Any] = {
+                "model": self.model,
+                "messages": messages,
+                "stream": False,
+                "options": {
+                    "num_predict": max_tokens,
+                    "temperature": temperature,
+                    "top_p": top_p,
                 },
-            )
+            }
+            # 请求级 thinking 覆盖 quirks 声明（规则 R2）；两者皆缺省则不发字段，
+            # 跟随 Ollama 服务端默认。档位经 normalize_thinking 降级为布尔。
+            request_think = normalize_thinking(thinking)
+            think_value = request_think if request_think is not None else self._declared_think()
+            if think_value is not None:
+                payload["think"] = think_value
+            num_ctx = self._declared_num_ctx()
+            if num_ctx is not None:
+                payload["options"]["num_ctx"] = num_ctx
+            if stop:
+                payload["options"]["stop"] = [stop] if isinstance(stop, str) else list(stop)
+            if seed is not None:
+                payload["options"]["seed"] = seed
+
+            response = await client.post(f"{self.base_url}/api/chat", json=payload)
             try:
                 response.raise_for_status()
             except httpx.HTTPStatusError as e:
@@ -175,6 +217,9 @@ class OllamaLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> AsyncGenerator[str, None]:
         """
         流式生成文本
@@ -186,6 +231,7 @@ class OllamaLLM(BaseLLM):
             max_tokens: 最大生成 token 数
             temperature: 温度参数
             top_p: top_p 参数
+            thinking/stop/seed: 语义同 generate_text；enable_thinking 旧参忽略。
 
         Yields:
             str: 生成的文本片段
@@ -194,19 +240,32 @@ class OllamaLLM(BaseLLM):
             client = await self._get_http_client()
             messages = self._build_messages(prompt)
 
-            async with client.stream(
-                "POST",
-                f"{self.base_url}/api/chat",
-                json={
-                    "model": self.model,
-                    "messages": messages,
-                    "stream": True,
-                    "options": {
-                        "num_predict": max_tokens,
-                        "temperature": temperature,
-                        "top_p": top_p,
-                    },
+            payload: dict[str, Any] = {
+                "model": self.model,
+                "messages": messages,
+                "stream": True,
+                "options": {
+                    "num_predict": max_tokens,
+                    "temperature": temperature,
+                    "top_p": top_p,
                 },
+            }
+            # 请求级 thinking 覆盖 quirks 声明（规则 R2）；两者皆缺省则不发字段，
+            # 跟随 Ollama 服务端默认。档位经 normalize_thinking 降级为布尔。
+            request_think = normalize_thinking(thinking)
+            think_value = request_think if request_think is not None else self._declared_think()
+            if think_value is not None:
+                payload["think"] = think_value
+            num_ctx = self._declared_num_ctx()
+            if num_ctx is not None:
+                payload["options"]["num_ctx"] = num_ctx
+            if stop:
+                payload["options"]["stop"] = [stop] if isinstance(stop, str) else list(stop)
+            if seed is not None:
+                payload["options"]["seed"] = seed
+
+            async with client.stream(
+                "POST", f"{self.base_url}/api/chat", json=payload
             ) as response:
                 try:
                     response.raise_for_status()
@@ -232,6 +291,9 @@ class OllamaLLM(BaseLLM):
         top_p: float = 0.8,
         tool_choice: str = "auto",
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> LLMResponseWithTools:
         """支持工具调用的非流式文本生成（/api/chat 原生 tools）。
 
@@ -245,7 +307,9 @@ class OllamaLLM(BaseLLM):
             temperature: 采样温度。
             top_p: 核采样概率上限。
             tool_choice: Ollama 无此参数，忽略。
-            enable_thinking: Ollama /api/chat 无对应字段，忽略。
+            thinking/stop/seed: 语义同 generate_text（规则 R2/R3）。
+            enable_thinking: 旧布尔参数，ollama 线忽略；思考开关用 thinking
+                或模型行 extra_config.think（经 quirks 下发）。
 
         Returns:
             LLMResponseWithTools，含正文、归一化 tool_calls、finish_reason 与 usage。
@@ -267,6 +331,19 @@ class OllamaLLM(BaseLLM):
                     "top_p": top_p,
                 },
             }
+            # 请求级 thinking 覆盖 quirks 声明（规则 R2）；两者皆缺省则不发字段，
+            # 跟随 Ollama 服务端默认。档位经 normalize_thinking 降级为布尔。
+            request_think = normalize_thinking(thinking)
+            think_value = request_think if request_think is not None else self._declared_think()
+            if think_value is not None:
+                payload["think"] = think_value
+            num_ctx = self._declared_num_ctx()
+            if num_ctx is not None:
+                payload["options"]["num_ctx"] = num_ctx
+            if stop:
+                payload["options"]["stop"] = [stop] if isinstance(stop, str) else list(stop)
+            if seed is not None:
+                payload["options"]["seed"] = seed
             if tools:
                 payload["tools"] = [
                     (tool.get("function") or tool) for tool in tools

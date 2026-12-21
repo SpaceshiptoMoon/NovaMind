@@ -5,6 +5,7 @@ OpenAI 兼容 LLM 客户端
 OpenAI、智谱 AI、阿里云 DashScope、硅基流动、本地 vLLM/Ollama 等
 """
 
+import re
 import time
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -22,7 +23,7 @@ from novamind.shared.ai_models.base_model import (
 )
 from novamind.shared.ai_models.embedding.openai_compatible import OPENAI_RETRY_EXCEPTIONS
 from novamind.shared.ai_models.errors import translate_provider_error
-from novamind.shared.ai_models.llm.quirks import LLMQuirks, is_stream_only_error, resolve_quirks
+from novamind.shared.ai_models.llm.quirks import LLMQuirks, is_stream_only_error, normalize_thinking, resolve_quirks
 from novamind.shared.logging import get_logger
 from openai import AsyncOpenAI
 from tenacity import (
@@ -38,6 +39,11 @@ logger = get_logger(__name__)
 # 客户端默认 False 会被 400 拒绝）。命中后按服务商要求的值自适应重试一次。
 _THINKING_RESTRICTED_PATTERN = "enable_thinking"
 _THINKING_RESTRICTED_HINT = "restricted to "
+
+# R8 剥参降级白名单：新透传参数遭 4xx 拒绝（错误文本含参数名）时剥参重试一轮。
+# 仅覆盖第三方兼容层支持参差的参数；enable_thinking 由上方 restricted-thinking
+# 自适应重试负责，不在此列。
+_DROPPABLE_REQUEST_PARAMS = ("stop", "seed", "reasoning_effort")
 
 # thinking 模式的默认思考预算系数已迁至 quirks.LLMQuirks.thinking_budget_ratio
 #（依据 2026-10-05 实测 qwen3.8-2.4t-a95b：reasoning 无界时会吃满输出预算导致
@@ -205,6 +211,84 @@ class OpenAICompatibleLLM(BaseLLM):
         self._apply_prompt_cache_key(extra_body)
         self._apply_thinking_budget(extra_body, max_tokens)
 
+    def _resolve_thinking(
+        self, thinking: bool | str | None, enable_thinking: bool
+    ) -> tuple[bool | None, str | None]:
+        """统一思考参数 → (enable_thinking 布尔或 None, reasoning_effort 或 None)。
+
+        映射规则（规则 R2）：
+        - 官方端点（use_max_completion_tokens=True，即 api.openai.com 规则命中）：
+          enable_thinking 是未知参数（400 地雷），一律不发送；布尔降级为省略
+          （模型默认档，官方 reasoning 系思考关不掉），档位直传 reasoning_effort。
+        - 第三方兼容层：布尔恒发 enable_thinking（DashScope 强制思考语义依赖
+          显式值，默认 False 是既有行为）；档位经 normalize_thinking 降级为
+          布尔（low→False，medium/high→True）。
+
+        Returns:
+            (enable_thinking 或 None, reasoning_effort 或 None)；None 表示该线
+            不发送该字段。
+        """
+        value: bool | str = thinking if thinking is not None else bool(enable_thinking)
+        official = self.quirks.use_max_completion_tokens
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if official:
+                if lowered in ("low", "medium", "high"):
+                    return None, lowered
+                logger.debug(
+                    "thinking 档位不受支持，降级为模型默认档",
+                    model=self.model, value=value,
+                )
+                return None, None
+            normalized = normalize_thinking(lowered)
+            if normalized is None:
+                logger.debug(
+                    "thinking 档位不受支持，降级为关闭",
+                    model=self.model, value=value,
+                )
+                return False, None
+            return normalized, None
+        if official:
+            return None, None
+        return bool(value), None
+
+    async def _chat_create_with_param_fallback(self, kwargs: dict[str, Any]) -> Any:
+        """chat.completions.create + 新透传参数剥参降级（规则 R8）。
+
+        第三方兼容层对 stop/seed/reasoning_effort 支持参差：4xx 错误文本含
+        参数名时剥掉该参数重试一轮（每参数至多一次），仍失败原样抛出——
+        退化行为是「能力缺失」而非「请求失败」。
+        """
+        dropped: set[str] = set()
+        while True:
+            try:
+                return await self.client.chat.completions.create(**kwargs)
+            except Exception as e:
+                status = getattr(e, "status_code", None)
+                if not isinstance(status, int) or not (400 <= status < 500):
+                    raise
+                lowered = str(e).lower()
+                target = next(
+                    (
+                        p
+                        for p in _DROPPABLE_REQUEST_PARAMS
+                        if p not in dropped
+                        and re.search(rf"\b{p}\b", lowered)
+                        and p in kwargs
+                    ),
+                    None,
+                )
+                if target is None:
+                    raise
+                dropped.add(target)
+                kwargs.pop(target)
+                logger.warning(
+                    "服务商拒绝参数，剥参降级重试",
+                    model=self.model,
+                    param=target,
+                    status=status,
+                )
+
     async def generate_text(
         self,
         prompt: str | list,
@@ -213,12 +297,16 @@ class OpenAICompatibleLLM(BaseLLM):
         top_p: float = 0.8,
         response_format: dict | None = None,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> str:
         """
         生成文本（带重试和并发控制）
 
         stream-only 模型（quirks.stream_only，如 DashScope glm-4.5）在方法内部
         改走流式聚合（LiteLLM should_fake_stream 先例）：返回契约不变，调用方无感。
+        thinking/stop/seed/enable_thinking: 语义同基类接口（规则 R2/R3）。
         """
         if self.quirks.stream_only:
             chunks: list[str] = []
@@ -228,6 +316,9 @@ class OpenAICompatibleLLM(BaseLLM):
                 temperature=temperature,
                 top_p=top_p,
                 enable_thinking=enable_thinking,
+                thinking=thinking,
+                stop=stop,
+                seed=seed,
             ):
                 chunks.append(chunk)
             return "".join(chunks)
@@ -239,6 +330,9 @@ class OpenAICompatibleLLM(BaseLLM):
             top_p=top_p,
             response_format=response_format,
             enable_thinking=enable_thinking,
+            thinking=thinking,
+            stop=stop,
+            seed=seed,
         )
 
     @retry(
@@ -258,6 +352,9 @@ class OpenAICompatibleLLM(BaseLLM):
         top_p: float,
         response_format: dict | None,
         enable_thinking: bool,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> str:
         """非流式文本生成主体（tenacity 重试挂在此层，fake-stream 路径不经过）。"""
         async with self._get_semaphore():
@@ -273,7 +370,17 @@ class OpenAICompatibleLLM(BaseLLM):
             }
             if response_format:
                 kwargs["response_format"] = response_format
-            kwargs["extra_body"] = {"enable_thinking": enable_thinking}
+            if stop:
+                kwargs["stop"] = stop
+            if seed is not None:
+                kwargs["seed"] = seed
+            thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+            extra_body: dict[str, Any] = {}
+            if thinking_bool is not None:
+                extra_body["enable_thinking"] = thinking_bool
+            if reasoning_effort:
+                kwargs["reasoning_effort"] = reasoning_effort
+            kwargs["extra_body"] = extra_body
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
 
             logger.info(
@@ -286,14 +393,14 @@ class OpenAICompatibleLLM(BaseLLM):
             start_time = time.monotonic()
 
             try:
-                response = await self.client.chat.completions.create(**kwargs)
+                response = await self._chat_create_with_param_fallback(kwargs)
             except Exception as e:
                 # 双重兜底（quirks 声明漏了新 stream-only 模型时免于永久失败）：
                 # ① 服务商强制 enable_thinking 取值：按错误提示的值自适应重试一次
                 # ② stream-only 类 400：改走流式聚合重试一次
                 # 其余异常翻译为统一异常族后抛出。
                 forced = _restricted_thinking_value(e)
-                if forced is not None and forced is not enable_thinking:
+                if forced is not None and forced is not thinking_bool:
                     logger.warning(
                         "服务商强制 enable_thinking 取值，自适应重试",
                         model=self.model, forced_value=forced,
@@ -313,6 +420,9 @@ class OpenAICompatibleLLM(BaseLLM):
                         temperature=temperature,
                         top_p=top_p,
                         enable_thinking=enable_thinking,
+                        thinking=thinking,
+                        stop=stop,
+                        seed=seed,
                     ):
                         chunks.append(chunk)
                     return "".join(chunks)
@@ -370,6 +480,9 @@ class OpenAICompatibleLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float | None = 0.8,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> AsyncGenerator[str, None]:
         """
         流式生成文本（带并发控制，不使用自动重试）
@@ -398,9 +511,18 @@ class OpenAICompatibleLLM(BaseLLM):
                     "top_p": top_p,
                     "stream": True,
                 }
-                create_kwargs["extra_body"] = {"enable_thinking": enable_thinking}
+                if stop:
+                    create_kwargs["stop"] = stop
+                if seed is not None:
+                    create_kwargs["seed"] = seed
+                thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+                create_kwargs["extra_body"] = {}
+                if thinking_bool is not None:
+                    create_kwargs["extra_body"]["enable_thinking"] = thinking_bool
+                if reasoning_effort:
+                    create_kwargs["reasoning_effort"] = reasoning_effort
                 self._prepare_extra_body(create_kwargs["extra_body"], max_tokens)
-                stream = await self.client.chat.completions.create(**create_kwargs)
+                stream = await self._chat_create_with_param_fallback(create_kwargs)
             except Exception as e:
                 elapsed = time.monotonic() - start_time
                 logger.warning(
@@ -436,6 +558,9 @@ class OpenAICompatibleLLM(BaseLLM):
         top_p: float = 0.8,
         response_format: dict | None = None,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> LLMResponse:
         """非流式结构化生成——提取 reasoning_content。
 
@@ -445,7 +570,8 @@ class OpenAICompatibleLLM(BaseLLM):
             temperature: 采样温度。
             top_p: 核采样概率上限。
             response_format: 响应格式约束（如 JSON mode 声明）；None 表示不约束。
-            enable_thinking: 是否启用模型 thinking 模式（经 extra_body 透传）。
+            enable_thinking: 旧布尔参数（thinking 的别名，见基类接口 R2）。
+            thinking/stop/seed: 语义同基类接口。
 
         Returns:
             LLMResponse，content 为正文，reasoning 为思维链文本（模型未返回时为 None）。
@@ -462,12 +588,21 @@ class OpenAICompatibleLLM(BaseLLM):
             }
             if response_format:
                 kwargs["response_format"] = response_format
-            kwargs["extra_body"] = {"enable_thinking": enable_thinking}
+            if stop:
+                kwargs["stop"] = stop
+            if seed is not None:
+                kwargs["seed"] = seed
+            thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+            kwargs["extra_body"] = {}
+            if thinking_bool is not None:
+                kwargs["extra_body"]["enable_thinking"] = thinking_bool
+            if reasoning_effort:
+                kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
 
             start_time = time.monotonic()
             try:
-                response = await self.client.chat.completions.create(**kwargs)
+                response = await self._chat_create_with_param_fallback(kwargs)
             except Exception as e:
                 elapsed = time.monotonic() - start_time
                 logger.warning("LLM 请求失败", model=self.model, error=str(e)[:200], elapsed_s=round(elapsed, 1))
@@ -510,6 +645,9 @@ class OpenAICompatibleLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> AsyncGenerator[StreamChunk, None]:
         """流式结构化生成——分离 reasoning_content 和 content。
 
@@ -518,7 +656,8 @@ class OpenAICompatibleLLM(BaseLLM):
             max_tokens: 最大生成 token 数。
             temperature: 采样温度。
             top_p: 核采样概率上限。
-            enable_thinking: 是否启用模型 thinking 模式。
+            enable_thinking: 旧布尔参数（thinking 的别名，见基类接口 R2）。
+            thinking/stop/seed: 语义同基类接口。
 
         Returns:
             异步生成器，逐块产出 StreamChunk（type 为 reasoning 或 content）。
@@ -540,12 +679,21 @@ class OpenAICompatibleLLM(BaseLLM):
                 "temperature": temperature,
                 "top_p": top_p,
                 "stream": True,
-                "extra_body": {"enable_thinking": enable_thinking},
             }
+            if stop:
+                create_kwargs["stop"] = stop
+            if seed is not None:
+                create_kwargs["seed"] = seed
+            thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+            create_kwargs["extra_body"] = {}
+            if thinking_bool is not None:
+                create_kwargs["extra_body"]["enable_thinking"] = thinking_bool
+            if reasoning_effort:
+                create_kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(create_kwargs["extra_body"], max_tokens)
 
             try:
-                stream = await self.client.chat.completions.create(**create_kwargs)
+                stream = await self._chat_create_with_param_fallback(create_kwargs)
             except Exception as e:
                 logger.warning("LLM 流式请求失败", model=self.model, error=str(e)[:200])
                 raise translate_provider_error(e, model=self.model) from e
@@ -590,6 +738,9 @@ class OpenAICompatibleLLM(BaseLLM):
         top_p: float = 0.8,
         tool_choice: str = "auto",
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> LLMResponseWithTools:
         """支持工具调用的非流式文本生成（带重试）。
 
@@ -600,7 +751,8 @@ class OpenAICompatibleLLM(BaseLLM):
             temperature: 采样温度。
             top_p: 核采样概率上限。
             tool_choice: 工具选择策略（auto/none/指定函数名），默认 auto。
-            enable_thinking: 是否启用模型 thinking 模式。
+            enable_thinking: 旧布尔参数（thinking 的别名，见基类接口 R2）。
+            thinking/stop/seed: 语义同基类接口。
 
         Returns:
             LLMResponseWithTools，含正文、解析后的 tool_calls、finish_reason 与 usage。
@@ -618,11 +770,20 @@ class OpenAICompatibleLLM(BaseLLM):
             if tools:
                 kwargs["tools"] = tools
                 kwargs["tool_choice"] = tool_choice
-            kwargs["extra_body"] = {"enable_thinking": enable_thinking}
+            if stop:
+                kwargs["stop"] = stop
+            if seed is not None:
+                kwargs["seed"] = seed
+            thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+            kwargs["extra_body"] = {}
+            if thinking_bool is not None:
+                kwargs["extra_body"]["enable_thinking"] = thinking_bool
+            if reasoning_effort:
+                kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
 
             try:
-                response = await self.client.chat.completions.create(**kwargs)
+                response = await self._chat_create_with_param_fallback(kwargs)
             except Exception as e:
                 logger.warning(
                     "LLM 工具调用请求失败",
@@ -680,11 +841,15 @@ class OpenAICompatibleLLM(BaseLLM):
         top_p: float = 0.8,
         tool_choice: str = "auto",
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> AsyncGenerator[ToolStreamEvent, None]:
         """支持工具调用的原生流式生成（OpenAI SDK stream=True + tools）。
 
         逐 chunk 解析 content 增量与 tool_calls 增量，自动收集完整工具调用参数，
         以 ToolStreamEvent 形式 yield。上层（AgentLLM）翻译为自有 StreamChunk。
+        thinking/stop/seed/enable_thinking: 语义同基类接口（规则 R2/R3）。
         """
         async with self._get_semaphore():
             messages = self._build_messages(prompt)
@@ -700,11 +865,20 @@ class OpenAICompatibleLLM(BaseLLM):
             if tools:
                 kwargs["tools"] = tools
                 kwargs["tool_choice"] = tool_choice
-            kwargs["extra_body"] = {"enable_thinking": enable_thinking}
+            if stop:
+                kwargs["stop"] = stop
+            if seed is not None:
+                kwargs["seed"] = seed
+            thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+            kwargs["extra_body"] = {}
+            if thinking_bool is not None:
+                kwargs["extra_body"]["enable_thinking"] = thinking_bool
+            if reasoning_effort:
+                kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
 
             try:
-                stream = await self.client.chat.completions.create(**kwargs)
+                stream = await self._chat_create_with_param_fallback(kwargs)
             except Exception as e:
                 logger.warning(
                     "LLM 工具流式请求失败",

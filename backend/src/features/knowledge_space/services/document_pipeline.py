@@ -991,19 +991,12 @@ async def _process_image_document_static(
     if not ctx.space:
         return
     embedding_config = ctx.embedding_config
+    # 严格模式：只认空间绑定的 embedding 模型，不回落用户默认
     model_name = ctx.embedding_model_name
-    if not model_name and model_config_port is not None:
-        # 空间未配置 embedding 时回退用户默认模型——与文本分支
-        # （_get_document_processor_static 的 user_default 回退）及 UI effectiveEmbeddingModel
-        # 语义对齐；此前仅图片分支无回退，空间配置为 None 时图片文档必然失败
-        model_name = await model_config_port.get_user_default_model_name(
-            document.owner_id, "embedding"
-        )
-
     if not model_name:
         raise PermanentProcessingError(
             document_id=document.id,
-            error_message="该空间未配置嵌入模型，无法处理图片文件",
+            error_message="该空间未绑定嵌入模型，请在空间设置中配置后处理图片文件",
         )
 
     # 读取图片解析策略（从知识库的解析配置读取，优先 task.pipeline_config 快照）
@@ -1018,10 +1011,8 @@ async def _process_image_document_static(
     # 修复同款：媒体各模态只读自己的嵌套配置，不读共享扁平键。
     image_nested_cfg = (ctx.pipeline_config.get("parsing", {}) or {}).get("image", {}) or {}
     image_vlm_model = str(image_nested_cfg.get("vlm_model") or "")
-    # 备用 VLM 与配额失败跳过（批次2 配置对齐：与视频路径同名参数同语义）。
-    # fallback：主模型配额/鉴权失败换备用重试一次；skip_on_quota：主备均失败时
-    # 写占位描述继续（文档不失败）。默认关闭=fail fast 可修复配置后重试。
-    image_vlm_fallback_model = str(image_nested_cfg.get("vlm_fallback_model") or "") or None
+    # 配额失败跳过：主模型配额/鉴权失败时写占位描述继续（文档不失败）。
+    # 默认关闭=fail fast 可修复配置后重试。
     image_vlm_skip_on_quota = bool(image_nested_cfg.get("vlm_skip_on_quota_error", False))
 
     # 检查点 0：配置读取后
@@ -1068,7 +1059,7 @@ async def _process_image_document_static(
             snap_minio = await _SnapCF.get_minio_client()
             image_fp_cfg = dict(parsing_config)
             image_fp_cfg["strategy"] = (
-                f"image:{image_strategy}:{image_vlm_model}:{image_vlm_fallback_model or ''}"
+                f"image:{image_strategy}:{image_vlm_model}"
                 f":{image_nested_cfg.get('ocr_task') or ''}"
             )
             image_parse_fp = _compute_parse_fp(
@@ -1159,7 +1150,6 @@ async def _process_image_document_static(
             _logger=_logger,
             model_config_port=model_config_port,
             vlm_model_name=image_vlm_model,
-            vlm_fallback_model=image_vlm_fallback_model,
             task=task,
         )
         if not description_text:
@@ -1188,16 +1178,15 @@ async def _process_image_document_static(
                 mcs=mcs,
                 _logger=_logger,
                 vlm_model_name=vlm_model_name,
-                vlm_fallback_model=image_vlm_fallback_model,
             )
         except Exception as vlm_exc:
-            # 主备均失败且用户开启跳过：写占位描述继续（文档不失败）。占位文本
+            # 主模型失败且用户开启跳过：写占位描述继续（文档不失败）。占位文本
             # 进索引但内容自述无信息量——失败方向安全（用户显式选择了降级），
             # 任务 metrics 记录供 kb-ops 质量基线统计。未开启则原样上抛 fail fast。
             if not image_vlm_skip_on_quota or not is_vlm_quota_or_auth_error(vlm_exc):
                 raise
             _logger.warning(
-                "图片VLM主备模型均配额/鉴权失败，按配置写占位描述继续",
+                "图片VLM主模型配额/鉴权失败，按配置写占位描述继续",
                 error=str(vlm_exc),
                 document_id=document.id,
             )
@@ -2049,7 +2038,6 @@ async def _process_image_combined_static(
     _logger,
     model_config_port,
     vlm_model_name: str | None = None,
-    vlm_fallback_model: str | None = None,
     task=None,
 ) -> str:
     """combined 策略：DeepDoc OCR + VLM 结构化 caption 合并入库。
@@ -2082,7 +2070,7 @@ async def _process_image_combined_static(
             error=str(ocr_exc),
         )
 
-    # 2. VLM caption（与 vlm 策略同一生成函数，fallback/空描述语义一致）
+    # 2. VLM caption（与 vlm 策略同一生成函数，空描述语义一致）
     caption_text = ""
     try:
         if not vlm_model_name:
@@ -2093,7 +2081,6 @@ async def _process_image_combined_static(
             mcs=model_config_port,
             _logger=_logger,
             vlm_model_name=vlm_model_name,
-            vlm_fallback_model=vlm_fallback_model,
         )
     except Exception as vlm_exc:
         _logger.warning(
@@ -2226,12 +2213,11 @@ async def _get_document_processor_static(
     批次 5b：model_config_port 由调用方注入，不再内部自建 ModelConfigService。
     """
     model_config_service = model_config_port
-    if not model_name and user_id:
-        model_name = await model_config_service.get_user_default_model_name(user_id, "embedding")
+    # 严格模式：模型名必须显式（空间绑定），不回落用户默认
     if not model_name:
         raise PermanentProcessingError(
             document_id=0,
-            error_message="未配置 Embedding 模型，请在模型配置中添加",
+            error_message="空间未绑定 Embedding 模型，请在空间设置中配置",
         )
     effective_user_id = user_id or 0
     embedding_client = await model_config_service.get_embedding_client_by_model(
@@ -2405,9 +2391,8 @@ async def _generate_image_description(
     mcs,  # ModelConfigService
     _logger,
     vlm_model_name: str | None = None,
-    vlm_fallback_model: str | None = None,
 ) -> str:
-    """调用 VLM 生成图片描述文本（结构化 caption，保护性截断，配额失败回退备用模型）
+    """调用 VLM 生成图片描述文本（结构化 caption，保护性截断）
 
     Args:
         file_content: 图片二进制内容
@@ -2415,15 +2400,13 @@ async def _generate_image_description(
         mcs: ModelConfigService 实例
         _logger: 日志器
         vlm_model_name: VLM 主模型名（调用方保证非空，不兜底）
-        vlm_fallback_model: 备用 VLM 模型名；主模型因配额/鉴权类错误失败时
-            换该模型重试一次（与视频路径同名参数语义一致）。空/未配置不回退。
 
     Returns:
         结构化描述文本（经 _truncate_image_description 保护性截断）
 
     Raises:
         ValueError: VLM 未配置或返回空描述。
-        Exception: 主/备模型均失败（调用方按 vlm_skip_on_quota_error 决定占位或抛错）。
+        Exception: 主模型失败（调用方按 vlm_skip_on_quota_error 决定占位或抛错）。
     """
     from novamind.shared.prompts.templates import PromptManager
 
@@ -2465,40 +2448,17 @@ async def _generate_image_description(
         "document_id": document.id,
         "file_type": document.file_type,
     }
-    try:
-        description = await generate_vlm_text_with_fallback(
-            vlm_client=vlm_client,
-            messages=messages,
-            max_tokens=3072,
-            temperature=0.3,
-            logger=_logger,
-            vlm_model=vlm_model_name,
-            log_context=log_ctx,
-        )
-    except Exception as exc:
-        # 主模型配额/鉴权类失败且配置了备用模型：惰性取备用 client 重试一次
-        # （与视频 describe_single 的 fallback 语义一致；非配额错误不触碰备用
-        # 模型凭证）。其它错误原样上抛。
-        if not (is_vlm_quota_or_auth_error(exc) and vlm_fallback_model):
-            raise
-        _logger.warning(
-            "图片VLM主模型配额/鉴权失败，回退备用模型重试",
-            fallback_model=vlm_fallback_model,
-            error=str(exc),
-            **log_ctx,
-        )
-        vlm_fallback_client = await mcs.get_vlm_client_by_model(
-            document.uploader_id, vlm_fallback_model
-        )
-        description = await generate_vlm_text_with_fallback(
-            vlm_client=vlm_fallback_client,
-            messages=messages,
-            max_tokens=3072,
-            temperature=0.3,
-            logger=_logger,
-            vlm_model=vlm_fallback_model or "",
-            log_context=log_ctx,
-        )
+    # 失败原样上抛：配额/鉴权类错误由调用方按 vlm_skip_on_quota_error 决定
+    # 写占位描述继续或 fail fast；其它错误同样由调用方处理。
+    description = await generate_vlm_text_with_fallback(
+        vlm_client=vlm_client,
+        messages=messages,
+        max_tokens=3072,
+        temperature=0.3,
+        logger=_logger,
+        vlm_model=vlm_model_name,
+        log_context=log_ctx,
+    )
 
     if not description or not description.strip():
         raise ValueError(f"VLM 返回空描述，模型: {vlm_model_name}")

@@ -62,7 +62,6 @@ async def _seed(db) -> None:
         r = UserModelConfig(
             user_id=user_id, model_type=model_type, protocol=protocol,
             model=model, base_url=None, api_key=None, extra_config=None,
-            instance_id=None, is_default=False,
         )
         r.created_at = datetime(2026, 1, 1)
         return r

@@ -135,15 +135,15 @@ class _Logger:
         pass
 
 
-def test_transcribe_video_audio_missing_credentials_skips(monkeypatch):
-    """云端凭证缺失：告警跳过返回 []（帧描述继续），不抛 PermanentProcessingError。"""
+def test_transcribe_video_audio_missing_credentials_raises(monkeypatch):
+    """严格模式：云端凭证缺失 → 抛错暴露（transcribe_audio 为显式开启）。"""
     mcs = SimpleNamespace(get_credentials_by_model=AsyncMock(return_value=None))
-    result = asyncio.run(mp._transcribe_video_audio(
-        document=_doc(), file_path="/tmp/v.mp4", file_content=None,
-        model_config_port=mcs, asr_model="whisper-cloud", language=None,
-        engine_audio_config=AudioConfig(), logger=_Logger(),
-    ))
-    assert result == []
+    with pytest.raises(Exception):
+        asyncio.run(mp._transcribe_video_audio(
+            document=_doc(), file_path="/tmp/v.mp4", file_content=None,
+            model_config_port=mcs, asr_model="whisper-cloud", language=None,
+            engine_audio_config=AudioConfig(), logger=_Logger(),
+        ))
 
 
 def test_transcribe_video_audio_local_busy_raises(monkeypatch):
@@ -161,11 +161,11 @@ def test_transcribe_video_audio_local_busy_raises(monkeypatch):
         ))
 
 
-def test_transcribe_video_audio_no_source_skips():
-    """file_path/file_content 均缺：告警跳过返回 []（能力缺失方向安全）。"""
-    result = asyncio.run(mp._transcribe_video_audio(
-        document=_doc(), file_path=None, file_content=None,
-        model_config_port=SimpleNamespace(), asr_model="faster-whisper-tiny",
-        language=None, engine_audio_config=AudioConfig(), logger=_Logger(),
-    ))
-    assert result == []
+def test_transcribe_video_audio_no_source_raises():
+    """严格模式：file_path/file_content 均缺 → 抛错暴露（基础设施错误）。"""
+    with pytest.raises(RuntimeError, match="无原始文件可用"):
+        asyncio.run(mp._transcribe_video_audio(
+            document=_doc(), file_path=None, file_content=None,
+            model_config_port=SimpleNamespace(), asr_model="faster-whisper-tiny",
+            language=None, engine_audio_config=AudioConfig(), logger=_Logger(),
+        ))

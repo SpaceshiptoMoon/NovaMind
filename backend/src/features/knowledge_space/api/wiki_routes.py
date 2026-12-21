@@ -431,15 +431,10 @@ async def lint_wiki_semantic(
 
     kb = await get_kb_or_fail(db, kb_id, space_id)
     wiki_config = (kb.get_config() or {}).get("wiki") or {}
-    try:
-        llm_client = await _resolve_llm_client(
-            ModelConfigService(db), wiki_config, kb.creator_id
-        )
-    except Exception as e:  # LLM 不可用：语义检测显式跳过，不伪装成健康
-        from novamind.core.middleware.structured_logging import get_logger
-
-        get_logger(__name__).warning("语义质检 LLM 解析失败", kb_id=kb_id, error=str(e))
-        llm_client = None
+    # 严格模式：LLM 解析失败直接报错（错误透出），不静默跳过语义检测项
+    llm_client = await _resolve_llm_client(
+        ModelConfigService(db), wiki_config, kb.creator_id
+    )
     report = await WikiSemanticLintService(
         db, kb_id=kb_id, space_id=space_id, llm_client=llm_client, sample_limit=sample_limit,
     ).run()

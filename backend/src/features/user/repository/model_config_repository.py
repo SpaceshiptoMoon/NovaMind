@@ -117,23 +117,6 @@ class ModelConfigRepository:
         return result.scalar_one_or_none()
 
 
-    async def list_by_instance(self, instance_id: int) -> list[UserModelConfig]:
-        """获取实例下的全部模型行（实例删除预检/级联清缓存用）。
-
-        Args:
-            instance_id: 实例 ID。
-
-        Returns:
-            该实例下的模型配置列表。
-        """
-        stmt = (
-            select(UserModelConfig)
-            .where(UserModelConfig.instance_id == instance_id)
-            .order_by(UserModelConfig.created_at.asc())
-        )
-        result = await self.db.execute(stmt)
-        return list(result.scalars().all())
-
     async def get_default_config(
         self,
         user_id: int,
@@ -247,32 +230,27 @@ class ModelConfigRepository:
         self,
         user_id: int,
         data: ModelConfigCreate,
-        instance_id: int | None = None,
     ) -> UserModelConfig:
         """
-        创建模型配置
+        创建模型配置（单表内联：base_url/api_key 加密落在本行）
 
         Args:
             user_id: 用户 ID
             data: 配置数据
-            instance_id: 所属实例 ID；非 None 时凭据归实例层（行内 base_url/api_key 置空，
-                protocol 存实例协议快照，满足 NOT NULL 约束）
 
         Returns:
             创建的配置对象
         """
         type_enum = MODEL_TYPE_MAP.get(data.model_type.lower(), ModelType.LLM)
 
-        bound = instance_id is not None
         config = UserModelConfig(
             user_id=user_id,
             model_type=type_enum.value,
             protocol=data.protocol,
             model=data.model,
-            base_url=None if bound else data.base_url,
-            api_key=None if bound else data.api_key,
+            base_url=data.base_url,
+            api_key=data.api_key,
             extra_config=data.extra_config,
-            instance_id=instance_id,
             is_default=False,
         )
 

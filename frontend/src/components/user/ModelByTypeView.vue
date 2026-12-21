@@ -59,12 +59,6 @@
             <el-tag size="small" effect="plain" class="proto-chip">{{ row.protocol }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="归属" min-width="180" show-overflow-tooltip>
-          <template #default="{ row }: { row: ModelConfig }">
-            <span v-if="row.instance_id != null">{{ ownerLabel(row) }}</span>
-            <el-tag v-else size="small" type="info" effect="plain">经典配置</el-tag>
-          </template>
-        </el-table-column>
         <el-table-column v-if="selectedType === 'embedding'" label="信息" min-width="90">
           <template #default="{ row }: { row: ModelConfig }">
             <span v-if="row.extra_config?.dimension != null" class="mono-text text-muted">
@@ -112,16 +106,13 @@
  */
 import { ref } from 'vue'
 import { MoreFilled } from '@element-plus/icons-vue'
-import type { ModelConfig, ModelInstance, ModelType } from '@/api/types'
+import type { ModelConfig, ModelType } from '@/api/types'
 import { MODEL_TYPE_HINTS, MODEL_TYPE_LABELS, MODEL_TYPE_ORDER } from './modelDisplay'
 
 const props = defineProps<{
   providers: { model_types: ModelType[]; type_protocols: Partial<Record<ModelType, string>>; protocol: string }[]
-  instances: ModelInstance[]
-  /** 经典配置（内联凭据行），按类型并入页面 */
-  legacyConfigs: ModelConfig[]
-  /** 实例 id → 展示名（label / name） */
-  instanceNames: Record<number, string>
+  /** 全部模型配置行（单表内联，每行自带 base_url/api_key） */
+  configs: ModelConfig[]
 }>()
 
 const emit = defineEmits<{
@@ -135,11 +126,7 @@ const emit = defineEmits<{
 const selectedType = ref<ModelType>('llm')
 
 function rowsForType(t: ModelType): ModelConfig[] {
-  const rows = [
-    ...props.instances.flatMap((i) => i.models),
-    ...props.legacyConfigs,
-  ]
-  return rows.filter((m) => m.model_type === t)
+  return props.configs.filter((m) => m.model_type === t)
 }
 
 function boundCount(t: ModelType): number {
@@ -154,10 +141,6 @@ function supportedProtocols(t: ModelType): string[] {
     seen.add(p.type_protocols?.[t] ?? p.protocol)
   }
   return [...seen]
-}
-
-function ownerLabel(row: ModelConfig): string {
-  return (row.instance_id != null && props.instanceNames[row.instance_id]) || '-'
 }
 
 function handleRowCommand(cmd: string, row: ModelConfig) {

@@ -289,8 +289,8 @@ watch(
 )
 
 // === 初始化 ===
-// 空间列表拉取与「未带 :id 跳第一个空间」均已上提：前者归 WorkbenchSidebar，
-// 后者归 /home 路由守卫（直达最近空间）。
+// 空间列表拉取与「未带 :id 跳第一个空间」均已上提：前者归 DomainSubnav 的路由
+// 同步副作用（原 WorkbenchSidebar 职责平移），后者归 /home 路由守卫（直达最近空间）。
 
 onMounted(async () => {
   // 空间列表：重定向目标与零空间空态的数据源

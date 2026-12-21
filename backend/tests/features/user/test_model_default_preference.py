@@ -36,9 +36,8 @@ async def db():
     from novamind.core.database.base import Base
     from novamind.features.user.models.user import User
     from novamind.features.user.models.user_model_config import UserModelConfig
-    from novamind.features.user.models.user_model_instance import UserModelInstance
 
-    tables = [User.__table__, UserModelInstance.__table__, UserModelConfig.__table__]
+    tables = [User.__table__, UserModelConfig.__table__]
     counter = {"n": 0}
 
     @event.listens_for(UserModelConfig, "before_insert")
@@ -62,7 +61,7 @@ def _make_row(user_id, model, *, model_type=1, created_offset_min=0, is_default=
     row = UserModelConfig(
         user_id=user_id, model_type=model_type, protocol="openai",
         model=model, base_url=None, api_key=None, extra_config=None,
-        instance_id=None, is_default=is_default,
+        is_default=is_default,
     )
     row.created_at = datetime(2026, 1, 1) + timedelta(minutes=created_offset_min)
     row.updated_at = row.created_at

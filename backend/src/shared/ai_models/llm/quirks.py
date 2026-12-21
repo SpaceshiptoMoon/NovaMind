@@ -32,6 +32,13 @@ class LLMQuirks:
             OpenAI 官方 reasoning 系新模型已弃用 max_tokens（请求会被 400 拒绝），
             而多数第三方兼容层（DashScope/Moonshot 等）只认 max_tokens——
             参数名是兼容性地雷，只能按端点声明。
+        think: Ollama /api/chat 思考模式显式开关（仅 ollama 协议客户端消费）。
+            None=不发送 think 字段，跟随 Ollama 服务端默认（思考型模型默认开）；
+            True/False=显式发送 think 字段强制开/关。思考型模型（qwen3.5 等）
+            默认思考会成倍拉高延迟与 token 消耗，经 extra_config.think=False 关闭。
+        num_ctx: Ollama 上下文窗口 token 数（options.num_ctx，仅 ollama 协议消费）。
+            部署物理属性：不声明时跟随服务端默认（常见 2048/4096），超长提示
+            会被静默截断——RAG 长上下文场景应显式声明。
     """
 
     stream_only: bool = False
@@ -41,6 +48,8 @@ class LLMQuirks:
     supports_tools: bool | None = None
     supports_thinking: bool | None = None
     use_max_completion_tokens: bool = False
+    think: bool | None = None
+    num_ctx: int | None = None
 
 
 @dataclass(frozen=True)
@@ -94,17 +103,45 @@ _OVERRIDE_KEYS = {
     "supports_tools",
     "supports_thinking",
     "use_max_completion_tokens",
+    "think",
 }
 # 字符串枚举类覆盖键：值必须落在合法集合内才生效。
 # auth_type 是凭据签发方声明的语义（API Key vs Bearer token），代码无从推断，
 # 只能由用户经 extra_config.auth_type 声明——不做 URL 猜测，不内置特定厂商规则。
 _OVERRIDE_ENUM_KEYS: dict[str, frozenset[str]] = {"auth_type": frozenset({"api_key", "bearer"})}
+# 整型覆盖键：值必须是 int（bool 除外）才生效，其余静默忽略。
+_OVERRIDE_INT_KEYS = {"num_ctx"}
 
 
 def _coerce_bool(value: object) -> bool | None:
     """宽容解析布尔声明：True/False 原样，其他一律 None（视为未声明）。"""
     if isinstance(value, bool):
         return value
+    return None
+
+
+def _coerce_int(value: object) -> int | None:
+    """宽容解析整型声明：int 原样（bool 排除——bool 是 int 子类），其他 None。"""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    return None
+
+
+def normalize_thinking(value: bool | str | None) -> bool | None:
+    """统一思考参数降级为布尔（两档模型用）：low→False，medium/high→True。
+
+    bool 原样返回；None 与不支持的字符串返回 None（视为未声明，由调用方
+    兜底为默认行为），永不抛错——档位降级是兼容性翻译，不是校验（规则 R2）。
+    """
+    if value is None or isinstance(value, bool):
+        return value
+    lowered = str(value).strip().lower()
+    if lowered == "low":
+        return False
+    if lowered in ("medium", "high"):
+        return True
     return None
 
 
@@ -119,7 +156,7 @@ def resolve_quirks(
         base_url: 模型服务端点；空/None 不参与匹配。
         model: 模型名称。
         overrides: 用户显式声明（extra_config 中的 stream_only/force_thinking/
-            auth_type 键），优先级最高；非法值静默忽略，不抛错。
+            auth_type/think 等白名单键），优先级最高；非法值静默忽略，不抛错。
 
     Returns:
         合并后的 LLMQuirks；无注册表命中且无覆盖时为全默认实例。
@@ -149,6 +186,10 @@ def resolve_quirks(
             value = overrides.get(key)
             if isinstance(value, str) and value in allowed:
                 quirks_kwargs[key] = value
+        for key in _OVERRIDE_INT_KEYS:
+            coerced = _coerce_int(overrides.get(key))
+            if coerced is not None:
+                quirks_kwargs[key] = coerced
 
     if not quirks_kwargs:
         return LLMQuirks()

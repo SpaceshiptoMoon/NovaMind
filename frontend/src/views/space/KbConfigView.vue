@@ -220,7 +220,6 @@ const configForm = reactive({
   imageStrategy: 'vlm' as ImageStrategy,
   imageOcrTask: null as 'document_parsing' | 'multi_lan' | null,
   imageVlmModel: '',
-  imageVlmFallbackModel: '',
   imageVlmSkipOnQuotaError: false,
 
   videoStrategy: 'simple' as VideoStrategy,
@@ -240,9 +239,9 @@ const configForm = reactive({
   videoAsrModel: '',
   videoAsrLanguage: '',
   videoHotwordsText: '',
-  videoVlmFallbackModel: '',
   videoVlmSkipOnQuotaError: false,
   videoStepsEnabled: false,
+  videoRewriteLlmModel: '',
   videoStepsLlmModel: '',
   videoStepsMaxSteps: 30,
   videoNarrativeSynthesis: false,
@@ -284,6 +283,7 @@ const configForm = reactive({
 
   wikiEnabled: false,
   wikiLlmModel: '',
+  wikiVectorIndexEnabled: true,
   wikiGranularity: 'standard' as WikiGranularity,
   wikiMaxPages: 50,
   wikiContentInstructions: '',
@@ -312,7 +312,6 @@ watch(hasImage, (value) => {
   if (!value) {
     configForm.imageStrategy = 'vlm'
     configForm.imageVlmModel = ''
-    configForm.imageVlmFallbackModel = ''
     configForm.imageVlmSkipOnQuotaError = false
   }
 })
@@ -334,9 +333,9 @@ watch(hasVideo, (value) => {
     configForm.videoAsrModel = ''
     configForm.videoAsrLanguage = ''
     configForm.videoHotwordsText = ''
-    configForm.videoVlmFallbackModel = ''
     configForm.videoVlmSkipOnQuotaError = false
     configForm.videoStepsEnabled = false
+    configForm.videoRewriteLlmModel = ''
     configForm.videoStepsLlmModel = ''
     configForm.videoStepsMaxSteps = 30
     configForm.videoNarrativeSynthesis = false
@@ -386,7 +385,6 @@ watch(
     if (value === 'deepdoc_ocr' || value === 'external_ocr') {
       // 纯 OCR（本地/外部）不消费 VLM 相关参数，清空防脏值提交（combined 与 vlm 一样消费）
       configForm.imageVlmModel = ''
-      configForm.imageVlmFallbackModel = ''
       configForm.imageVlmSkipOnQuotaError = false
     }
     if (value !== 'external_ocr') {
@@ -447,7 +445,6 @@ function applyKbResponse(response: KnowledgeBaseConfigResponse) {
   configForm.imageStrategy = parsing?.image?.strategy || 'vlm'
   configForm.imageOcrTask = parsing?.image?.ocr_task ?? null
   configForm.imageVlmModel = parsing?.image?.vlm_model || ''
-  configForm.imageVlmFallbackModel = parsing?.image?.vlm_fallback_model || ''
   configForm.imageVlmSkipOnQuotaError = parsing?.image?.vlm_skip_on_quota_error ?? false
   configForm.videoStrategy = getVideoStrategyValue(parsing?.video?.strategy)
   configForm.videoFrameInterval = parsing?.video?.frame_interval ?? 5
@@ -485,9 +482,9 @@ function applyKbResponse(response: KnowledgeBaseConfigResponse) {
   configForm.videoAsrModel = parsing?.video?.asr_model || ''
   configForm.videoAsrLanguage = parsing?.video?.language || ''
   configForm.videoHotwordsText = (parsing?.video?.hotwords || []).join('、')
-  configForm.videoVlmFallbackModel = parsing?.video?.vlm_fallback_model || ''
   configForm.videoVlmSkipOnQuotaError = parsing?.video?.vlm_skip_on_quota_error ?? false
   configForm.videoStepsEnabled = parsing?.video?.steps_enabled ?? false
+  configForm.videoRewriteLlmModel = parsing?.video?.rewrite_llm_model || ''
   configForm.videoStepsLlmModel = parsing?.video?.steps_llm_model || ''
   configForm.videoStepsMaxSteps = parsing?.video?.steps_max_steps ?? 30
   configForm.videoNarrativeSynthesis = parsing?.video?.narrative_synthesis ?? false
@@ -618,7 +615,6 @@ function buildParsingConfig(): ParsingConfig {
       strategy: configForm.imageStrategy,
       ocr_task: configForm.imageStrategy === 'external_ocr' ? configForm.imageOcrTask : undefined,
       vlm_model: usesVlm ? configForm.imageVlmModel || undefined : undefined,
-      vlm_fallback_model: usesVlm ? configForm.imageVlmFallbackModel || undefined : undefined,
       vlm_skip_on_quota_error: usesVlm ? configForm.imageVlmSkipOnQuotaError : false,
     }
   }
@@ -629,7 +625,6 @@ function buildParsingConfig(): ParsingConfig {
       frame_interval: configForm.videoFrameInterval,
       max_frames: configForm.videoMaxFrames,
       vlm_model: configForm.videoVlmModel || undefined,
-      vlm_fallback_model: configForm.videoVlmFallbackModel || undefined,
       vlm_skip_on_quota_error: configForm.videoVlmSkipOnQuotaError,
     }
     if (configForm.videoSceneThreshold !== null) {
@@ -668,6 +663,9 @@ function buildParsingConfig(): ParsingConfig {
       ? splitHotwords(configForm.videoHotwordsText)
       : undefined
     video.steps_enabled = configForm.videoStepsEnabled
+    video.rewrite_llm_model = configForm.videoStrategy === 'rewrite'
+      ? configForm.videoRewriteLlmModel || undefined
+      : undefined
     video.steps_llm_model = configForm.videoStepsEnabled
       ? configForm.videoStepsLlmModel || undefined
       : undefined

@@ -78,7 +78,7 @@ async def _run_tail(pipeline_config: dict) -> dict:
             model_config_port=None,
             logger=_TEST_LOGGER,
             chunk_type=ChunkType.TEXT,
-            embedding_config={"dimension": 4},
+            embedding_config={"model": "test-embed-model", "dimension": 4},
             pipeline_config=pipeline_config,
             splitting_config={"strategy": "recursive", "chunk_size": 200},
             full_text="向量开关回归测试。" * 80,

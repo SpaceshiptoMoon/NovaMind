@@ -861,7 +861,7 @@ const defaultSearchForm = {
   qrw_sub_query_merge_mode: 'rrf' as 'rrf' | 'score',
   qrw_llm_model: '',
   use_cache: true,
-  fallback_on_unavailable: true,
+  fallback_on_unavailable: false,
   expansion_enabled: true,
   expansion_include_window: true,
   expansion_include_parent: true,

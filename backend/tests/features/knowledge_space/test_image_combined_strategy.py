@@ -141,8 +141,7 @@ def _patch_inner_calls(monkeypatch, *, ocr_text: str | Exception, caption: str |
             raise ocr_text
         return ocr_text
 
-    async def _caption(file_content, document, mcs, _logger, vlm_model_name=None,
-                       vlm_fallback_model=None):
+    async def _caption(file_content, document, mcs, _logger, vlm_model_name=None):
         if isinstance(caption, Exception):
             raise caption
         return caption

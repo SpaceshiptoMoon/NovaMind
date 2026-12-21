@@ -288,6 +288,50 @@ class AnthropicLLM(BaseLLM):
             "cache_write_tokens": getattr(usage, "cache_creation_input_tokens", 0) or 0,
         }
 
+    def _resolve_thinking_value(
+        self,
+        thinking: bool | str | None,
+        enable_thinking: bool,
+        max_tokens: int,
+    ) -> dict[str, Any] | None:
+        """统一思考参数 → anthropic thinking 请求对象；None=省略字段（规则 R2）。
+
+        语义：None/False=省略（不发送 thinking 字段——省略即不开思考；新模型
+        省略可能触发服务端自适应思考，属服务端行为，客户端不猜测）；True 与
+        档位=enabled + 预算映射：True→1/2（既有行为保持）、low→1/4、
+        medium→1/2、high→3/4，下限 1024；未知档位降级为中档预算并打 debug。
+        """
+        value = thinking if thinking is not None else (True if enable_thinking else None)
+        if not value:
+            return None
+        ratio = {True: 0.5, "low": 0.25, "medium": 0.5, "high": 0.75}.get(value, 0.5)
+        if isinstance(value, str) and value not in ("low", "medium", "high"):
+            logger.debug(
+                "thinking 档位不受支持，降级为中档预算",
+                model=self.model, value=value,
+            )
+        return {"type": "enabled", "budget_tokens": max(1024, int(max_tokens * ratio))}
+
+    @staticmethod
+    def _convert_tool_choice(tool_choice: str | dict | None) -> dict[str, Any] | None:
+        """OpenAI tool_choice → Anthropic 格式；None 表示不发送 tool_choice 字段。
+
+        auto→{"type":"auto"}；required→{"type":"any"}（Anthropic 语义）；
+        指定函数→{"type":"tool","name"}；none→None（Anthropic 无 none 语义，
+        不发送该字段，交由服务端默认 auto）。
+        """
+        if tool_choice in (None, "auto"):
+            return {"type": "auto"}
+        if tool_choice == "none":
+            return None
+        if tool_choice == "required":
+            return {"type": "any"}
+        if isinstance(tool_choice, dict):
+            name = (tool_choice.get("function") or {}).get("name")
+            if name:
+                return {"type": "tool", "name": name}
+        return None
+
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=10),
@@ -300,13 +344,35 @@ class AnthropicLLM(BaseLLM):
         max_tokens: int = 2048,
         temperature: float = 0.7,
         top_p: float = 0.8,
-        response_format: dict | None = None,
+        response_format: dict[str, Any] | None = None,
         top_k: int | None = None,
         stop_sequences: list[str] | None = None,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> str:
         """
         生成文本（带重试和并发控制）
+
+        Args:
+            prompt: 提示词（字符串或消息列表）
+            max_tokens: 最大生成 token 数
+            temperature: 温度参数
+            top_p: top_p 参数
+            response_format: 接口对齐参数，Anthropic 无对应能力，静默忽略
+                （JSON 约束退化为纯提示词，调用方须配提取容错）。
+            top_k: 采样候选数上限。
+            stop_sequences: 停机序列（本线原生参数）；与 stop 同时传入时 stop 优先。
+            thinking: 统一思考控制（规则 R2）：None/False=省略 thinking 字段；
+                True=enabled + 预算 max(1024, max_tokens//2)（既有行为保持）；
+                档位映射预算 low→1/4、medium→1/2、high→3/4。
+            stop: 停机序列（str 或 list[str]），与 stop_sequences 同义。
+            seed: 接口对齐参数，Anthropic 无对应能力，静默忽略。
+            enable_thinking: 旧布尔参数，视作 thinking 的布尔别名。
+
+        Returns:
+            生成的文本
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
@@ -323,8 +389,14 @@ class AnthropicLLM(BaseLLM):
                 kwargs["top_p"] = top_p
             if top_k is not None:
                 kwargs["top_k"] = top_k
-            if stop_sequences:
-                kwargs["stop_sequences"] = stop_sequences
+            effective_stop = stop if stop is not None else stop_sequences
+            if effective_stop:
+                kwargs["stop_sequences"] = (
+                    [effective_stop] if isinstance(effective_stop, str) else list(effective_stop)
+                )
+            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            if thinking_obj:
+                kwargs["thinking"] = thinking_obj
 
             response = await self.client.messages.create(**kwargs)
 
@@ -366,6 +438,9 @@ class AnthropicLLM(BaseLLM):
         top_k: int | None = None,
         stop_sequences: list[str] | None = None,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> AsyncGenerator[str, None]:
         """
         流式生成文本（带并发控制，不使用自动重试）
@@ -385,8 +460,14 @@ class AnthropicLLM(BaseLLM):
                 kwargs["top_p"] = top_p
             if top_k is not None:
                 kwargs["top_k"] = top_k
-            if stop_sequences:
-                kwargs["stop_sequences"] = stop_sequences
+            effective_stop = stop if stop is not None else stop_sequences
+            if effective_stop:
+                kwargs["stop_sequences"] = (
+                    [effective_stop] if isinstance(effective_stop, str) else list(effective_stop)
+                )
+            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            if thinking_obj:
+                kwargs["thinking"] = thinking_obj
 
             async with self.client.messages.stream(**kwargs) as stream:
                 async for text in stream.text_stream:
@@ -401,6 +482,9 @@ class AnthropicLLM(BaseLLM):
         top_p: float = 0.8,
         tool_choice: str = "auto",
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> LLMResponseWithTools:
         """支持工具调用的非流式文本生成。
 
@@ -410,8 +494,10 @@ class AnthropicLLM(BaseLLM):
             max_tokens: 最大生成 token 数。
             temperature: 采样温度。
             top_p: 核采样概率上限。
-            tool_choice: 工具选择策略（auto/none），仅 auto/none 生效。
-            enable_thinking: 是否启用 extended thinking。
+            tool_choice: 工具选择策略（auto/none/required/指定函数名），
+                经 _convert_tool_choice 映射为 Anthropic 原生格式。
+            thinking/stop/seed: 语义同 generate_text。
+            enable_thinking: 旧布尔参数，视作 thinking 的布尔别名。
 
         Returns:
             LLMResponseWithTools，reasoning 字段承载 thinking 块文本。
@@ -437,8 +523,12 @@ class AnthropicLLM(BaseLLM):
                 kwargs["top_p"] = top_p
             if converted_tools:
                 kwargs["tools"] = converted_tools
-            if enable_thinking:
-                kwargs["thinking"] = {"type": "enabled", "budget_tokens": max(1024, max_tokens // 2)}
+                converted_choice = self._convert_tool_choice(tool_choice)
+                if converted_choice:
+                    kwargs["tool_choice"] = converted_choice
+            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            if thinking_obj:
+                kwargs["thinking"] = thinking_obj
 
             try:
                 response = await self.client.messages.create(**kwargs)
@@ -490,6 +580,9 @@ class AnthropicLLM(BaseLLM):
         top_p: float = 0.8,
         tool_choice: str = "auto",
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> AsyncGenerator[ToolStreamEvent, None]:
         """支持工具调用的流式生成（messages.stream 事件流 → ToolStreamEvent）。
 
@@ -516,8 +609,12 @@ class AnthropicLLM(BaseLLM):
                 kwargs["top_p"] = top_p
             if converted_tools:
                 kwargs["tools"] = converted_tools
-            if enable_thinking:
-                kwargs["thinking"] = {"type": "enabled", "budget_tokens": max(1024, max_tokens // 2)}
+                converted_choice = self._convert_tool_choice(tool_choice)
+                if converted_choice:
+                    kwargs["tool_choice"] = converted_choice
+            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            if thinking_obj:
+                kwargs["thinking"] = thinking_obj
 
             active_tools: dict[int, dict] = {}
             usage_data: dict[str, int] | None = None
@@ -600,8 +697,14 @@ class AnthropicLLM(BaseLLM):
         top_p: float = 0.8,
         response_format: dict[str, Any] | None = None,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> LLMResponse:
-        """非流式结构化生成：thinking 块提取为 reasoning 字段。"""
+        """非流式结构化生成：thinking 块提取为 reasoning 字段。
+
+        thinking/stop/seed: 语义同 generate_text（规则 R2/R3）。
+        """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
             kwargs: dict[str, Any] = {
@@ -614,8 +717,11 @@ class AnthropicLLM(BaseLLM):
                 kwargs["system"] = system_prompt
             if top_p is not None:
                 kwargs["top_p"] = top_p
-            if enable_thinking:
-                kwargs["thinking"] = {"type": "enabled", "budget_tokens": max(1024, max_tokens // 2)}
+            if stop:
+                kwargs["stop_sequences"] = [stop] if isinstance(stop, str) else list(stop)
+            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            if thinking_obj:
+                kwargs["thinking"] = thinking_obj
 
             try:
                 response = await self.client.messages.create(**kwargs)
@@ -651,8 +757,14 @@ class AnthropicLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         enable_thinking: bool = False,
+        thinking: bool | str | None = None,
+        stop: list[str] | str | None = None,
+        seed: int | None = None,
     ) -> AsyncGenerator[StreamChunk, None]:
-        """流式结构化生成：thinking_delta→reasoning 块、text_delta→content 块。"""
+        """流式结构化生成：thinking_delta→reasoning 块、text_delta→content 块。
+
+        thinking/stop/seed: 语义同 generate_text（规则 R2/R3）。
+        """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
             kwargs: dict[str, Any] = {
@@ -665,8 +777,11 @@ class AnthropicLLM(BaseLLM):
                 kwargs["system"] = system_prompt
             if top_p is not None:
                 kwargs["top_p"] = top_p
-            if enable_thinking:
-                kwargs["thinking"] = {"type": "enabled", "budget_tokens": max(1024, max_tokens // 2)}
+            if stop:
+                kwargs["stop_sequences"] = [stop] if isinstance(stop, str) else list(stop)
+            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            if thinking_obj:
+                kwargs["thinking"] = thinking_obj
 
             try:
                 async with self.client.messages.stream(**kwargs) as stream:

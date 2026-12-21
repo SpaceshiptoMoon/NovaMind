@@ -360,6 +360,8 @@ class DocumentTaskService:
                     "pipeline_config": current_pipeline_config,
                     "retry_count": 0,
                     "queued_at": now_china(),
+                    # 严格清空上一轮节点进度：重跑写新节点，不与旧轮混线
+                    "step_progress": None,
                 }
             )
 

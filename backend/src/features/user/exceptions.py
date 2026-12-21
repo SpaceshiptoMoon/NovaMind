@@ -184,21 +184,6 @@ class ModelConfigDeleteConflictError(ModelConfigError):
 
 # ========== 模型实例相关异常（Provider→实例→模型 三层） ==========
 
-class ModelInstanceNotFoundError(ModelConfigError):
-    """模型实例不存在错误"""
-    http_status_code: ClassVar[int] = 404
-    _serializable_attrs: ClassVar[list[str]] = ["instance_id"]
-
-    def __init__(self, instance_id: int | None = None, message: str | None = None):
-        if message:
-            pass
-        elif instance_id:
-            message = f"模型实例 {instance_id} 不存在"
-        else:
-            message = "模型实例不存在"
-        super().__init__(message=message, code="MODEL_INSTANCE_NOT_FOUND")
-        self.instance_id = instance_id
-
 
 class ModelInstanceAlreadyExistsError(ModelConfigError):
     """模型实例名称已存在错误（同用户同厂商下实例名唯一）"""

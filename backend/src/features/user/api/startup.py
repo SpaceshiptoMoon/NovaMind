@@ -240,14 +240,14 @@ async def _drop_legacy_is_admin_column(db) -> None:
 
 
 async def init_user_components() -> None:
-    """初始化用户模块：RBAC 预置 seed、editor 废弃迁移、is_admin→role 迁移、删遗留列、协议改名迁移、本地 ASR 档位供给、模型配置实例化回填、默认管理员账户。"""
+    """初始化用户模块：RBAC 预置 seed、editor 废弃迁移、is_admin→role 迁移、删遗留列、协议改名迁移、本地 ASR 档位供给、实例层单表化迁移、默认管理员账户。"""
     async with get_db_session() as db:
         await _init_rbac_seed(db)
         await _deprecate_editor_role(db)
         await _migrate_is_admin_to_role(db)
         await _drop_legacy_is_admin_column(db)
         await _migrate_legacy_protocol_values(db)
-        await _backfill_model_instances(db)
+        await _migrate_instance_credentials_to_inline(db)
         await _sync_local_whisper_models(db)
     await create_admin_user()
 
@@ -349,15 +349,43 @@ async def _migrate_legacy_protocol_values(db) -> None:
             )
 
 
-async def _backfill_model_instances(db) -> None:
-    """存量内联凭据行 → 实例回填（失败不阻断启动，行保持内联可用）。"""
-    from novamind.features.user.services.model_config_backfill import (
-        backfill_inline_configs_to_instances,
-    )
+async def _migrate_instance_credentials_to_inline(db) -> None:
+    """实例层单表化迁移（2026-12-18，幂等）。
 
+    把 `user_model_instances` 的 base_url/api_key（密文原样拷贝，加密格式一致）
+    回写到其绑定的 `user_model_configs` 行，instance_id 置空后删列、删实例表。
+    失败不阻断启动（行保持实例绑定形态，下次启动重试）。
+    """
+    from sqlalchemy import text
+
+    # 新库无实例表：UPDATE...JOIN 报 1146 表不存在，即视为迁移完成
     try:
-        bound, skipped = await backfill_inline_configs_to_instances(db)
-        if bound or skipped:
-            logger.info("模型配置实例化回填执行完毕", bound=bound, skipped=skipped)
+        result = await db.execute(text(
+            "UPDATE user_model_configs mc "
+            "JOIN user_model_instances i ON mc.instance_id = i.id "
+            "SET mc.base_url = i.base_url, mc.api_key = i.api_key, "
+            "mc.instance_id = NULL WHERE mc.instance_id IS NOT NULL"
+        ))
     except Exception as e:
-        logger.warning("模型配置实例化回填失败，存量行保持内联凭据", error=str(e))
+        if "1146" in str(e) or "doesn't exist" in str(e):
+            return
+        logger.warning("实例层单表化迁移失败（下次启动重试）", error=str(e))
+        return
+    migrated = result.rowcount
+
+    # 删列/删表：列或索引可能已不存在，逐条容忍 1090/1091
+    for ddl in (
+        "ALTER TABLE user_model_configs DROP INDEX ix_user_model_configs_instance_id",
+        "ALTER TABLE user_model_configs DROP COLUMN instance_id",
+        "DROP TABLE user_model_instances",
+    ):
+        try:
+            await db.execute(text(ddl))
+        except Exception:
+            pass
+
+    await db.commit()
+    logger.info(
+        "实例层单表化迁移完成：实例凭据已回写模型行并删除实例表",
+        migrated_rows=migrated,
+    )

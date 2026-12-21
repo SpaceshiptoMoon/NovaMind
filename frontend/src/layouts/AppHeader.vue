@@ -167,7 +167,7 @@
  * + 搜索/通知/主题/用户。管理类入口收编进用户菜单——
  * 顶栏不再出现非知识库颗粒度的跳转。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -290,7 +290,7 @@ async function goEval() {
 
 function goOps() {
   const sid =
-    routeSpaceId.value ?? spaceStore.currentSpace?.id ?? spaceStore.getLastSpaceId(userStore.getUserIdFromToken()) ?? null
+    routeSpaceId.value ?? spaceStore.currentSpace?.id ?? spaceStore.getLastSpaceId(userStore.getUserIdFromToken() ?? 0) ?? null
   if (sid == null) {
     ElMessage.warning(opsDisabledReason.value)
     return
@@ -301,13 +301,16 @@ function goOps() {
 // ================= ⌘K 全局快找面板 =================
 const paletteOpen = ref(false)
 
-// 全局键盘流：⌘K / Ctrl+K 开合（组件内自持 ↑↓/↵/esc）
-window.addEventListener('keydown', (e: KeyboardEvent) => {
+// 全局键盘流：⌘K / Ctrl+K 开合（组件内自持 ↑↓/↵/esc）；具名注册，卸载时配对移除，
+// 避免登出/重登循环下 window 级监听器与旧闭包累积
+function onGlobalKeydown(e: KeyboardEvent) {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault()
     paletteOpen.value = !paletteOpen.value
   }
-})
+}
+window.addEventListener('keydown', onGlobalKeydown)
+onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
 
 // ================= 空间角色（知识运营可见性保持兜底判断） =================
 const spaceIdRef = computed(() => (routeSpaceId.value ?? spaceStore.currentSpace?.id ?? null)) as unknown as Ref<number>

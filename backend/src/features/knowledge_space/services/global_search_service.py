@@ -93,34 +93,23 @@ class GlobalSearchService(SearchService):
             self.session, user_id, list(space_by_id)
         )
 
-        # 2. 预解析 embedding 客户端（按空间 distinct 模型串行完成；失败模型
-        #    回退 BM25 而非整次全局检索失败）
-        embedding_clients, unavailable_models = await self._resolve_embedding_clients(
-            user_id, spaces
-        )
+        # 2. 预解析 embedding 客户端（按空间 distinct 模型串行完成）。解析失败
+        #    直接上抛暴露真实错误（模型口径错误/凭证失效必须显式失败，不做
+        #    BM25 静默降级——降级会让向量口径问题被掩盖，无法定位）。
+        embedding_clients = await self._resolve_embedding_clients(user_id, spaces)
 
-        # 3. 并发 fan-out：单库失败只跳过该库（进 skipped_kbs），不炸全局
-        outcomes = await asyncio.gather(
-            *(
+        # 3. 并发 fan-out：单库失败原样上抛（失败要暴露而非静默缺席）。仅
+        #    fan_out_limit 截断会进 skipped_kbs。
+        per_kb: list[tuple[KnowledgeBase, list[dict[str, Any]]]] = [
+            (kb, outcome)
+            for kb, outcome in zip(kbs, await asyncio.gather(*(
                 self._search_one_kb(
                     kb, user_id, request, space_by_id,
-                    embedding_clients, unavailable_models, requested_mode,
+                    embedding_clients, requested_mode,
                 )
                 for kb in kbs
-            ),
-            return_exceptions=True,
-        )
-        per_kb: list[tuple[KnowledgeBase, list[dict[str, Any]]]] = []
-        for kb, outcome in zip(kbs, outcomes):
-            if isinstance(outcome, BaseException):
-                self.logger.warning(
-                    "全局检索单库失败（跳过）", kb_id=kb.id, error=str(outcome)
-                )
-                skipped_kbs.append(
-                    {"kb_id": kb.id, "kb_name": kb.name, "space_id": kb.space_id, "reason": "error"}
-                )
-            else:
-                per_kb.append((kb, outcome))
+            )))
+        ]
 
         # 4. RRF 合并 → 盖来源戳 → 文档级权限过滤 → 截断（先滤后裁：宁少给不给错）
         merged = self._merge_and_stamp(per_kb, space_by_id)
@@ -128,26 +117,21 @@ class GlobalSearchService(SearchService):
         merged = merged[: request.top_k]
         elapsed_ms = (time.time() - start_time) * 1000
 
-        # 5. LLM 单次回答（合并 Top5；_generate_llm_answer 内部容错降级 answer_error）
+        # 5. LLM 单次回答（合并 Top5）。严格模式：回答失败原样上抛暴露，
+        # 不吞成 answer_error 载荷。
         answer_payload: dict[str, Any] = {}
         if request.llm and request.llm.enabled and merged:
-            try:
-                llm_result = await self._generate_llm_answer(
-                    query=request.query,
-                    results=merged,
-                    llm_config=request.llm,
-                    user_id=user_id,
-                )
-                answer_payload = {
-                    "answer": llm_result.get("answer"),
-                    "answer_model": llm_result.get("model"),
-                    "answer_elapsed_ms": llm_result.get("elapsed_ms"),
-                }
-                if llm_result.get("answer_error"):
-                    answer_payload["answer_error"] = llm_result["answer_error"]
-            except Exception as e:
-                self.logger.error("全局检索 LLM 回答生成异常", error=str(e))
-                answer_payload = {"answer_error": str(e)}
+            llm_result = await self._generate_llm_answer(
+                query=request.query,
+                results=merged,
+                llm_config=request.llm,
+                user_id=user_id,
+            )
+            answer_payload = {
+                "answer": llm_result.get("answer"),
+                "answer_model": llm_result.get("model"),
+                "answer_elapsed_ms": llm_result.get("elapsed_ms"),
+            }
 
         # 6. 帧图预签名（复用单库链路的展示层收尾）
         await self._presign_frame_urls(merged)
@@ -176,51 +160,52 @@ class GlobalSearchService(SearchService):
         self,
         user_id: int,
         spaces: list[KnowledgeSpace],
-    ) -> tuple[dict[str, BaseEmbedding], set[str]]:
+    ) -> dict[str, BaseEmbedding]:
         """按空间 distinct 模型预解析 embedding 客户端（fan-out 前串行完成）。
 
-        失败方向安全：解析失败（凭证缺失/失配）的模型记入不可用集，相关
-        空间回退 BM25 模式，而非整次全局检索失败。
+        严格模式：空间未绑定 embedding_model 直接报错（指名空间），不再回退
+        用户默认；模型解析失败同样上抛——模型口径/凭证问题必须显式暴露。
 
         Args:
             user_id: 凭证归属用户。
             spaces: 可访问空间列表。
 
         Returns:
-            (模型名 → 客户端映射, 解析失败的模型名集合)。
+            模型名 → 客户端映射。
+
+        Raises:
+            EmbeddingError: 任一空间未绑定模型或模型解析失败。
         """
-        models = {s.embedding_model for s in spaces if s.embedding_model}
         clients: dict[str, BaseEmbedding] = {}
-        unavailable: set[str] = set()
+        for space in spaces:
+            if not space.embedding_model:
+                raise EmbeddingError(
+                    f"空间「{space.name}」未绑定 Embedding 模型，"
+                    "请在空间设置中配置后再执行全局检索"
+                )
+        models = {s.embedding_model for s in spaces}
         for model in models:
             try:
                 clients[model] = await self._get_embedding_client(user_id, model)
             except Exception as e:
-                unavailable.add(model)
-                self.logger.warning(
-                    "全局检索 embedding 客户端解析失败（该模型空间回退 BM25）",
-                    model=model,
-                    error=str(e),
-                )
-        return clients, unavailable
+                raise EmbeddingError(
+                    f"全局检索预解析 Embedding 客户端失败（model={model}）: {e}"
+                ) from e
+        return clients
 
     def _resolve_mode_for_kb(
         self,
         requested_mode: str,
         kb: KnowledgeBase,
-        space: KnowledgeSpace,
-        unavailable_models: set[str],
     ) -> str:
-        """按 KB 能力与空间 embedding 可用性回退模式（content_* 恒可达）。
+        """按 KB 能力回退模式（content_* 恒可达）。
 
-        两级回退：库未启用问题生成 → SEARCH_MODE_FALLBACK 链降 content_*；
-        空间无 embedding 模型或该模型客户端解析失败 → 向量/混合降 BM25。
+        库未启用问题生成 → SEARCH_MODE_FALLBACK 链降 content_*。embedding
+        相关的失败不再在此降级——模型口径/凭证问题必须显式失败暴露。
 
         Args:
             requested_mode: 请求的检索模式。
             kb: 目标知识库。
-            space: 目标空间（embedding 模型配置来源）。
-            unavailable_models: 解析失败的 embedding 模型集合。
 
         Returns:
             该库实际执行的模式。
@@ -228,10 +213,6 @@ class GlobalSearchService(SearchService):
         mode = requested_mode
         if mode not in kb.get_available_search_modes():
             mode = SEARCH_MODE_FALLBACK.get(mode, "content_hybrid")
-        if ("vector" in mode or "hybrid" in mode) and (
-            not space.embedding_model or space.embedding_model in unavailable_models
-        ):
-            mode = mode.replace("vector", "bm25").replace("hybrid", "bm25")
         return mode
 
     async def _search_one_kb(
@@ -240,17 +221,15 @@ class GlobalSearchService(SearchService):
         user_id: int,
         request: GlobalSearchRequest,
         space_by_id: dict[int, KnowledgeSpace],
-        embedding_clients: dict[str, BaseEmbedding],
-        unavailable_models: set[str],
+        embedding_clients: dict[str | None, BaseEmbedding],
         requested_mode: str,
     ) -> list[dict[str, Any]]:
         """单库检索任务体（fan-out 并发调用）：模式回退 → 复用单库检索段。
 
-        向量调用期失败（配额限流/凭证失效在调用时才暴露）回退 BM25 重试
-        一次——单库的 embedding 故障不该让该库在全局结果里整体缺席。
+        检索失败原样上抛（失败要暴露而非静默降级 BM25）。
         """
         space = space_by_id[kb.space_id]
-        mode = self._resolve_mode_for_kb(requested_mode, kb, space, unavailable_models)
+        mode = self._resolve_mode_for_kb(requested_mode, kb)
 
         async def _space_lookup(space_id: int) -> KnowledgeSpace | None:
             return space_by_id.get(space_id)
@@ -281,17 +260,7 @@ class GlobalSearchService(SearchService):
                 embedding_client_resolver=embedding_client_resolver,
             )
 
-        try:
-            result = await _retrieve(mode)
-        except EmbeddingError as e:
-            if "vector" not in mode and "hybrid" not in mode:
-                raise
-            fallback_mode = mode.replace("vector", "bm25").replace("hybrid", "bm25")
-            self.logger.warning(
-                "全局检索向量调用失败，该库回退 BM25",
-                kb_id=kb.id, mode=mode, fallback_mode=fallback_mode, error=str(e),
-            )
-            result = await _retrieve(fallback_mode)
+        result = await _retrieve(mode)
         return result.results
 
     def _merge_and_stamp(

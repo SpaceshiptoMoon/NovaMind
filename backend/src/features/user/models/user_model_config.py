@@ -41,17 +41,8 @@ class UserModelConfig(BaseModel):
     model_type = Column(Integer, nullable=False, comment="模型类型: 1-LLM, 2-Embedding, 3-Rerank, 4-VLM图片, 6-ASR, 7-VLM视频（存量 4+qwen_video 行由启动迁移重分类为 7）")
     protocol = Column(String(50), nullable=False, default="openai", comment="通信协议: openai/qwen_video/anthropic/ollama/local/dashscope（rerank 为 cohere；实例绑定行以实例为准，本列为历史快照）")
     model = Column(String(100), nullable=False, comment="模型名称（如 gpt-4o、embedding-3）")
-    base_url = Column(String(500), nullable=True, comment="API Base URL（经典内联凭据行使用；实例绑定行为空）")
-    api_key = Column(String(500), nullable=True, comment="API Key（加密存储；经典内联凭据行使用，实例绑定行为空）")
-
-    # ========== 实例关联（Provider→实例→模型 三层） ==========
-    instance_id = Column(
-        BigInteger,
-        ForeignKey("user_model_instances.id", ondelete="RESTRICT"),
-        nullable=True,
-        index=True,
-        comment="所属模型实例ID；NULL=经典内联凭据行（凭据在本行）"
-    )
+    base_url = Column(String(500), nullable=True, comment="API Base URL（模型行内联凭据）")
+    api_key = Column(String(500), nullable=True, comment="API Key（加密存储，行内凭据）")
 
     # ========== 默认模型标记 ==========
     is_default = Column(

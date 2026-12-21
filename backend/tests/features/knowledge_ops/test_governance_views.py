@@ -322,5 +322,6 @@ async def test_llm_contradiction_verdict_tolerant():
     bad = await _llm_check_contradiction(_LLM("不是JSON"), "a", "b")
     assert bad is None
 
-    err = await _llm_check_contradiction(_LLM(raise_exc=RuntimeError("timeout")), "a", "b")
-    assert err is None
+    # 严格模式：LLM 调用失败原样上抛（不再静默跳过该对）
+    with pytest.raises(RuntimeError, match="timeout"):
+        await _llm_check_contradiction(_LLM(raise_exc=RuntimeError("timeout")), "a", "b")

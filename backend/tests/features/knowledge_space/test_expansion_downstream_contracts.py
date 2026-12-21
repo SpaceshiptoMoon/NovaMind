@@ -143,7 +143,7 @@ TailInputs(
                 ),
                 model_config_port=None, logger=None,
                 chunk_type=ChunkType.IMAGE,
-                embedding_config={"dimension": 4},
+                embedding_config={"model": "test-embed-model", "dimension": 4},
                 pipeline_config={"question_generation": {"enabled": False}},
                 splitting_config={"strategy": "sentence_window", "chunk_size": 1000, "window_size": 2},
                 full_text=description,

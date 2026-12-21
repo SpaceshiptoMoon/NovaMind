@@ -158,16 +158,13 @@ async def _llm_check_contradiction(llm_client, text_a: str, text_b: str) -> str 
         f"内容 A：\n{text_a[:800]}\n\n内容 B：\n{text_b[:800]}\n\n"
         '只输出 JSON：{"contradiction": true/false, "reason": "简短说明"}'
     )
-    try:
-        response = await llm_client.generate_text(
-            prompt=prompt, max_tokens=300,
-            response_format={"type": "json_object"},
-        )
-        data = extract_json_obj(response)
-        if data is not None and data.get("contradiction") is True:
-            return (data.get("reason") or "LLM 判定存在语义矛盾")[:500]
-        return None
-    except Exception as e:
-        # 判定失败不建建议（宁漏勿误）
-        logger.warning("矛盾判定失败（跳过该对）", error=str(e))
-        return None
+    # 严格模式：LLM 调用失败原样上抛（矛盾检测任务显式失败暴露），
+    # 不做「跳过该对」的静默降级；仅「判定为非矛盾」返回 None。
+    response = await llm_client.generate_text(
+        prompt=prompt, max_tokens=300,
+        response_format={"type": "json_object"},
+    )
+    data = extract_json_obj(response)
+    if data is not None and data.get("contradiction") is True:
+        return (data.get("reason") or "LLM 判定存在语义矛盾")[:500]
+    return None

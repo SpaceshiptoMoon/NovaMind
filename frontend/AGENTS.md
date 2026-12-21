@@ -27,8 +27,12 @@
 - `src/components/knowledge/`
 - `src/views/space/`
 
-全局工作台外壳（登记簿式侧栏：空间切换器/KB 登记册/系统区）在 `src/components/workbench/`；
-`layouts/WorkspaceLayout.vue` = 侧栏 + 右列（瘦身顶栏 + 内容），`SpaceListView` 只剩子路由壳。
+全局外壳为「顶栏 + 域内二级导航」（F 方向，无常驻侧栏）：`layouts/AppHeader.vue`（品牌/空间›KB
+级联/三域 tab/搜索/通知/用户）+ `src/components/nav/DomainSubnav.vue`（域内二级横条，承接空间
+上下文/最近访问等路由同步副作用）+ `src/components/nav/CommandPalette.vue`（⌘K 跨空间快找）。
+`layouts/WorkspaceLayout.vue` = AppHeader + DomainSubnav + 主内容区，`SpaceListView` 为选库落地页。
+`src/components/workbench/` 只保留仍在复用的 `SpaceCreateDialog` 与 `avatarColor`；登记簿式侧栏
+三件（WorkbenchSidebar/SpaceSwitcher/KbRegister）已无模板挂载点，属导航改造遗留待清理。
 
 能留在知识领域内部的知识库表单逻辑，不要散落到无关的通用目录。
 

@@ -14,6 +14,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 import pytest
+from novamind.features.knowledge_space.exceptions import PermanentProcessingError
 from novamind.features.knowledge_space.services.media_processing import (
     _parse_steps_json,
     _steps_coverage_gap,
@@ -138,18 +139,18 @@ def test_synthesize_persist_gap_degrades_to_none():
     assert any("降级" in w for w in logger.warnings)
 
 
-def test_synthesize_llm_failure_degrades_to_none():
-    """LLM 调用异常：立即降级 None，不重试烧配额。"""
+def test_synthesize_llm_failure_raises():
+    """严格模式：LLM 调用异常 → PermanentProcessingError 暴露，不降级 None。"""
     class _Boom:
         async def generate_text(self, **kwargs):
             raise RuntimeError("api down")
 
-    steps = asyncio.run(_synthesize_steps(
-        document=SimpleNamespace(id=1), full_text="[00:00:00#0] 画面:x",
-        frame_timeline_map=_timeline(), frame_groups=None,
-        llm_client=_Boom(), max_steps=30, logger=_Logger(),
-    ))
-    assert steps is None
+    with pytest.raises(PermanentProcessingError, match="步骤综合 LLM 调用失败"):
+        asyncio.run(_synthesize_steps(
+            document=SimpleNamespace(id=1), full_text="[00:00:00#0] 画面:x",
+            frame_timeline_map=_timeline(), frame_groups=None,
+            llm_client=_Boom(), max_steps=30, logger=_Logger(),
+        ))
 
 
 def test_synthesize_max_steps_truncates():

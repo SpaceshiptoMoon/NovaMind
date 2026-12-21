@@ -26,42 +26,6 @@
         "title": "ActionStatsResponse",
         "type": "object"
       },
-      "AddInstanceModelRequest": {
-        "description": "在实例下注册模型请求（凭据从实例取，不允许行内凭据）",
-        "properties": {
-          "extra_config": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "模型级扩展配置（dimension/timeout/quirks 覆盖等），按键覆盖实例级",
-            "title": "Extra Config"
-          },
-          "model": {
-            "description": "模型名称",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Model",
-            "type": "string"
-          },
-          "model_type": {
-            "description": "模型类型: llm/embedding/rerank/vlm_image/vlm_video/asr",
-            "title": "Model Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "model_type",
-          "model"
-        ],
-        "title": "AddInstanceModelRequest",
-        "type": "object"
-      },
       "AdminResetPasswordResponse": {
         "description": "管理员重置密码响应",
         "properties": {
@@ -4057,17 +4021,6 @@
             "title": "Strategy",
             "type": "string"
           },
-          "vlm_fallback_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vlm Fallback Model"
-          },
           "vlm_model": {
             "anyOf": [
               {
@@ -5532,7 +5485,7 @@
                 "type": "null"
               }
             ],
-            "description": "扩展配置（如 dimension、timeout、stream_only/force_thinking/auth_type 怪癖声明）；anthropic 协议下 auth_type 指定凭据头语义：api_key=x-api-key 头（默认），bearer=Authorization Bearer 头（coding-plan token 类凭据需显式声明）",
+            "description": "扩展配置（如 dimension、timeout、stream_only/force_thinking/auth_type/think 怪癖声明）；anthropic 协议下 auth_type 指定凭据头语义：api_key=x-api-key 头（默认），bearer=Authorization Bearer 头（coding-plan token 类凭据需显式声明）；ollama 协议下 think=false 强制关闭思考型模型（qwen3.5 等）的思考，缺省跟随 Ollama 服务端默认",
             "examples": [
               {
                 "dimension": 1024,
@@ -5658,18 +5611,6 @@
             "description": "配置 ID",
             "title": "Id",
             "type": "integer"
-          },
-          "instance_id": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "所属模型实例 ID；NULL=经典内联凭据行",
-            "title": "Instance Id"
           },
           "is_default": {
             "default": false,
@@ -5801,6 +5742,18 @@
       "ModelInfo": {
         "description": "模型信息",
         "properties": {
+          "dimension": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "向量维度（仅 embedding 类型；保存/测试连接时自动探测写入）",
+            "title": "Dimension"
+          },
           "model": {
             "description": "模型名称",
             "title": "Model",
@@ -5817,265 +5770,6 @@
           "protocol"
         ],
         "title": "ModelInfo",
-        "type": "object"
-      },
-      "ModelInstanceCreate": {
-        "description": "创建模型实例请求",
-        "properties": {
-          "api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "API Key（本地/无鉴权网关可空）",
-            "title": "Api Key"
-          },
-          "base_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "API Base URL（自建网关/本地推理必填）",
-            "title": "Base Url"
-          },
-          "extra_config": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "实例级扩展配置（如 auth_type）；模型行 extra_config 可按键覆盖",
-            "title": "Extra Config"
-          },
-          "name": {
-            "description": "实例名称（同用户同厂商下唯一，如 主账号/备用）",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "provider": {
-            "description": "厂商目录键，必须在厂商目录内",
-            "examples": [
-              "openai",
-              "deepseek",
-              "ollama"
-            ],
-            "maxLength": 50,
-            "minLength": 1,
-            "title": "Provider",
-            "type": "string"
-          }
-        },
-        "required": [
-          "provider",
-          "name"
-        ],
-        "title": "ModelInstanceCreate",
-        "type": "object"
-      },
-      "ModelInstanceListResponse": {
-        "description": "模型实例列表响应",
-        "properties": {
-          "items": {
-            "description": "实例列表",
-            "items": {
-              "$ref": "#/components/schemas/ModelInstanceResponse"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "total": {
-            "description": "实例总数",
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total",
-          "items"
-        ],
-        "title": "ModelInstanceListResponse",
-        "type": "object"
-      },
-      "ModelInstanceResponse": {
-        "description": "模型实例响应（API Key 已脱敏，eager 携带其下模型行）",
-        "properties": {
-          "api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "API Key（已脱敏）",
-            "title": "Api Key"
-          },
-          "api_key_configured": {
-            "default": false,
-            "description": "是否已配置 API Key",
-            "title": "Api Key Configured",
-            "type": "boolean"
-          },
-          "base_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "API Base URL",
-            "title": "Base Url"
-          },
-          "created_at": {
-            "description": "创建时间",
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "extra_config": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "实例级扩展配置",
-            "title": "Extra Config"
-          },
-          "id": {
-            "description": "实例 ID",
-            "title": "Id",
-            "type": "integer"
-          },
-          "label": {
-            "description": "厂商展示名",
-            "title": "Label",
-            "type": "string"
-          },
-          "models": {
-            "description": "实例下的模型行",
-            "items": {
-              "$ref": "#/components/schemas/ModelConfigResponse"
-            },
-            "title": "Models",
-            "type": "array"
-          },
-          "name": {
-            "description": "实例名称",
-            "title": "Name",
-            "type": "string"
-          },
-          "protocol": {
-            "description": "通信协议（创建时从目录固化）",
-            "title": "Protocol",
-            "type": "string"
-          },
-          "provider": {
-            "description": "厂商目录键",
-            "title": "Provider",
-            "type": "string"
-          },
-          "updated_at": {
-            "description": "更新时间",
-            "format": "date-time",
-            "title": "Updated At",
-            "type": "string"
-          },
-          "user_id": {
-            "description": "用户 ID",
-            "title": "User Id",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "user_id",
-          "provider",
-          "label",
-          "name",
-          "protocol",
-          "created_at",
-          "updated_at"
-        ],
-        "title": "ModelInstanceResponse",
-        "type": "object"
-      },
-      "ModelInstanceUpdate": {
-        "description": "更新模型实例请求（api_key 留空 = 沿用原值）",
-        "properties": {
-          "api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "API Key（空串/None 均表示沿用原值）",
-            "title": "Api Key"
-          },
-          "base_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "API Base URL",
-            "title": "Base Url"
-          },
-          "extra_config": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "实例级扩展配置",
-            "title": "Extra Config"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 100,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "实例名称",
-            "title": "Name"
-          }
-        },
-        "title": "ModelInstanceUpdate",
         "type": "object"
       },
       "ModelProviderInfo": {
@@ -6116,18 +5810,6 @@
             ],
             "description": "厂商文档/取 Key 页外链",
             "title": "Doc Link"
-          },
-          "has_instance": {
-            "default": false,
-            "description": "当前用户是否已建该厂商实例（侧栏绿点）",
-            "title": "Has Instance",
-            "type": "boolean"
-          },
-          "instance_count": {
-            "default": 0,
-            "description": "当前用户在该厂商下的实例数",
-            "title": "Instance Count",
-            "type": "integer"
           },
           "label": {
             "description": "展示名",
@@ -6227,7 +5909,7 @@
                 "type": "null"
               }
             ],
-            "description": "扩展配置（如 stream_only/force_thinking 怪癖声明）；仅后端内部与测试请求使用",
+            "description": "扩展配置（如 stream_only/force_thinking/think 怪癖声明）；仅后端内部与测试请求使用",
             "title": "Extra Config"
           },
           "model": {
@@ -8396,39 +8078,9 @@
         "title": "SetDefaultModelRequest",
         "type": "object"
       },
-      "SpaceASRConfig": {
-        "description": "空间默认 ASR 配置（用于音频 → 文字转写）",
-        "properties": {
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "ASR 模型名称（如 whisper-1）",
-            "title": "Model"
-          }
-        },
-        "title": "SpaceASRConfig",
-        "type": "object"
-      },
       "SpaceConfig": {
-        "description": "空间配置（对应模型中的 config JSON 字段）",
+        "description": "空间配置（对应模型中的 config JSON 字段）\n\n模型选择口径：空间级只承载 embedding（向量口径与空间 ES 索引维度绑定，\n必须全空间一致）；LLM/VLM/ASR 等解析类模型在知识库级配置\n（parsing.* / question_generation.llm / wiki.llm）。",
         "properties": {
-          "asr": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SpaceASRConfig"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "默认 ASR 配置"
-          },
           "defaults": {
             "anyOf": [
               {
@@ -8480,17 +8132,6 @@
             "description": "限制配置",
             "title": "Limits"
           },
-          "llm": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SpaceLLMConfig"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "默认 LLM 配置"
-          },
           "storage": {
             "anyOf": [
               {
@@ -8525,17 +8166,6 @@
             ],
             "description": "UI配置",
             "title": "Ui"
-          },
-          "vlm": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SpaceVLMConfig"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "默认 VLM 配置（暂未启用）"
           }
         },
         "title": "SpaceConfig",
@@ -8575,19 +8205,8 @@
         "type": "object"
       },
       "SpaceConfigUpdate": {
-        "description": "空间配置部分更新请求（深度合并，只传要改的字段）\n\n注意：\n- 数据类型（space_type）已下放到知识库级别配置，不在空间层面管理。\n- 解析配置（parsing）和切分配置（splitting）属于知识库级别，请通过\n  PATCH /spaces/{space_id}/knowledge-bases/{kb_id}/config 更新。\n- 此接口不接受 parsing、splitting、question_generation 字段。",
+        "description": "空间配置部分更新请求（深度合并，只传要改的字段）\n\n注意：\n- 数据类型（space_type）已下放到知识库级别配置，不在空间层面管理。\n- 解析配置（parsing）和切分配置（splitting）属于知识库级别，请通过\n  PATCH /spaces/{space_id}/knowledge-bases/{kb_id}/config 更新。\n- 此接口不接受 parsing、splitting、question_generation 字段。\n- LLM/VLM/ASR 等解析类模型在知识库级选择，空间级只管 embedding。",
         "properties": {
-          "asr": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SpaceASRConfig"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "默认 ASR 配置"
-          },
           "defaults": {
             "anyOf": [
               {
@@ -8638,17 +8257,6 @@
             "description": "限制配置",
             "title": "Limits"
           },
-          "llm": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SpaceLLMConfig"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "默认 LLM 配置"
-          },
           "tags": {
             "anyOf": [
               {
@@ -8664,17 +8272,6 @@
             ],
             "description": "标签",
             "title": "Tags"
-          },
-          "vlm": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SpaceVLMConfig"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "默认 VLM 配置"
           }
         },
         "title": "SpaceConfigUpdate",
@@ -8744,25 +8341,6 @@
           }
         },
         "title": "SpaceEmbeddingConfig",
-        "type": "object"
-      },
-      "SpaceLLMConfig": {
-        "description": "空间默认 LLM 配置（用于问题生成、查询改写、摘要等语言任务）",
-        "properties": {
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "LLM 模型名称",
-            "title": "Model"
-          }
-        },
-        "title": "SpaceLLMConfig",
         "type": "object"
       },
       "SpaceListResponse": {
@@ -8945,25 +8523,6 @@
           }
         },
         "title": "SpaceUpdate",
-        "type": "object"
-      },
-      "SpaceVLMConfig": {
-        "description": "空间默认 VLM 配置（用于图片/视频帧 → 文字描述）",
-        "properties": {
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "VLM 模型名称",
-            "title": "Model"
-          }
-        },
-        "title": "SpaceVLMConfig",
         "type": "object"
       },
       "SpaceVisibility": {
@@ -10451,6 +10010,17 @@
             "title": "Narrative Synthesis",
             "type": "boolean"
           },
+          "rewrite_llm_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rewrite Llm Model"
+          },
           "scene_min_interval": {
             "anyOf": [
               {
@@ -10569,17 +10139,6 @@
             "default": false,
             "title": "Vlm Description Enabled",
             "type": "boolean"
-          },
-          "vlm_fallback_model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vlm Fallback Model"
           },
           "vlm_model": {
             "anyOf": [
@@ -10743,6 +10302,12 @@
             "minimum": 1.0,
             "title": "Max Pages Per Ingest",
             "type": "integer"
+          },
+          "vector_index_enabled": {
+            "default": true,
+            "description": "Wiki 页是否向量化入库参与检索（False=仅浏览层，不同步 ES）。开启时 embedding 解析/调用失败显式报错，不做无向量静默入库。",
+            "title": "Vector Index Enabled",
+            "type": "boolean"
           }
         },
         "title": "WikiGenerationConfig",
@@ -11486,6 +11051,18 @@
             "title": "Source Refs",
             "type": "array"
           },
+          "sources_last_updated": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sources Last Updated"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -11808,6 +11385,33 @@
           "query"
         ],
         "title": "WikiSearchResponse",
+        "type": "object"
+      },
+      "WikiSemanticLintResponse": {
+        "description": "语义巡检响应（抽样 LLM 判定，无健康分概念）。",
+        "properties": {
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/WikiLintIssueItem"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "sampled": {
+            "default": 0,
+            "title": "Sampled",
+            "type": "integer"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issues"
+        ],
+        "title": "WikiSemanticLintResponse",
         "type": "object"
       },
       "WikiStatsResponse": {
@@ -19486,6 +19090,78 @@
         ]
       }
     },
+    "/api/v1/spaces/{space_id}/knowledge-bases/{kb_id}/wiki/lint/semantic": {
+      "get": {
+        "operationId": "lint_wiki_semantic_api_v1_spaces__space_id__knowledge_bases__kb_id__wiki_lint_semantic_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "title": "Space Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Kb Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "按互链热度抽样的页面数",
+            "in": "query",
+            "name": "sample_limit",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "description": "按互链热度抽样的页面数",
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Sample Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiSemanticLintResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "语义质检（抽样 LLM 判定：语义漂移/接地/事实冲突/分类漂移）",
+        "tags": [
+          "知识库 Wiki",
+          "知识库 Wiki"
+        ]
+      }
+    },
     "/api/v1/spaces/{space_id}/knowledge-bases/{kb_id}/wiki/pages": {
       "get": {
         "operationId": "list_pages_api_v1_spaces__space_id__knowledge_bases__kb_id__wiki_pages_get",
@@ -21769,255 +21445,9 @@
         ]
       }
     },
-    "/api/v1/user/model-instances": {
-      "get": {
-        "description": "获取当前用户的全部模型实例（eager 携带其下模型行，密钥脱敏）",
-        "operationId": "list_model_instances_api_v1_user_model_instances_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelInstanceListResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "获取模型实例列表",
-        "tags": [
-          "模型实例"
-        ]
-      },
-      "post": {
-        "description": "创建厂商接入点（一份 API Key/Base URL 供多个模型共享）",
-        "operationId": "create_model_instance_api_v1_user_model_instances_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ModelInstanceCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelInstanceResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "创建模型实例",
-        "tags": [
-          "模型实例"
-        ]
-      }
-    },
-    "/api/v1/user/model-instances/{instance_id}": {
-      "delete": {
-        "description": "删除实例；其下仍有模型配置时返回 409 并附模型清单",
-        "operationId": "delete_model_instance_api_v1_user_model_instances__instance_id__delete",
-        "parameters": [
-          {
-            "description": "实例 ID",
-            "in": "path",
-            "name": "instance_id",
-            "required": true,
-            "schema": {
-              "description": "实例 ID",
-              "exclusiveMinimum": 0,
-              "title": "Instance Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserMessageResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "409": {
-            "description": "实例下仍有模型配置"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "删除模型实例",
-        "tags": [
-          "模型实例"
-        ]
-      },
-      "put": {
-        "description": "更新实例名称/Base URL/API Key；密钥留空表示沿用原值，变更后实例下全部模型客户端缓存失效",
-        "operationId": "update_model_instance_api_v1_user_model_instances__instance_id__put",
-        "parameters": [
-          {
-            "description": "实例 ID",
-            "in": "path",
-            "name": "instance_id",
-            "required": true,
-            "schema": {
-              "description": "实例 ID",
-              "exclusiveMinimum": 0,
-              "title": "Instance Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ModelInstanceUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelInstanceResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "更新模型实例",
-        "tags": [
-          "模型实例"
-        ]
-      }
-    },
-    "/api/v1/user/model-instances/{instance_id}/models": {
-      "post": {
-        "description": "凭据取自所属实例；强制连接验证与 embedding 维度探测",
-        "operationId": "add_model_to_instance_api_v1_user_model_instances__instance_id__models_post",
-        "parameters": [
-          {
-            "description": "实例 ID",
-            "in": "path",
-            "name": "instance_id",
-            "required": true,
-            "schema": {
-              "description": "实例 ID",
-              "exclusiveMinimum": 0,
-              "title": "Instance Id",
-              "type": "integer"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AddInstanceModelRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelConfigResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "在实例下注册模型",
-        "tags": [
-          "模型实例"
-        ]
-      }
-    },
     "/api/v1/user/model-providers": {
       "get": {
-        "description": "下发厂商目录清单（附当前用户实例统计），驱动注册表单与侧栏",
+        "description": "后端权威厂商清单（目录声明顺序）；模型测试归模型管理页「测试连接」按钮",
         "operationId": "list_model_providers_api_v1_user_model_providers_get",
         "responses": {
           "200": {
@@ -22038,7 +21468,7 @@
         ],
         "summary": "获取厂商目录",
         "tags": [
-          "模型实例"
+          "模型配置"
         ]
       }
     },

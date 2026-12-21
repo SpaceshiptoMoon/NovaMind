@@ -129,7 +129,7 @@ class ParsingConfig:
     local_whisper_initial_prompt: str | None = None
     # 视频 VLM 逐帧/逐组描述并发数（1=串行，默认 4，范围 1~20）。长视频 60 帧串行
     # 耗时可逼近 arq job_timeout（默认 7200s），有界并发降时延；过高可能触发 VLM
-    # 配额限流，配合 vlm_fallback_model / vlm_skip_on_quota_error（KB 级）降级。
+    # 配额限流，配合 vlm_skip_on_quota_error（KB 级）降级。
     video_vlm_concurrency: int = 4
     # 上传流式读取的全局字节硬顶（MB）。流式 sha256+计数边读边检，超限即断流
     # 拒收——Content-Length 缺失/chunked encoding/伪造头都靠它兜底。须 >= 各模态

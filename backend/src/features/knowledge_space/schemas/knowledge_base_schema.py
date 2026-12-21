@@ -286,10 +286,7 @@ class ImageParsingConfig(BaseModel):
         default=None,
         description="VLM 模型名称（strategy=vlm 时必填，留空将抛错要求显式选择，不做默认回退）",
     )
-    # VLM 主模型因配额/鉴权类错误失败时回退的备用 VLM 模型名（与 VideoParsingConfig
-    # 同名参数语义一致；留空不回退）。图片路径是单次调用：主模型失败换备用重试一次。
-    vlm_fallback_model: str | None = Field(default=None)
-    # 主模型与备用模型均因配额/鉴权失败时是否写占位描述继续（文档不失败）。
+    # 主模型因配额/鉴权失败时是否写占位描述继续（文档不失败）。
     # 默认 False（fail fast，抛业务异常，任务可修复配置后重试）。
     vlm_skip_on_quota_error: bool = Field(default=False)
 
@@ -324,8 +321,6 @@ class VideoParsingConfig(BaseModel):
     max_frames: int = Field(default=60, ge=1, le=1000)
     vlm_description_enabled: bool = Field(default=False)
     vlm_model: str | None = Field(default=None)
-    # VLM 主模型因配额/鉴权类错误失败时，回退到的备用 VLM 模型名（用户在模型管理中配置过的）。
-    vlm_fallback_model: str | None = Field(default=None)
     # 当所有帧的 VLM 描述均因配额/鉴权类错误失败时，是否跳过 VLM 并写一条占位描述，
     # 而不是让整个文档任务失败。默认 False（fail fast，抛业务异常提示用户）。
     vlm_skip_on_quota_error: bool = Field(default=False)
@@ -362,11 +357,15 @@ class VideoParsingConfig(BaseModel):
     language: str | None = Field(default=None)
     # 音轨 ASR 热词（语义与 AudioParsingConfig.hotwords 一致；仅本地协议生效）。
     hotwords: list[str] | None = Field(default=None, max_length=100)
+    # ===== 重写连贯策略（strategy=rewrite）=====
+    # rewrite 策略的润色 LLM 模型名。严格模式：strategy=rewrite 时必填，
+    # 留空解析期直接报错（不回落用户默认）。
+    rewrite_llm_model: str | None = Field(default=None)
     # ===== 步骤综合（批2 c4）=====
     # 开启后在帧级 chunks 之外追加全局步骤综合 pass：LLM 汇总双轨描述输出
     # 带时间区间的操作步骤条目，双层覆盖率校验（帧层+旁白层）防遗漏。
     steps_enabled: bool = Field(default=False)
-    # 步骤综合所用 LLM 模型名（留空 = 用户默认 LLM）。
+    # 步骤综合所用 LLM 模型名（已启用时必填，留空解析期报错——严格模式）。
     steps_llm_model: str | None = Field(default=None)
     # 步骤条目上限（防超长视频步骤爆炸），默认 30。
     steps_max_steps: int = Field(default=30, ge=1, le=200)
@@ -374,7 +373,7 @@ class VideoParsingConfig(BaseModel):
     # 视频解析完成后自动合成章节化叙事文档（Map-Reduce：分批章节摘要+全片
     # 梗概），默认关（每个长视频约 9 次 LLM 调用，用户对重要视频显式开启）。
     narrative_synthesis: bool = Field(default=False)
-    # 叙事合成所用 LLM 模型名（留空 = 用户默认 LLM）。
+    # 叙事合成所用 LLM 模型名（启用 narrative_synthesis 时必填，缺失显式报错——严格模式）。
     narrative_llm_model: str | None = Field(default=None)
 
 
@@ -646,6 +645,13 @@ class WikiGenerationConfig(BaseModel):
 
     enabled: bool = Field(default=False)
     llm: QuestionLLMConfig | None = Field(default=None)
+    vector_index_enabled: bool = Field(
+        default=True,
+        description=(
+            "Wiki 页是否向量化入库参与检索（False=仅浏览层，不同步 ES）。"
+            "开启时 embedding 解析/调用失败显式报错，不做无向量静默入库。"
+        ),
+    )
     granularity: Literal["focused", "standard", "exhaustive"] = Field(
         default="standard",
         description="抽取粒度：focused=仅主要主题, standard=主题+实质性讨论的实体概念, exhaustive=穷举",

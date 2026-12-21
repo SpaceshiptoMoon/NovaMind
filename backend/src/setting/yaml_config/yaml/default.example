@@ -133,7 +133,7 @@ knowledge_base:
     image_caption_max_chars: 4000
     # 视频 VLM 逐帧/逐组描述并发数（1=串行，默认 4，范围 1~20）。
     # 长视频 60 帧串行易逼近 arq job_timeout，有界并发降时延；
-    # 过高可能触发 VLM 配额限流，配合 KB 级 vlm_fallback_model / vlm_skip_on_quota_error 降级。
+    # 过高可能触发 VLM 配额限流，配合 KB 级 vlm_skip_on_quota_error 降级。
     video_vlm_concurrency: 4
     # ===== 本地 faster-whisper ASR（音频解析）=====
     # 模型档位（tiny/base/small/medium/large-v2/large-v3）。

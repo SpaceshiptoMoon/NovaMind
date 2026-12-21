@@ -95,28 +95,11 @@ class OpsOnboardingService:
         return {"stage": stage, "checks": checks, "next_step": next_step}
 
     async def _check_embedding(self, space: KnowledgeSpace) -> tuple[bool, str]:
-        """检索能力检查（生效语义：显式配置 or owner 用户默认）。"""
+        """检索能力检查（严格模式：只认空间显式绑定，不回落用户默认）。"""
         model = space.embedding_model
-        source = "空间配置"
-        if not model:
-            try:
-                from novamind.features.user.services.model_config_service import (
-                    ModelConfigService,
-                )
-
-                model = await ModelConfigService(self.session).get_user_default_model_name(
-                    space.owner_id, "embedding"
-                )
-                source = "用户默认"
-            except Exception as e:
-                logger.warning(
-                    "用户默认 embedding 查询失败（按未配置处理）",
-                    space_id=space.id,
-                    error=str(e),
-                )
         if model:
-            return True, f"{model}（{source}）"
-        return False, "未配置（无显式配置且无用户默认模型）"
+            return True, f"{model}（空间配置）"
+        return False, "未配置（空间未绑定 Embedding 模型，请在空间设置中配置）"
 
     async def _count_documents(self, space_id: int) -> int:
         """内容沉淀检查：未删除文档数（全部生命周期状态）。"""

@@ -13,6 +13,40 @@ The main change is:
 
 Instead of choosing one global parsing method for all text-like files, the new structure organizes config by modality and then by document type.
 
+## Model-Config Responsibility Boundary (2026-12-17)
+
+Model selection is split by impact on the vector index:
+
+- **Space level (`knowledge_spaces.config.embedding`)**: embedding only — model /
+  batch_size / normalize（dimension 由后端自动回填）。Embedding 向量进入空间级
+  ES 索引，维度必须全空间一致，因此 embedding 不允许知识库级覆盖。
+- **KB level (`knowledge_bases.config`)**: all parsing-precision model choices —
+  `parsing.text.pdf/ppt.vlm_model`、`parsing.image/video.vlm_model`、
+  `parsing.video.asr_model / steps_llm_model / narrative_llm_model`、
+  `parsing.audio.asr_model / clean_llm_model`、`question_generation.llm.model`、
+  `wiki.llm.model`。留空统一回落用户默认模型（模型管理页设置的按类型默认），
+  ASR 未选择时回落部署配置的本地 faster-whisper 档位。
+  VLM 备用模型（vlm_fallback_model）已从配置页移除（2026-12-17）：存量
+  KB 配置中的该值继续兼容生效，新建配置默认不回退。
+- **Removed (2026-12-17)**: space-level `config.llm / config.asr / config.vlm`
+  已删除——`llm`/`vlm` 本就无后端消费方，`asr` 的唯一消费链（音频解析回退）
+  改为「KB 显式选择 → 本地默认」两段。
+- **Wiki 向量入库开关 (2026-12-18)**: `wiki.vector_index_enabled`（默认 True）——
+  False = Wiki 页仅浏览层、不同步 ES 向量索引；True = embedding 解析/调用失败
+  显式报错（error 日志 + 重试解析可重新同步），不再有无向量静默入库兜底。
+
+
+## Model Config Single-Table (2026-12-18)
+
+模型配置从「实例表 + 模型表」两层收敛为**单表**：`user_model_configs` 每行自带
+`base_url` + 加密 `api_key`（`instance_id` 列与 `user_model_instances` 表已删除，
+启动迁移自动把实例凭据回写模型行后删表）。
+
+- 添加模型一步完成：`POST /user/model-configs`（向导单次调用）
+- embedding 保存时自动探测维度回写 `extra_config.dimension`；其余类型保存零测试
+- 模型测试归模型管理页「测试连接」按钮；使用处只读配置，失败显式报错
+- 厂商目录 `GET /model-providers` 改为纯目录下发（无实例统计）
+
 ## Current Project Status
 
 The current project already has:

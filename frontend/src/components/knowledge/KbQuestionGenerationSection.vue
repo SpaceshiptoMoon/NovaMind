@@ -17,7 +17,7 @@
                 v-model="configForm.qgLlmModel"
                 clearable
                 filterable
-                placeholder="留空时继承空间默认模型"
+                placeholder="留空时使用用户默认模型"
                 style="width: 100%"
               >
                 <el-option

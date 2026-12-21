@@ -119,23 +119,29 @@ TailInputs(
 
 
 @pytest.mark.asyncio
-async def test_space_without_embedding_uses_user_default_dimension(monkeypatch):
-    """空间只配 batch_size/normalize 时：按用户默认模型取维度，索引照常完成。"""
+async def test_space_without_binding_raises_permanent_error(monkeypatch):
+    """严格模式：空间未绑定模型（只配 batch_size/normalize）→ 抛永久错误，
+    不回落用户默认 embedding（2026-12-18 用户裁定）。"""
     captured: dict = {}
     service = _FakeModelConfigService(
         default_model="qwen3.7-text-embedding-flash",
         dimensions={"qwen3.7-text-embedding-flash": 1024},
     )
-    result = await _run_tail(
-        embedding_config={"normalize": True, "batch_size": 32},
-        model_config_port=service,
-        monkeypatch=monkeypatch,
-        captured=captured,
-    )
-    assert captured["bulk_dim"] == 1024
-    assert captured["embedding_model"] == "qwen3.7-text-embedding-flash"
-    assert result["indexed_count"] >= 1
-    assert service.credentials_calls == [(1, "embedding", "qwen3.7-text-embedding-flash")]
+
+    async def _must_not_split(*args, **kwargs):
+        raise AssertionError("配置缺口应在切分之前抛错")
+
+    monkeypatch.setattr(pipeline_steps, "split_md_text", _must_not_split)
+    _patch_tail_deps(monkeypatch, captured)
+
+    with pytest.raises(PermanentProcessingError, match="空间未绑定 Embedding 模型"):
+        await _run_tail(
+            embedding_config={"normalize": True, "batch_size": 32},
+            model_config_port=service,
+            monkeypatch=monkeypatch,
+            captured=captured,
+        )
+    assert captured.get("bulk_called") is None
 
 
 @pytest.mark.asyncio
@@ -168,7 +174,7 @@ async def test_no_embedding_anywhere_raises_permanent_error_before_split(monkeyp
     monkeypatch.setattr(pipeline_steps, "split_md_text", _must_not_split)
     _patch_tail_deps(monkeypatch, captured)
 
-    with pytest.raises(PermanentProcessingError, match="无法确定 embedding 向量维度"):
+    with pytest.raises(PermanentProcessingError):
         await pipeline_steps.run_post_parse_tail(
 TailInputs(
             document=_make_document(),

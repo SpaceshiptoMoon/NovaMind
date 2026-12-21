@@ -126,6 +126,9 @@ def _make_service(spaces, kbs) -> GlobalSearchService:
         error=lambda *a, **k: None,
     )
     svc._retrieval_engine = SimpleNamespace()
+    # 默认解析桩：空间未绑 embedding 时按新语义解析用户默认（键 None）。
+    # 关心解析行为的用例自行覆盖此桩（如失败上抛用例）。
+    svc._resolve_embedding_clients = AsyncMock(return_value={None: SimpleNamespace()})
     return svc
 
 
@@ -269,21 +272,17 @@ def test_single_space_equivalence():
     assert result["skipped_kbs"] == []
 
 
-def test_embedding_call_failure_falls_back_to_bm25():
-    """向量调用期失败（配额/凭证在调用时暴露）：该库回退 BM25 重试而非整体缺席。"""
+def test_embedding_call_failure_propagates():
+    """向量调用期失败（配额/凭证/维度口径在调用时暴露）：原样上抛，不做 BM25 静默降级。"""
     spaces = [_space(1, "A", embedding_model="m1")]
     kbs = [_kb(1, 1, "库A")]
     svc = _make_service(spaces, kbs)
     svc._resolve_embedding_clients = AsyncMock(
-        return_value=({"m1": SimpleNamespace()}, set())
+        return_value={"m1": SimpleNamespace()}
     )
-    captured = []
 
     async def _retrieve(kb, user_id, request, **kwargs):
-        captured.append(request.search_mode)
-        if "vector" in request.search_mode or "hybrid" in request.search_mode:
-            raise EmbeddingError("生成查询向量失败，请稍后重试")
-        return SimpleNamespace(results=[_hit("bm25-hit", 1, 0.6)], cached=False)
+        raise EmbeddingError("生成查询向量失败，请稍后重试")
 
     svc.retrieve_for_kb = AsyncMock(side_effect=_retrieve)
 
@@ -291,19 +290,15 @@ def test_embedding_call_failure_falls_back_to_bm25():
     with contextlib.ExitStack() as stack:
         mp = stack.enter_context(pytest.MonkeyPatch.context())
         _patch_env(mp)
-        result = _run(svc.global_search(
-            user_id=10,
-            request=GlobalSearchRequest(query="q", search_mode="content_hybrid", top_k=5),
-        ))
-    # 先试 hybrid，失败后以 content_bm25 重试成功，结果不缺席
-    assert captured == ["content_hybrid", "content_bm25"]
-    assert result["total"] == 1
-    assert result["results"][0]["chunk_id"] == "bm25-hit"
-    assert result["skipped_kbs"] == []
+        with pytest.raises(EmbeddingError, match="生成查询向量失败"):
+            _run(svc.global_search(
+                user_id=10,
+                request=GlobalSearchRequest(query="q", search_mode="content_hybrid", top_k=5),
+            ))
 
 
-def test_one_kb_failure_skipped_not_fatal():
-    """单库异常容错：进 skipped_kbs（reason=error），正常库结果不受影响。"""
+def test_one_kb_failure_fails_request():
+    """单库异常原样上抛：一次库的问题（如 ES 连接失败）直接暴露，不静默缺席。"""
     spaces = [_space(1, "A"), _space(2, "B")]
     kbs = [_kb(1, 1, "坏库"), _kb(2, 2, "好库")]
     svc = _make_service(spaces, kbs)
@@ -319,12 +314,8 @@ def test_one_kb_failure_skipped_not_fatal():
     with contextlib.ExitStack() as stack:
         mp = stack.enter_context(pytest.MonkeyPatch.context())
         _patch_env(mp)
-        result = _run(svc.global_search(user_id=10, request=GlobalSearchRequest(query="q", top_k=10)))
-    assert result["total"] == 1
-    assert result["results"][0]["chunk_id"] == "ok"
-    assert result["skipped_kbs"] == [
-        {"kb_id": 1, "kb_name": "坏库", "space_id": 1, "reason": "error"}
-    ]
+        with pytest.raises(RuntimeError, match="ES 连接失败"):
+            _run(svc.global_search(user_id=10, request=GlobalSearchRequest(query="q", top_k=10)))
 
 
 def test_fan_out_limit_truncates():
@@ -391,19 +382,22 @@ def test_hidden_docs_filtered_across_spaces():
 
 
 def test_mode_fallback_per_kb():
-    """逐库模式回退：无问题生成的库 question_* 降 content_*；无 embedding 的库向量降 BM25。"""
+    """逐库模式回退（能力维度）：无问题生成的库 question_* 降 content_*。
+
+    embedding 不再参与模式降级：空间未绑模型时预解析用户默认客户端（键 None），
+    向量模式照常执行；模型口径/凭证问题在预解析阶段显式失败暴露。
+    """
     spaces = [
         _space(1, "全配", embedding_model="m1"),   # 有 embedding
-        _space(2, "裸奔", embedding_model=None),   # 无 embedding
+        _space(2, "裸奔", embedding_model=None),   # 无绑定 → 预解析用户默认（键 None）
     ]
     kbs = [
         _kb(1, 1, "问题库", question_generation=True),
         _kb(2, 2, "普通库", question_generation=False),
     ]
     svc = _make_service(spaces, kbs)
-    # 空间1 配了 embedding 模型 m1，预解析成功；空间2 无模型（不进解析集）
     svc._resolve_embedding_clients = AsyncMock(
-        return_value=({"m1": SimpleNamespace()}, set())
+        return_value={"m1": SimpleNamespace(), None: SimpleNamespace()}
     )
     captured = {}
 
@@ -421,40 +415,34 @@ def test_mode_fallback_per_kb():
             user_id=10,
             request=GlobalSearchRequest(query="q", search_mode="question_hybrid", top_k=5),
         ))
-    assert captured[1] == "question_hybrid"  # 库1 启用问题生成 + 空间有 embedding：原模式
-    assert captured[2] == "content_bm25"     # 库2 未启用问题生成 + 空间无 embedding：两级回退到底
+    assert captured[1] == "question_hybrid"  # 库1 启用问题生成：原模式
+    assert captured[2] == "content_hybrid"   # 库2 未启用问题生成：能力回退（不涉 embedding）
 
 
-def test_mode_fallback_on_embedding_unavailable():
-    """embedding 客户端解析失败的模型：相关库向量/混合模式降 BM25（对照：正常模型库不受影响）。"""
+def test_embedding_resolution_failure_raises():
+    """embedding 客户端解析失败：直接上抛暴露真实错误，不再静默降 BM25。"""
     spaces = [_space(1, "坏模型", embedding_model="bad-model"), _space(2, "好模型", embedding_model="good-model")]
     kbs = [_kb(1, 1, "库1"), _kb(2, 2, "库2")]
     svc = _make_service(spaces, kbs)
-    svc._resolve_embedding_clients = AsyncMock(
-        return_value=({"good-model": SimpleNamespace()}, {"bad-model"})
-    )
-    captured = {}
 
-    async def _capture(kb, user_id, request, **kwargs):
-        captured[kb.id] = request.search_mode
-        return SimpleNamespace(results=[], cached=False)
+    async def _fail_resolve(user_id, spaces):
+        raise EmbeddingError("全局检索预解析 Embedding 客户端失败（model=bad-model）: 凭证缺失")
 
-    svc.retrieve_for_kb = AsyncMock(side_effect=_capture)
+    svc._resolve_embedding_clients = AsyncMock(side_effect=_fail_resolve)
 
     import contextlib
     with contextlib.ExitStack() as stack:
         mp = stack.enter_context(pytest.MonkeyPatch.context())
         _patch_env(mp)
-        _run(svc.global_search(
-            user_id=10,
-            request=GlobalSearchRequest(query="q", search_mode="content_hybrid", top_k=5),
-        ))
-    assert captured[1] == "content_bm25"   # 解析失败的模型 → 降 BM25
-    assert captured[2] == "content_hybrid"  # 正常模型库保持原模式
+        with pytest.raises(EmbeddingError, match="bad-model"):
+            _run(svc.global_search(
+                user_id=10,
+                request=GlobalSearchRequest(query="q", search_mode="content_hybrid", top_k=5),
+            ))
 
 
-def test_llm_answer_single_call_and_degrade():
-    """LLM 回答：对合并结果单次生成；生成失败降级 answer_error 而非 500。"""
+def test_llm_answer_single_call_and_failure_propagates():
+    """LLM 回答：对合并结果单次生成；失败原样上抛（严格模式，不降级 answer_error）。"""
     spaces = [_space(1, "A")]
     kbs = [_kb(1, 1, "库A")]
     svc = _make_service(spaces, kbs)
@@ -475,18 +463,13 @@ def test_llm_answer_single_call_and_degrade():
     assert result["answer_model"] == "test-llm"
     svc._generate_llm_answer.assert_awaited_once()
 
-    # 失败降级：answer_error 透出，检索结果照常返回
-    svc._generate_llm_answer = AsyncMock(return_value={
-        "answer": None, "answer_error": "空回答", "model": "test-llm", "elapsed_ms": 5.0,
-        "error": "empty",
-    })
+    # 严格模式：回答失败（空回答等）原样上抛，整个全局检索失败暴露
+    svc._generate_llm_answer = AsyncMock(side_effect=RuntimeError("回答生成为空"))
     with contextlib.ExitStack() as stack:
         mp = stack.enter_context(pytest.MonkeyPatch.context())
         _patch_env(mp)
-        result = _run(svc.global_search(user_id=10, request=req))
-    assert result["answer"] is None
-    assert result["answer_error"] == "空回答"
-    assert result["total"] == 1
+        with pytest.raises(RuntimeError, match="回答生成为空"):
+            _run(svc.global_search(user_id=10, request=req))
 
 
 def test_empty_scope_returns_empty():

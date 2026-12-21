@@ -125,35 +125,29 @@ class SearchService:
         """
         获取文本 Embedding 客户端
 
-        通过 ModelConfigService 从数据库解析凭证，无配置时抛异常。
+        通过 ModelConfigService 从数据库解析凭证。严格模式：不回落用户默认
+        模型——空间未绑定或模型缺失直接报错，暴露配置问题。
 
         Args:
             user_id: 用户 ID
-            model: 模型名称
+            model: 模型名称（空间绑定的模型，必须显式存在）
 
         Returns:
             Embedding 客户端
 
         Raises:
-            EmbeddingError: 未找到模型配置
+            EmbeddingError: 空间未绑定模型或凭证解析失败
         """
-        if self.model_config_service and model:
-            try:
-                return await self.model_config_service.get_embedding_client_by_model(
-                    user_id, model
-                )
-            except Exception as e:
-                raise EmbeddingError(f"获取 Embedding 客户端失败: {e}")
-
-        # model 为 None 时，尝试获取用户默认模型
-        if self.model_config_service:
-            default_model = await self.model_config_service.get_user_default_model_name(user_id, "embedding")
-            if default_model:
-                return await self.model_config_service.get_embedding_client_by_model(
-                    user_id, default_model
-                )
-
-        raise EmbeddingError("未配置 Embedding 模型，请在模型配置中添加")
+        if not self.model_config_service:
+            raise EmbeddingError("模型配置服务不可用，无法解析 Embedding 客户端")
+        if not model:
+            raise EmbeddingError("空间未绑定 Embedding 模型，请在空间设置中配置")
+        try:
+            return await self.model_config_service.get_embedding_client_by_model(
+                user_id, model
+            )
+        except Exception as e:
+            raise EmbeddingError(f"获取 Embedding 客户端失败: {e}")
 
     async def _get_rerank_client(
         self,
@@ -163,17 +157,21 @@ class SearchService:
         """
         获取 Rerank 客户端
 
-        通过 ModelConfigService 从数据库解析凭证
+        严格模式：rerank 启用时模型必须显式指定（请求参数或知识库检索配置），
+        不回落用户默认——未指定即抛错暴露配置缺口。
 
         Args:
             user_id: 用户 ID
             model: 模型名称
 
         Returns:
-            Rerank 客户端，无配置时返回 None
+            Rerank 客户端，rerank 未启用（model 为空且调用方未要求）时返回 None
+
+        Raises:
+            SearchError: rerank 已启用但模型未指定或凭证解析失败
         """
-        if not model and self.model_config_service:
-            model = await self.model_config_service.get_user_default_model_name(user_id, "rerank")
+        if not model:
+            return None
 
         if self.model_config_service and model:
             return await self.model_config_service.get_rerank_client_by_model(
@@ -207,11 +205,16 @@ class SearchService:
         user_id: int,
         model: str
     ) -> tuple[BaseLLM, str]:
-        """获取 LLM 客户端及解析后的实际模型名（供回答面板回显）。"""
+        """获取 LLM 客户端及解析后的实际模型名（供回答面板回显）。
+
+        严格模式：模型必须显式指定，不回落用户默认。
+        """
         if not self.model_config_service:
-            raise SearchError("未配置 LLM 模型，请在模型配置中添加")
+            raise SearchError("模型配置服务不可用，无法解析 LLM 客户端")
+        if not model:
+            raise SearchError("未指定 LLM 模型，请在检索设置或知识库配置中选择")
         try:
-            return await self.model_config_service.resolve_llm_with_model(user_id, model or None)
+            return await self.model_config_service.resolve_llm_with_model(user_id, model)
         except ModelConfigNotFoundError as e:
             raise SearchError(str(e)) from e
 
@@ -236,89 +239,63 @@ class SearchService:
         """
         start_time = time.time()
 
-        try:
-            # 获取 LLM 客户端与解析后的实际模型名（llm_config.model 为请求参数，
-            # 未显式指定时为空——回答面板需回显实际使用的模型而非请求参数）
-            llm_client, resolved_model = await self._get_llm_client_with_model(user_id, llm_config.model)
+        # 获取 LLM 客户端与解析后的实际模型名（llm_config.model 为请求参数，
+        # 未显式指定时为空——回答面板需回显实际使用的模型而非请求参数）
+        llm_client, resolved_model = await self._get_llm_client_with_model(user_id, llm_config.model)
 
-            # 构建上下文
-            context_parts = []
-            for i, r in enumerate(results[:5], 1):  # 最多使用 Top 5 结果
-                content = r.get("content", "")
-                if content:
-                    context_parts.append(f"[文档{i}]\n{content}")
+        # 构建上下文
+        context_parts = []
+        for i, r in enumerate(results[:5], 1):  # 最多使用 Top 5 结果
+            content = r.get("content", "")
+            if content:
+                context_parts.append(f"[文档{i}]\n{content}")
 
-            context = "\n\n".join(context_parts)
+        context = "\n\n".join(context_parts)
 
-            # 构建提示词
-            from novamind.shared.prompts.sanitize import sanitize_prompt_input
-            from novamind.shared.prompts.templates import PromptManager
-            # 净化用户 query，剥离 markdown 标题/分隔标签，降低 prompt 注入风险
-            safe_query = sanitize_prompt_input(query)
-            prompt = PromptManager.format_prompt(
-                "search_answer",
-                context=context,
-                query=safe_query,
+        # 构建提示词
+        from novamind.shared.prompts.sanitize import sanitize_prompt_input
+        from novamind.shared.prompts.templates import PromptManager
+        # 净化用户 query，剥离 markdown 标题/分隔标签，降低 prompt 注入风险
+        safe_query = sanitize_prompt_input(query)
+        prompt = PromptManager.format_prompt(
+            "search_answer",
+            context=context,
+            query=safe_query,
+        )
+
+        # 调用 LLM 生成回答
+        answer = await llm_client.generate_text(
+            prompt=prompt,
+            max_tokens=llm_config.max_tokens,
+            temperature=llm_config.temperature,
+            top_p=llm_config.top_p,
+        )
+
+        elapsed_ms = (time.time() - start_time) * 1000
+
+        if not answer:
+            # 思考型模型（如 glm-5.3-flash 经 Anthropic 端点，思考不可关）可能把
+            # max_tokens 预算全部花在思考上，正文 0 字符。严格模式：空回答按
+            # 失败抛错暴露，不伪装成功。
+            raise SearchError(
+                "回答生成为空（可能思考 token 耗尽 max_tokens 预算），"
+                "请调大 max_tokens 或换非思考模型"
             )
 
-            # 调用 LLM 生成回答
-            answer = await llm_client.generate_text(
-                prompt=prompt,
-                max_tokens=llm_config.max_tokens,
-                temperature=llm_config.temperature,
-                top_p=llm_config.top_p,
-            )
+        self.logger.info(
+            "LLM 回答生成成功",
+            model=llm_config.model,
+            elapsed_ms=round(elapsed_ms, 2),
+            answer_length=len(answer),
+        )
 
-            elapsed_ms = (time.time() - start_time) * 1000
+        return {
+            "answer": answer,
+            "model": resolved_model,
+            "elapsed_ms": elapsed_ms,
+        }
 
-            if not answer:
-                # 思考型模型（如 glm-5.3-flash 经 Anthropic 端点，思考不可关）可能把
-                # max_tokens 预算全部花在思考上，正文 0 字符。空串按失败降级而非
-                # 静默当成功——调用方（API/MCP）据此返回 answer_error 提示。
-                self.logger.warning(
-                    "LLM 回答为空（疑似思考 token 耗尽 max_tokens 预算）",
-                    model=llm_config.model,
-                    max_tokens=llm_config.max_tokens,
-                    elapsed_ms=round(elapsed_ms, 2),
-                )
-                return {
-                    "answer": None,
-                    "answer_error": "回答生成为空（可能思考预算耗尽），请调大 max_tokens 或换非思考模型",
-                    "model": resolved_model,
-                    "elapsed_ms": elapsed_ms,
-                    "error": "empty answer",
-                }
-
-            self.logger.info(
-                "LLM 回答生成成功",
-                model=llm_config.model,
-                elapsed_ms=round(elapsed_ms, 2),
-                answer_length=len(answer),
-            )
-
-            return {
-                "answer": answer,
-                "model": resolved_model,
-                "elapsed_ms": elapsed_ms,
-            }
-
-        except Exception as e:
-            elapsed_ms = (time.time() - start_time) * 1000
-            self.logger.error(
-                "LLM 回答生成失败",
-                query=query[:50],
-                model=llm_config.model,
-                error=str(e),
-            )
-            return {
-                "answer": None,
-                "answer_error": str(e),
-                "model": resolved_model,
-                "elapsed_ms": elapsed_ms,
-                "error": str(e),
-            }
-
-    # 改写结果缓存：同模型同配置同查询 10 分钟内复用 LLM 结果
+# 改写结果缓存：同模型同配置同查询 10 分钟内复用 LLM 结果
     QUERY_REWRITE_CACHE_TTL = 600
 
     async def _rewrite_query(
@@ -605,6 +582,13 @@ class SearchService:
             embedding_client_resolver = _resolve_embedding
         if rerank_client_resolver is None and rerank_enabled:
             rerank_model = rerank.model if rerank else None
+            if not rerank_model:
+                # 严格模式：rerank 显式启用但未指定模型 → 报错暴露配置缺口，
+                # 不静默跳过重排（结果排序质量下降而无从定位）
+                raise SearchError(
+                    "已启用 Rerank 重排但未指定 Rerank 模型，"
+                    "请在检索请求或知识库检索配置中选择"
+                )
             async def _resolve_rerank() -> BaseRerank | None:
                 return await self._get_rerank_client(user_id, rerank_model)
             rerank_client_resolver = _resolve_rerank
@@ -814,27 +798,23 @@ class SearchService:
                     reason="知识库未启用问题生成功能",
                 )
 
-        # 5. 查询改写（如果配置了 query_rewrite）—— LLM，留宿主
+        # 5. 查询改写（如果配置了 query_rewrite）—— LLM，留宿主。
+        # 严格模式：改写已配置即必须成功，LLM 失败原样上抛（检索失败并暴露
+        # 真实原因），不静默用原始查询掩盖模型/凭证问题。
         rewritten_queries = None
         rewrite_info = None
         if request.query_rewrite:
-            try:
-                rewrite_info = await self._rewrite_query(
-                    query=query,
-                    rewrite_config=request.query_rewrite,
-                    user_id=user_id,
-                )
-                rewritten_queries = rewrite_info.get("rewritten_queries")
-                self.logger.info(
-                    "查询改写完成",
-                    strategy=request.query_rewrite.strategy,
-                    rewritten_count=len(rewritten_queries) if rewritten_queries else 0,
-                )
-            except Exception as e:
-                self.logger.warning(
-                    "查询改写失败，使用原始查询",
-                    error=str(e),
-                )
+            rewrite_info = await self._rewrite_query(
+                query=query,
+                rewrite_config=request.query_rewrite,
+                user_id=user_id,
+            )
+            rewritten_queries = rewrite_info.get("rewritten_queries")
+            self.logger.info(
+                "查询改写完成",
+                strategy=request.query_rewrite.strategy,
+                rewritten_count=len(rewritten_queries) if rewritten_queries else 0,
+            )
 
         effective_query = query
         if rewrite_info and rewrite_info.get("search_query"):
@@ -880,46 +860,28 @@ class SearchService:
         if result.cached:
             elapsed_ms = (time.time() - start_time) * 1000
             if llm_config and llm_config.enabled and result.results:
-                try:
-                    llm_result = await self._generate_llm_answer(
-                        query=query,
-                        results=result.results,
-                        llm_config=llm_config,
-                        user_id=user_id,
-                    )
-                    answer = llm_result.get("answer")
-                    answer_model = llm_result.get("model")
-                    answer_elapsed_ms = llm_result.get("elapsed_ms")
-                except Exception as e:
-                    self.logger.error(
-                        "缓存命中但 LLM 回答生成异常",
-                        error=str(e),
-                    )
-                    answer_error = str(e)
+                # 严格模式：LLM 回答失败原样上抛（错误透出），不吞成 answer_error
+                llm_result = await self._generate_llm_answer(
+                    query=query,
+                    results=result.results,
+                    llm_config=llm_config,
+                    user_id=user_id,
+                )
+                answer = llm_result.get("answer")
+                answer_model = llm_result.get("model")
+                answer_elapsed_ms = llm_result.get("elapsed_ms")
         else:
             if llm_config and llm_config.enabled and result.results:
-                try:
-                    llm_result = await self._generate_llm_answer(
-                        query=query,
-                        results=result.results,
-                        llm_config=llm_config,
-                        user_id=user_id,
-                    )
-                    answer = llm_result.get("answer")
-                    answer_model = llm_result.get("model")
-                    answer_elapsed_ms = llm_result.get("elapsed_ms")
-
-                    if llm_result.get("error"):
-                        self.logger.warning(
-                            "LLM 回答生成失败，仅返回检索结果",
-                            error=llm_result.get("error"),
-                        )
-                except Exception as e:
-                    self.logger.error(
-                        "LLM 回答生成异常",
-                        error=str(e),
-                    )
-                    answer_error = str(e)
+                # 严格模式：LLM 回答失败原样上抛（错误透出），不吞成 answer_error
+                llm_result = await self._generate_llm_answer(
+                    query=query,
+                    results=result.results,
+                    llm_config=llm_config,
+                    user_id=user_id,
+                )
+                answer = llm_result.get("answer")
+                answer_model = llm_result.get("model")
+                answer_elapsed_ms = llm_result.get("elapsed_ms")
             elapsed_ms = (time.time() - start_time) * 1000
 
         # 9. 帧图预签名：video chunk 的 metadata.frame_paths（MinIO 完整路径）

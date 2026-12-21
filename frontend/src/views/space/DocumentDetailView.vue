@@ -599,8 +599,8 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import MarkdownRenderer from '@/components/common/MarkdownRenderer.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
-import { Close, ArrowRight, View, Edit, Plus, CopyDocument, Loading } from '@element-plus/icons-vue'
-import { documentApi } from '@/api/knowledge'
+import { ArrowRight, View, Edit, Plus, CopyDocument, Loading } from '@element-plus/icons-vue'
+import { documentApi, knowledgeBaseApi } from '@/api/knowledge'
 import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permission'
 import { useMySpaceRole } from '@/composables/useMySpaceRole'
@@ -1021,7 +1021,20 @@ async function handleGenerateNarrative() {
   }
   narrativeGenerating.value = true
   try {
-    await documentApi.generateNarrative(spaceId.value, kbId.value, docId.value)
+    // 严格模式：叙事合成 LLM 必须显式配置（KB 视频解析配置的叙事合成模型），
+    // 不做默认回退——缺失时提示配置而非入队必失败的任务
+    let narrativeModel: string | undefined
+    try {
+      const kbConf = await knowledgeBaseApi.getConfig(spaceId.value, kbId.value)
+      narrativeModel = kbConf.config.parsing?.video?.narrative_llm_model || undefined
+    } catch {
+      // 配置读取失败不在此阻断；未取到模型时走下方缺配置提示
+    }
+    if (!narrativeModel) {
+      ElMessage.warning('未配置叙事合成模型：请先在知识库配置的「视频解析 → 叙事合成」中选择 LLM')
+      return
+    }
+    await documentApi.generateNarrative(spaceId.value, kbId.value, docId.value, narrativeModel)
     narrative.value = {
       ...(narrative.value ?? { document_id: docId.value, exists: true }),
       status: 'running',

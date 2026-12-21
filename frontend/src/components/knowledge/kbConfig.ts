@@ -257,6 +257,7 @@ export function applyWikiConfig(
   target: {
     wikiEnabled: boolean
     wikiLlmModel: string
+    wikiVectorIndexEnabled: boolean
     wikiGranularity: WikiGranularity
     wikiMaxPages: number
     wikiContentInstructions: string
@@ -266,6 +267,7 @@ export function applyWikiConfig(
 ) {
   target.wikiEnabled = wikiConfig?.enabled ?? false
   target.wikiLlmModel = wikiConfig?.llm?.model ?? ''
+  target.wikiVectorIndexEnabled = wikiConfig?.vector_index_enabled ?? true
   const granularity = wikiConfig?.granularity ?? 'standard'
   target.wikiGranularity =
     granularity === 'focused' || granularity === 'exhaustive' ? granularity : 'standard'
@@ -278,6 +280,7 @@ export function applyWikiConfig(
 export function buildWikiConfigFromForm(source: {
   wikiEnabled: boolean
   wikiLlmModel: string
+  wikiVectorIndexEnabled: boolean
   wikiGranularity: WikiGranularity
   wikiMaxPages: number
   wikiContentInstructions: string
@@ -289,6 +292,7 @@ export function buildWikiConfigFromForm(source: {
   return {
     enabled: true,
     llm: source.wikiLlmModel ? { model: source.wikiLlmModel } : undefined,
+    vector_index_enabled: source.wikiVectorIndexEnabled,
     granularity: source.wikiGranularity,
     max_pages_per_ingest: source.wikiMaxPages,
     content_instructions: source.wikiContentInstructions || null,

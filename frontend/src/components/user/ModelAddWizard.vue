@@ -82,7 +82,7 @@
               link
               type="info"
               size="small"
-              @click="extraConfigStr = extraConfigTemplate(form.model_type as ModelType)"
+              @click="extraConfigStr = extraConfigTemplate(form.model_type as ModelType, form.protocol || undefined)"
               >填入默认值</el-button
             >
             <span v-else class="wiz-tip">该类型不支持扩展配置</span>
@@ -120,7 +120,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { userApi } from '@/api/user'
-import type { ModelInstance, ModelProviderInfo, ModelType } from '@/api/types'
+import type { ModelProviderInfo, ModelType } from '@/api/types'
 import {
   MODEL_TYPE_HINTS,
   MODEL_TYPE_LABELS,
@@ -135,7 +135,6 @@ import { extraConfigTemplate, supportsExtraConfig } from './extraConfigDocs'
 const props = defineProps<{
   modelValue: boolean
   providers: ModelProviderInfo[]
-  instances: ModelInstance[]
   /** 打开时预选的数据类型（类型区块「绑定」入口直达②） */
   initialType?: ModelType | null
 }>()
@@ -158,10 +157,10 @@ const showAdvanced = ref(false)
 const extraConfigStr = ref('')
 const submitting = ref(false)
 
-/** 高级配置背景占位：该类型合法键 + 默认值的 JSON 模板（ASR 无扩展配置时给提示） */
+/** 高级配置背景占位：该类型×协议合法键 + 默认值的 JSON 模板（ASR 无扩展配置时给提示） */
 const advancedPlaceholder = computed(() =>
   form.value.model_type && supportsExtraConfig(form.value.model_type as ModelType)
-    ? extraConfigTemplate(form.value.model_type as ModelType)
+    ? extraConfigTemplate(form.value.model_type as ModelType, form.value.protocol || undefined)
     : '该类型不支持扩展配置（相关参数在知识库解析配置中设置）',
 )
 
@@ -180,16 +179,6 @@ const targetProvider = computed<ModelProviderInfo | null>(
 const protocolOptions = computed(() =>
   form.value.model_type ? PROTOCOLS_BY_TYPE[form.value.model_type as ModelType] ?? [] : [],
 )
-
-/** 新端点自动命名：协议中文名，与既有端点重名时加序号（名称唯一约束） */
-const autoEndpointName = computed(() => {
-  const base = protocolDef.value?.label ?? '端点'
-  const names = new Set(props.instances.map((i) => i.name))
-  if (!names.has(base)) return base
-  let n = 2
-  while (names.has(`${base}-${n}`)) n += 1
-  return `${base}-${n}`
-})
 
 /** Base URL 占位与必填：必填按协议要求（自建/本地必填，云厂商可留空走默认地址） */
 const baseUrlPlaceholder = computed(
@@ -261,19 +250,16 @@ async function submit() {
   }
   submitting.value = true
   try {
-    // 每次绑定创建独立端点：用户填什么就是什么（所见即所得）
-    const inst = await userApi.createModelInstance({
-      provider: providerKey.value,
-      name: autoEndpointName.value,
+    // 单表内联：一步直建模型配置行（base_url/api_key 加密落本行；embedding 保存自动探测维度）
+    await userApi.createModelConfig({
+      model_type: form.value.model_type as ModelType,
+      protocol: form.value.protocol,
+      model: form.value.model.trim(),
       base_url: newInstanceForm.value.base_url.trim() || undefined,
       api_key: newInstanceForm.value.api_key.trim() || undefined,
-    })
-    await userApi.addModelToInstance(inst.id, {
-      model_type: form.value.model_type as ModelType,
-      model: form.value.model.trim(),
       extra_config: extra,
     })
-    ElMessage.success(`模型 ${form.value.model.trim()} 已注册（保存前已通过连接验证）`)
+    ElMessage.success(`模型 ${form.value.model.trim()} 已注册`)
     emit('update:modelValue', false)
     emit('registered')
   } catch (e) {

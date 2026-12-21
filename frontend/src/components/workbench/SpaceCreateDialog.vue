@@ -55,13 +55,12 @@
       <div class="form-section">
         <div class="section-label">
           <span>AI 模型</span>
-          <span class="section-label-hint">可选，创建后可在空间设置中调整</span>
+          <span class="section-label-hint">必选：向量口径与空间索引绑定，创建后仅在无文档时可改</span>
         </div>
         <el-form-item label="文本向量">
           <el-select
             v-model="createSpaceForm.embedding_model"
-            placeholder="选择文本向量化模型"
-            clearable
+            placeholder="必选：选择文本向量化模型"
             filterable
             style="width: 100%"
           >
@@ -72,6 +71,9 @@
               :value="m.model"
             />
           </el-select>
+          <span v-if="selectedDimension" class="dimension-hint">
+            维度：{{ selectedDimension }}（模型配置保存时自动探测）
+          </span>
         </el-form-item>
 
         <!-- 高级参数（选了模型后显示） -->
@@ -110,7 +112,7 @@
  * 消费方：侧栏空间切换器面板 footer、首页空态引导。创建成功后 emit
  * 'created'（携带新空间），由调用方决定跳转。
  */
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Check } from '@element-plus/icons-vue'
@@ -138,6 +140,10 @@ const visibilityOptions = [
 const createSpaceFormRef = ref<FormInstance>()
 const createSpaceLoading = ref(false)
 const embeddingModels = ref<AvailableModelItem[]>([])
+// 选中模型的探测维度（模型配置保存/测试连接时自动写入 extra_config.dimension）
+const selectedDimension = computed(
+  () => embeddingModels.value.find((m) => m.model === createSpaceForm.embedding_model)?.dimension ?? null,
+)
 
 const defaultForm = {
   name: '',
@@ -180,18 +186,21 @@ async function handleCreateSpace() {
   await createSpaceFormRef.value.validate(async (valid) => {
     if (!valid) return
 
+    if (!createSpaceForm.embedding_model) {
+      ElMessage.warning('请选择文本向量化模型（向量口径与空间索引绑定，必选）')
+      return
+    }
+
     createSpaceLoading.value = true
     try {
       const config: SpaceConfig = {
         space_type: ['text'],
         description: createSpaceForm.description || undefined,
-        embedding: createSpaceForm.embedding_model
-          ? {
-              model: createSpaceForm.embedding_model,
-              batch_size: createSpaceForm.embedding_batch_size,
-              normalize: createSpaceForm.embedding_normalize,
-            }
-          : undefined,
+        embedding: {
+          model: createSpaceForm.embedding_model,
+          batch_size: createSpaceForm.embedding_batch_size,
+          normalize: createSpaceForm.embedding_normalize,
+        },
       }
       const space = await spaceStore.createSpace({
         name: createSpaceForm.name,

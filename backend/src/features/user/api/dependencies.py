@@ -4,7 +4,6 @@ from novamind.core.database.database import get_db
 from novamind.features.user.repository import UserRepository
 from novamind.features.user.services import UserService
 from novamind.features.user.services.model_config_service import ModelConfigService
-from novamind.features.user.services.model_instance_service import ModelInstanceService
 from novamind.features.user.services.permission_service import RbacPermissionService
 from novamind.features.user.services.role_service import RoleService
 from novamind.features.user.services.search_config_service import SearchConfigService
@@ -48,10 +47,6 @@ async def get_model_config_service(db: AsyncSession = Depends(get_db)) -> ModelC
     """
     return ModelConfigService(db)
 
-
-async def get_model_instance_service(db: AsyncSession = Depends(get_db)) -> ModelInstanceService:
-    """获取模型实例服务（路由装配点；内部组合 ModelConfigService 复用验证链）。"""
-    return ModelInstanceService(db)
 
 
 async def get_search_config_service(db: AsyncSession = Depends(get_db)) -> SearchConfigService:

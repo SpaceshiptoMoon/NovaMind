@@ -17,7 +17,8 @@ async def process_narrative_task(
     Args:
         ctx: arq 上下文（含 job_id）。
         space_id / kb_id / document_id: 目标视频文档归属。
-        llm_model: 合成用 LLM 模型名（None 用触发者默认 LLM）。
+        llm_model: 合成用 LLM 模型名（必填，取知识库视频解析配置的
+            narrative_llm_model；严格模式不做默认回退，缺失时任务显式失败）。
         user_id: 触发者用户 ID（模型归属解析基准；None 时回退文档上传者——
             历史默认值 1 是恒真值，会把 uploader 兜底短路成串用他人凭据）。
 
@@ -32,8 +33,6 @@ async def process_narrative_task(
 
     async with get_db_session() as session:
         mcs = ModelConfigService(session)
-        # 模型归属文档上传者：无显式 llm_model 时取其默认 LLM（"没选不兜底"仅约束
-        # kb 显式配置；任务侧的默认档是产品决策的生产默认，非静默串用）
         doc = None
         try:
             from novamind.features.knowledge_space.repository.document_repository import (
@@ -42,9 +41,20 @@ async def process_narrative_task(
             doc = await DocumentRepository(session).get_by_id(document_id)
         except Exception:
             doc = None
-        owner_id = user_id or (doc.uploader_id if doc else None) or 1
+        # 严格模式：叙事合成的 LLM 必须显式配置（KB narrative_llm_model），
+        # 不回落用户默认
         if not llm_model:
-            llm_model = await mcs.get_user_default_model_name(owner_id, "llm")
+            raise RuntimeError(
+                f"视频叙事合成需配置 LLM 模型（document_id={document_id}），"
+                "请在知识库视频解析配置的叙事合成中选择"
+            )
+        owner_id = user_id or (doc.uploader_id if doc else None)
+        if not owner_id:
+            # 不再静默落到「用户 1」串用他人凭证：归属不明直接报错
+            raise RuntimeError(
+                f"无法确定叙事合成的凭证归属用户（document_id={document_id}，"
+                "user_id 与文档上传者均缺失）"
+            )
         llm_client = await mcs.get_llm_client_by_model(owner_id, llm_model)
 
         service = VideoNarrativeService(session, llm_client=llm_client, llm_model=llm_model or "")

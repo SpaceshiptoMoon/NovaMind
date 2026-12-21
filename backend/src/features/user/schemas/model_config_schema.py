@@ -120,9 +120,10 @@ class ModelConfigBase(_CredentialGuards, BaseModel):
         None,
         description=(
             "扩展配置（如 dimension、timeout、stream_only/force_thinking/"
-            "auth_type 怪癖声明）；anthropic 协议下 auth_type 指定凭据头语义："
+            "auth_type/think 怪癖声明）；anthropic 协议下 auth_type 指定凭据头语义："
             "api_key=x-api-key 头（默认），bearer=Authorization Bearer 头"
-            "（coding-plan token 类凭据需显式声明）"
+            "（coding-plan token 类凭据需显式声明）；ollama 协议下 think=false "
+            "强制关闭思考型模型（qwen3.5 等）的思考，缺省跟随 Ollama 服务端默认"
         ),
         examples=[
             {"dimension": 1024, "endpoint": "https://custom.api"},
@@ -166,7 +167,6 @@ class ModelConfigResponse(BaseModel):
     base_url: str | None = Field(None, description="API Base URL（实例绑定行取实例值）")
     api_key: str | None = Field(None, description="API Key（已脱敏）")
     extra_config: dict[str, Any] | None = Field(None, description="扩展配置")
-    instance_id: int | None = Field(None, description="所属模型实例 ID；NULL=经典内联凭据行")
     provider: str | None = Field(None, description="厂商目录键（实例绑定行取实例值，内联行为 None）")
     is_default: bool = Field(False, description="是否为该模型类型下的显式默认模型")
     created_at: datetime = Field(..., description="创建时间")
@@ -209,7 +209,7 @@ class ModelTestRequest(_CredentialGuards, BaseModel):
     )
     extra_config: dict[str, Any] | None = Field(
         None,
-        description="扩展配置（如 stream_only/force_thinking 怪癖声明）；仅后端内部与测试请求使用",
+        description="扩展配置（如 stream_only/force_thinking/think 怪癖声明）；仅后端内部与测试请求使用",
     )
 
     @field_validator('model_type')
@@ -245,6 +245,10 @@ class ModelInfo(BaseModel):
 
     model: str = Field(..., description="模型名称")
     protocol: str = Field(..., description="通信协议")
+    dimension: int | None = Field(
+        default=None,
+        description="向量维度（仅 embedding 类型；保存/测试连接时自动探测写入）",
+    )
 
 
 class AvailableModelsWithInfoResponse(BaseModel):
@@ -287,8 +291,6 @@ class ModelProviderInfo(BaseModel):
         default_factory=dict,
         description="模型类型→协议覆盖表（该类型实际使用的协议；未列出的类型走主协议）",
     )
-    has_instance: bool = Field(False, description="当前用户是否已建该厂商实例（侧栏绿点）")
-    instance_count: int = Field(0, description="当前用户在该厂商下的实例数")
 
 
 class ModelProviderListResponse(BaseModel):
@@ -298,82 +300,6 @@ class ModelProviderListResponse(BaseModel):
 
 
 # ========== 模型实例（Provider→实例→模型 三层的实例层） ==========
-
-class ModelInstanceCreate(_CredentialGuards, BaseModel):
-    """创建模型实例请求"""
-
-    provider: str = Field(
-        ...,
-        description="厂商目录键，必须在厂商目录内",
-        min_length=1,
-        max_length=50,
-        examples=["openai", "deepseek", "ollama"],
-    )
-    name: str = Field(
-        ...,
-        description="实例名称（同用户同厂商下唯一，如 主账号/备用）",
-        min_length=1,
-        max_length=100,
-    )
-    base_url: str | None = Field(None, description="API Base URL（自建网关/本地推理必填）")
-    api_key: str | None = Field(None, description="API Key（本地/无鉴权网关可空）")
-    extra_config: dict[str, Any] | None = Field(
-        None,
-        description="实例级扩展配置（如 auth_type）；模型行 extra_config 可按键覆盖",
-    )
-
-
-class ModelInstanceUpdate(_CredentialGuards, BaseModel):
-    """更新模型实例请求（api_key 留空 = 沿用原值）"""
-
-    name: str | None = Field(None, description="实例名称", min_length=1, max_length=100)
-    base_url: str | None = Field(None, description="API Base URL")
-    api_key: str | None = Field(None, description="API Key（空串/None 均表示沿用原值）")
-    extra_config: dict[str, Any] | None = Field(None, description="实例级扩展配置")
-
-
-class ModelInstanceResponse(BaseModel):
-    """模型实例响应（API Key 已脱敏，eager 携带其下模型行）"""
-
-    id: int = Field(..., description="实例 ID")
-    user_id: int = Field(..., description="用户 ID")
-    provider: str = Field(..., description="厂商目录键")
-    label: str = Field(..., description="厂商展示名")
-    name: str = Field(..., description="实例名称")
-    protocol: str = Field(..., description="通信协议（创建时从目录固化）")
-    base_url: str | None = Field(None, description="API Base URL")
-    api_key: str | None = Field(None, description="API Key（已脱敏）")
-    api_key_configured: bool = Field(False, description="是否已配置 API Key")
-    extra_config: dict[str, Any] | None = Field(None, description="实例级扩展配置")
-    models: list[ModelConfigResponse] = Field(default_factory=list, description="实例下的模型行")
-    created_at: datetime = Field(..., description="创建时间")
-    updated_at: datetime = Field(..., description="更新时间")
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class ModelInstanceListResponse(BaseModel):
-    """模型实例列表响应"""
-
-    total: int = Field(..., description="实例总数")
-    items: list[ModelInstanceResponse] = Field(..., description="实例列表")
-
-
-class AddInstanceModelRequest(_CredentialGuards, BaseModel):
-    """在实例下注册模型请求（凭据从实例取，不允许行内凭据）"""
-
-    model_type: str = Field(..., description="模型类型: llm/embedding/rerank/vlm_image/vlm_video/asr")
-    model: str = Field(..., description="模型名称", min_length=1, max_length=100)
-    extra_config: dict[str, Any] | None = Field(
-        None,
-        description="模型级扩展配置（dimension/timeout/quirks 覆盖等），按键覆盖实例级",
-    )
-
-    @field_validator('model_type')
-    @classmethod
-    def validate_model_type(cls, v: str) -> str:
-        return validate_model_type_value(v)
-
 
 class SetDefaultModelRequest(BaseModel):
     """设置默认模型请求"""

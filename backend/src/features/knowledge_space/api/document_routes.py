@@ -1127,7 +1127,7 @@ async def generate_video_narrative(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
-    llm_model: str | None = Body(default=None, embed=True, description="合成用 LLM 模型（留空=上传者默认 LLM）"),
+    llm_model: str = Body(..., embed=True, min_length=1, description="合成用 LLM 模型（必填；取知识库视频解析配置的叙事合成模型）"),
     user_id: int = Depends(get_current_user_id),
     member: SpaceMember = Depends(validate_space_editor),
     db: AsyncSession = Depends(get_db),

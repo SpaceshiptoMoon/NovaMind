@@ -9,19 +9,16 @@ from pathlib import Path
 from novamind.core.middleware.structured_logging import get_logger
 from novamind.features.user.exceptions import (
     ModelConfigAlreadyExistsError,
-    ModelConfigInstanceBoundError,
     ModelConfigNotFoundError,
     ModelConfigTestFailedError,
 )
 from novamind.features.user.model_provider_catalog import MODEL_TYPES
 from novamind.features.user.models.user_model_config import ModelType, UserModelConfig
-from novamind.features.user.models.user_model_instance import UserModelInstance
 from novamind.features.user.repository.model_config_repository import (
     ModelConfigRepository,
     model_type_int_to_enum,
     model_type_int_to_str,
 )
-from novamind.features.user.repository.model_instance_repository import ModelInstanceRepository
 from novamind.features.user.schemas.model_config_schema import (
     ModelConfigCreate,
     ModelConfigListResponse,
@@ -151,8 +148,6 @@ class ModelConfigService:
         """绑定数据库会话与模型配置仓储（凭证查询入口）。"""
         self.db = db
         self.repo = ModelConfigRepository(db)
-        # 实例层仓储：实例绑定行凭据解析的 join 来源
-        self.instance_repo = ModelInstanceRepository(db)
         # 删除 embedding 模型配置时的空间绑定查询端口（解 :999 反向依赖）
         # 使用模块级缓存（实例引用）
         # 注意：不再创建新的缓存实例，而是引用模块级缓存
@@ -165,11 +160,7 @@ class ModelConfigService:
     ) -> tuple[str, str | None, str | None]:
         """解析配置行的有效凭据 (protocol, base_url, 明文 api_key)。
 
-        protocol 始终取行值——实例有 type_protocols 覆盖（如 OpenAI 系 vlm 行存
-        qwen_video），协议是行级快照；base_url/api_key 实例绑定行取实例、
-        内联行取本行。实例被外部删除（FK 缺失的脏数据）时回落本行内联值——
-        绑定行内联列已清空，此时自然得到空凭据并让上游调用显式失败
-        （失败方向安全：宁可报缺凭据，不用错凭据）。
+        单表内联：protocol/base_url/api_key 全部取本行（api_key 密文解密）。
 
         Args:
             config: 模型配置行。
@@ -177,18 +168,6 @@ class ModelConfigService:
         Returns:
             (protocol, base_url, 明文 api_key) 三元组。
         """
-        if config.instance_id:
-            instance = await self.instance_repo.get_by_id(config.instance_id)
-            if instance is not None:
-                api_key = (
-                    await decrypt_api_key_async(instance.api_key) if instance.api_key else None
-                )
-                return config.protocol, instance.base_url, api_key
-            logger.warning(
-                "模型行引用的实例不存在，回落内联凭据",
-                config_id=config.id,
-                instance_id=config.instance_id,
-            )
         api_key = await decrypt_api_key_async(config.api_key) if config.api_key else None
         return config.protocol, config.base_url, api_key
 
@@ -201,9 +180,7 @@ class ModelConfigService:
         """
         根据模型名称获取凭证
 
-        只查找用户配置，不再有系统配置降级。
-        实例绑定行的凭据来自实例层，extra_config 按「实例级为底、模型级覆盖」合并，
-        保留 dimension/quirks/auth_type 等全部既有语义。
+        只查找用户配置，不再有系统配置降级。单表内联：凭据全部在本行。
 
         Args:
             user_id: 用户 ID
@@ -215,37 +192,15 @@ class ModelConfigService:
         """
         config = await self.repo.get_by_user_and_model(user_id, model_type, model)
         if config:
-            instance: UserModelInstance | None = None
-            if config.instance_id:
-                instance = await self.instance_repo.get_by_id(config.instance_id)
-                if instance is None:
-                    logger.warning(
-                        "模型行引用的实例不存在，回落内联凭据",
-                        config_id=config.id,
-                        instance_id=config.instance_id,
-                    )
-            if instance is not None:
-                # protocol 取行级快照（实例 type_protocols 覆盖后的值）；
-                # base_url/密钥取实例；extra_config 实例级为底、模型级覆盖
-                base_url = instance.base_url
-                api_key = (
-                    await decrypt_api_key_async(instance.api_key) if instance.api_key else None
-                )
-                merged = dict(instance.extra_config or {})
-                merged.update(config.extra_config or {})
-                extra_config = merged or None
-            else:
-                base_url = config.base_url
-                api_key = (
-                    await decrypt_api_key_async(config.api_key) if config.api_key else None
-                )
-                extra_config = config.extra_config
+            api_key = (
+                await decrypt_api_key_async(config.api_key) if config.api_key else None
+            )
             return ModelCredentials(
                 protocol=config.protocol,
                 model=config.model,
                 api_key=api_key,
-                base_url=base_url,
-                extra_config=extra_config,
+                base_url=config.base_url,
+                extra_config=config.extra_config,
             )
 
         # 未找到，返回 None
@@ -289,8 +244,7 @@ class ModelConfigService:
         configs = await self.repo.list_by_user(user_id, model_type)
         total = await self.repo.count_by_user(user_id, model_type)
 
-        instance_map = await self._get_user_instances_map(user_id)
-        items = [await self._build_response(c, instance_map=instance_map) for c in configs]
+        items = [await self._build_response(c) for c in configs]
         return ModelConfigListResponse(total=total, items=items)
 
     async def get_config(self, user_id: int, config_id: int) -> ModelConfigResponse:
@@ -317,23 +271,19 @@ class ModelConfigService:
         self,
         data: ModelConfigCreate,
         user_id: int,
-        instance_id: int | None = None,
     ) -> ModelConfigResponse:
-        """创建模型客户端配置（API Key 加密落库）。
+        """创建模型客户端配置（单表内联：API Key 加密落在本行）。
 
         Args:
-            data: 创建数据（同用户同 model_type+model 唯一）；实例绑定路径下
-                api_key/base_url 携带实例明文凭据仅用于验证，不落模型行。
+            data: 创建数据（同用户同 model_type+model 唯一）。
             user_id: 归属用户 ID。
-            instance_id: 所属实例 ID；非 None 时凭据归实例层，行内不存
-                base_url/api_key（实例绑定行）。
 
         Returns:
             脱敏后的配置响应（embedding 类型会自动探测并写入向量维度）。
 
         Raises:
             ModelConfigAlreadyExistsError: 同用户下相同类型与模型名的配置已存在。
-            ModelConfigTestFailedError: 连接验证失败或 embedding 维度探测失败。
+            ModelConfigTestFailedError: embedding 维度探测失败。
         """
         # 检查是否已存在相同模型
         existing = await self.repo.get_by_user_and_model(
@@ -342,8 +292,10 @@ class ModelConfigService:
         if existing:
             raise ModelConfigAlreadyExistsError(data.model)
 
-        # 强制连接验证 —— 验证失败直接抛异常，不存 DB
-        if data.api_key:
+        # 保存期连接验证仅用于 embedding（目的：确认可用并探测向量维度）。
+        # 其余类型（llm/vlm/asr/rerank）保存时零测试——测试归「测试连接」按钮
+        # （2026-12-18 用户裁定）。
+        if data.model_type == "embedding" and data.api_key:
             await self._verify_model_connection(data)
             logger.info(
                 "模型连接验证通过",
@@ -351,8 +303,8 @@ class ModelConfigService:
                 model=data.model,
             )
 
-        # embedding 类型：自动探测向量维度（需要明文 api_key）
-        if data.model_type == "embedding" and data.api_key:
+        # embedding 类型：自动探测向量维度（含无 key 的本地协议，如 ollama）
+        if data.model_type == "embedding":
             detected_dim = await self._detect_embedding_dimension(
                 protocol=data.protocol,
                 api_key=data.api_key,
@@ -374,12 +326,11 @@ class ModelConfigService:
                 dimension=detected_dim,
             )
 
-        # AES 加密 API Key 后存储（避免修改原始 Schema 对象）；
-        # 实例绑定行凭据归实例层，行内不落密钥，无需加密
-        if data.api_key and instance_id is None:
+        # AES 加密 API Key 后存储（避免修改原始 Schema 对象）
+        if data.api_key:
             data = data.model_copy(update={"api_key": await encrypt_api_key_async(data.api_key)})
 
-        config = await self.repo.create(user_id, data, instance_id=instance_id)
+        config = await self.repo.create(user_id, data)
 
         # 清除客户端缓存
         await self._clear_client_cache(user_id, data.model_type, data.model)
@@ -390,7 +341,6 @@ class ModelConfigService:
             config_id=config.id,
             model_type=data.model_type,
             model=config.model,
-            instance_id=instance_id,
         )
 
         return await self._build_response(config)
@@ -421,15 +371,6 @@ class ModelConfigService:
         if not config or config.user_id != user_id:
             raise ModelConfigNotFoundError(config_id)
 
-        # 实例绑定行：凭据归实例层管理，行内不允许改 protocol/base_url/api_key
-        if config.instance_id:
-            bound_fields = [
-                f for f in ("protocol", "base_url", "api_key")
-                if getattr(data, f) is not None
-            ]
-            if bound_fields:
-                raise ModelConfigInstanceBoundError(fields=bound_fields)
-
         # 如果要更新模型名称，检查是否重复
         if data.model is not None and data.model != config.model:
             existing = await self.repo.get_by_user_and_model(
@@ -446,17 +387,17 @@ class ModelConfigService:
         # 也避免存量的不可解密占位密文行在纯改名场景被意外炸掉）
         needs_verify = self._connection_fields_changed(data, config)
         is_embedding = model_type_int_to_enum(config.model_type) == ModelType.EMBEDDING
-        needs_redetect = is_embedding and (
-            (data.model is not None and data.model != config.model)
-            or (data.base_url is not None and data.base_url != config.base_url)
-        )
+        # 严格模式（2026-12-18 用户裁定）：embedding 每次保存都重探维度并回写
+        # ——点击保存键即自动识别填充；探测失败 = 保存失败暴露
+        needs_redetect = is_embedding
 
         eff_protocol = eff_base_url = eff_api_key = None
         if needs_verify or needs_redetect:
             eff_protocol, eff_base_url, eff_api_key = await self._resolve_config_credentials(config)
 
-        # 如果关键连接字段变更，强制重新验证连接
-        if needs_verify:
+        # 关键连接字段变更：仅 embedding 重验（配合维度重探）。其余类型保存
+        # 零测试——测试归「测试连接」按钮（2026-12-18 用户裁定）。
+        if needs_verify and is_embedding:
             effective_api_key = (
                 data.api_key if data.api_key
                 else eff_api_key or ""
@@ -873,27 +814,7 @@ class ModelConfigService:
         if not tiers:
             return 0
 
-        # 共享"本地 Whisper"端点（协议 local，无 URL/Key 语义），幂等创建
-        local_provider = "asr_local_whisper"
-        instance = (
-            await self.db.execute(
-                select(UserModelInstance).where(
-                    UserModelInstance.user_id == user_id,
-                    UserModelInstance.provider == local_provider,
-                )
-            )
-        ).scalar_one_or_none()
-        if instance is None:
-            instance = await self.instance_repo.create(
-                user_id,
-                provider=local_provider,
-                protocol="local",
-                name="本地 Whisper",
-                base_url=None,
-                api_key=None,
-                extra_config=None,
-            )
-
+        # 本地 Whisper 档位行：单表内联（协议 local，无 URL/Key 语义），幂等创建
         created = 0
         asr_type = ModelType.ASR.value
         for tier in tiers:
@@ -909,7 +830,6 @@ class ModelConfigService:
                     base_url=None,
                     api_key=None,
                     extra_config=None,
-                    instance_id=instance.id,
                     is_default=False,
                 )
             )
@@ -950,6 +870,7 @@ class ModelConfigService:
                 model_name=c.model,
                 timeout=(c.extra_config or {}).get("timeout", 30),
                 max_retries=(c.extra_config or {}).get("max_retries", 3),
+                max_concurrent=(c.extra_config or {}).get("max_concurrent", 5),
             ),
         )
 
@@ -1095,12 +1016,6 @@ class ModelConfigService:
 
         protocol, base_url, api_key = await self._resolve_config_credentials(config)
         extra_config = config.extra_config
-        if config.instance_id:
-            instance = await self.instance_repo.get_by_id(config.instance_id)
-            if instance is not None:
-                merged = dict(instance.extra_config or {})
-                merged.update(config.extra_config or {})
-                extra_config = merged or None
 
         request = ModelTestRequest(
             model_type=model_type_int_to_str(config.model_type, "llm"),
@@ -1232,44 +1147,19 @@ class ModelConfigService:
 
     # ========== 辅助方法 ==========
 
-    async def _get_user_instances_map(self, user_id: int) -> dict[int, UserModelInstance]:
-        """批量取用户全部实例（id → 实例），供列表响应避免逐行查实例。"""
-        instances = await self.instance_repo.list_by_user(user_id)
-        return {inst.id: inst for inst in instances}
-
-    async def _build_response(
-        self,
-        config: UserModelConfig,
-        instance_map: dict[int, UserModelInstance] | None = None,
-    ) -> ModelConfigResponse:
-        """构建配置响应（实例绑定行叠加实例的 protocol/provider/base_url）。
-
-        Args:
-            config: 模型配置行。
-            instance_map: 预取的实例映射（列表场景批量传入避免 N+1）；
-                None 时按需单查。
-        """
+    async def _build_response(self, config: UserModelConfig) -> ModelConfigResponse:
+        """构建配置响应（单表内联：base_url/api_key 取本行，密钥脱敏）。"""
         model_type_str = model_type_int_to_str(config.model_type, "unknown")
-
-        instance: UserModelInstance | None = None
-        if config.instance_id:
-            if instance_map is not None:
-                instance = instance_map.get(config.instance_id)
-            else:
-                instance = await self.instance_repo.get_by_id(config.instance_id)
 
         return ModelConfigResponse(
             id=config.id,
             user_id=config.user_id,
             model_type=model_type_str,
-            # protocol 是行级快照（实例 type_protocols 覆盖后的值），不从实例取
             protocol=config.protocol,
             model=config.model,
-            base_url=instance.base_url if instance else config.base_url,
-            api_key="****" if (instance.api_key if instance else config.api_key) else "",
+            base_url=config.base_url,
+            api_key="****" if config.api_key else "",
             extra_config=config.extra_config,
-            instance_id=config.instance_id,
-            provider=instance.provider if instance else None,
             is_default=bool(config.is_default),
             created_at=config.created_at,
             updated_at=config.updated_at,
@@ -1314,6 +1204,10 @@ class ModelConfigService:
                     infos.append(ModelInfo(
                         model=config.model,
                         protocol=config.protocol,
+                        dimension=(
+                            (config.extra_config or {}).get("dimension")
+                            if model_type == "embedding" else None
+                        ),
                     ))
 
             setattr(result, model_type, infos)

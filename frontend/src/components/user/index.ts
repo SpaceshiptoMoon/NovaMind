@@ -11,7 +11,7 @@ export {
   parseExtraConfigJson,
 } from './modelDisplay'
 export {
+  extraConfigFields,
   extraConfigTemplate,
   supportsExtraConfig,
-  EXTRA_CONFIG_DOCS,
 } from './extraConfigDocs'

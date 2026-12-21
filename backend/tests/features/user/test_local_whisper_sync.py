@@ -29,25 +29,21 @@ async def db():
     from novamind.features.user.models.role import Role
     from novamind.features.user.models.user import User
     from novamind.features.user.models.user_model_config import UserModelConfig
-    from novamind.features.user.models.user_model_instance import UserModelInstance
 
     tables = [
         Role.__table__,
         User.__table__,
-        UserModelInstance.__table__,
         UserModelConfig.__table__,
     ]
     counters = {
-        UserModelInstance.__tablename__: 0,
         UserModelConfig.__tablename__: 0,
     }
 
-    for model in (UserModelInstance, UserModelConfig):
-        @sa_event.listens_for(model, "before_insert")
-        def _assign_id(mapper, conn, target, _model=model, _counters=counters):
-            if target.id is None:
-                _counters[_model.__tablename__] += 1
-                target.id = 700 + _counters[_model.__tablename__]
+    @sa_event.listens_for(UserModelConfig, "before_insert")
+    def _assign_id(mapper, conn, target, _model=UserModelConfig, _counters=counters):
+        if target.id is None:
+            _counters[_model.__tablename__] += 1
+            target.id = 700 + _counters[_model.__tablename__]
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
     async with engine.begin() as conn:
@@ -122,8 +118,7 @@ class TestPublicLocalModelProvisioning:
         ).scalars().all()
         assert {r.model for r in rows10} == {"large-v3", "small"}
         assert {r.model for r in rows11} == {"large-v3", "small"}
-        # 各用户独立端点（公用 = 人手一份，互不干扰）
-        assert rows10[0].instance_id != rows11[0].instance_id
+        # 各用户独立供给（公用 = 人手一份，互不干扰）；单表内联无实例归属
 
     async def test_idempotent_and_reprovision_after_delete(self, db, fake_tier_dirs):
         """幂等 + 预装配：重复零新增；删除的档位行随供给恢复。"""

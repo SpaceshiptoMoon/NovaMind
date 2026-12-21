@@ -114,8 +114,8 @@ def test_image_vlm_model_reads_nested_config_not_flat_key():
     assert 'image_nested_cfg.get("vlm_model")' in body, (
         "消费侧未读嵌套 image.vlm_model"
     )
-    # 指纹侧与消费侧必须同源：指纹注入的模型名（主+备）与 VLM 调用用的是同一变量
-    assert 'f"image:{image_strategy}:{image_vlm_model}:{image_vlm_fallback_model or \'\'}"' in body, (
+    # 指纹侧与消费侧必须同源：指纹注入的模型名与 VLM 调用用的是同一变量
+    assert 'f"image:{image_strategy}:{image_vlm_model}"' in body, (
         "指纹注入的 VLM 模型与消费侧不同源（指纹侧读扁平键会把指纹带偏）"
     )
 

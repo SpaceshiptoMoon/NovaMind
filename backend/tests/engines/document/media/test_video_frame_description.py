@@ -2,7 +2,6 @@
 
 覆盖 ``describe_single`` / ``describe_grouped`` / ``describe_rewrite``：
 - 逐帧描述、跳过失败帧、全帧失败抛 ``AllFrameDescriptionsFailedError``；
-- 配额/鉴权失败回退备用 client；
 - grouped 多图消息构造、多图失败降级 single、group_size=1 退化 single；
 - rewrite LLM 重写保留锚点、锚点数不一致回退、LLM 失败/空输出回退。
 
@@ -156,21 +155,6 @@ async def test_describe_single_all_fail_raises():
         await describe_single(_frames(2), vlm, "prompt", logger=fake_log)
     assert exc_info.value.total_frames == 2
     assert exc_info.value.quota_failures == 0  # 无 is_quota_error 谓词
-
-
-@pytest.mark.anyio("asyncio")
-async def test_describe_single_fallback_on_quota_error():
-    """主 client 配额失败 + is_quota_error 谓词 → 回退备用 client 重试该帧。"""
-    main = FakeVlmClient([Exception("quota exceeded")])
-    fallback = FakeVlmClient(["fb_desc"])
-    out = await describe_single(
-        _frames(1), main, "prompt", logger=fake_log,
-        vlm_fallback_client=fallback, vlm_fallback_model="fb-model",
-        is_quota_error=_quota_predicate,
-    )
-
-    assert out == [("fb_desc", 0.0, 0)]
-    assert len(fallback.calls) == 1
 
 
 @pytest.mark.anyio("asyncio")
