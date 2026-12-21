@@ -586,6 +586,11 @@ class RAGFlowExcelParser:
         file_like_object = BytesIO(fnm) if not isinstance(fnm, str) else fnm
         # 内容绑定盐：占位符防正文同形伪造（见 document_model 协议注释）
         raw = fnm if not isinstance(fnm, str) else Path(fnm).read_bytes()
+        # M-06：批注预读是 zip 级旁路，守卫必须先于它——解压炸弹不能在
+        # 预读阶段就把 RSS 拉爆（openpyxl 入口守卫在 _load_excel_to_workbook，
+        # 晚于本处执行）；CSV 等无 PK 头载荷不适用
+        if raw.startswith(b"PK\x03\x04"):
+            guard_office_zip(raw, "xlsx")
         figure_salt = document_salt(raw)
         # openpyxl 视野外的内容（文本框/不可解码图片/新式批注）：zip 级解析，
         # 与 openpyxl 加载解耦（read_only 降级路径同样可用），失败静默降级

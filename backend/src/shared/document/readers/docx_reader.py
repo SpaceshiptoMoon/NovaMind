@@ -1,6 +1,7 @@
 """DOCX 文档读取器。"""
 import hashlib
 import os
+from io import BytesIO
 
 from docx import Document
 from novamind.shared.document.readers.base_reader import BaseReader
@@ -28,13 +29,17 @@ class DocxReader(BaseReader):
             EncryptedDocumentError,
             MismatchedPayloadError,
         )
+        from novamind.engines.document.integrations.deepdoc.compat import (
+            guard_office_zip,
+        )
 
         # 载荷守卫：python-docx 对加密/伪格式文件抛误导性的
         # PackageNotFoundError，先按魔数分流出可直陈用户的失败原因
+        # （M-06：一次读全量，解压炸弹在 python-docx 打开前拒收）
         with open(file_path, "rb") as fh:
-            head = fh.read(8)
-        if not head.startswith(b"PK\x03\x04"):
-            if head.startswith(b"\xd0\xcf\x11\xe0"):
+            payload = fh.read()
+        if not payload.startswith(b"PK\x03\x04"):
+            if payload.startswith(b"\xd0\xcf\x11\xe0"):
                 raise EncryptedDocumentError(
                     "docx 文档已加密（打开密码或敏感度标签），请解密后上传",
                     format_name="docx",
@@ -44,10 +49,13 @@ class DocxReader(BaseReader):
                 format_name="docx",
             )
 
+        # zip 结构守卫（M-06）：重复条目/解压炸弹拒收，失败方向为显式报错
+        guard_office_zip(payload, "docx")
+
         documents = []
         # 打开/解析类失败一律上抛（红队 P2-2：吞成空列表会让损坏文件被
         # 上层误诊为「扫描件/空内容」，运维被引向错误的排查方向）
-        doc = Document(file_path)
+        doc = Document(BytesIO(payload))
 
         # 提取所有段落的文本
         full_text = []

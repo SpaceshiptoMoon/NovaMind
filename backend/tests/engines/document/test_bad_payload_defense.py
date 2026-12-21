@@ -41,6 +41,9 @@ from novamind.engines.document.integrations.deepdoc.parsers.epub import (
 from novamind.engines.document.integrations.deepdoc.parsers.excel import (
     RAGFlowExcelParser,
 )
+from novamind.engines.document.integrations.deepdoc.parsers.ofd import (
+    RAGFlowOfdParser,
+)
 from novamind.engines.document.integrations.deepdoc.parsers.pdf import (
     RAGFlowPdfParser,
 )
@@ -123,6 +126,103 @@ def test_legitimate_xlsx_passes_guard():
     path = Path(tempfile.mkdtemp()) / "ok.xlsx"
     wb.save(path)
     guard_office_zip(path.read_bytes(), "xlsx")  # 不抛即通过
+
+
+# ---------- M-06：三入口 zip 炸弹守卫（ofd / DocxReader / xlsx 批注预读） ----------
+
+def _zip_bomb_bytes(member: str) -> bytes:
+    """8MB NUL 单条目 ZIP_DEFLATED 炸弹（压缩比趋近 0，触发 min inflate ratio）。"""
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(member, b"\x00" * (8 * 1024 * 1024))
+    return buf.getvalue()
+
+
+_OFD_NS = "http://www.ofdspec.org/2016"
+
+
+def _build_ofd_payload() -> bytes:
+    """最小合法 OFD（两页 TextCode 文字层），作守卫正例与异常收窄用例的载体。"""
+    content_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<ofd:Page xmlns:ofd="{_OFD_NS}"><ofd:Content><ofd:PageBlock>'
+        f'<ofd:TextObject ID="0"><ofd:TextCode>第一页：项目立项申请</ofd:TextCode></ofd:TextObject>'
+        f"</ofd:PageBlock></ofd:Content></ofd:Page>"
+    )
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("OFD.xml", f'<ofd:OFDDoc xmlns:ofd="{_OFD_NS}"/>')
+        zf.writestr("Doc_0/Document.xml", f'<ofd:Document xmlns:ofd="{_OFD_NS}"/>')
+        zf.writestr("Doc_0/Pages/Page_0/Content.xml", content_xml)
+    return buf.getvalue()
+
+
+def test_ofd_zip_bomb_rejected():
+    """解压炸弹 OFD → 守卫拒收（此前 ofd 入口从未接入 guard_office_zip）。"""
+    with pytest.raises(MismatchedPayloadError, match="解压炸弹"):
+        RAGFlowOfdParser()(_zip_bomb_bytes("Doc_0/Pages/Page_0/Content.xml"))
+
+
+def test_ofd_normal_payload_unaffected_by_guard():
+    """正常 OFD（正例）：守卫不误伤，文字层照常提取。"""
+    sections = RAGFlowOfdParser()(_build_ofd_payload())
+    assert any("项目立项申请" in s for s in sections)
+
+
+def test_docx_reader_zip_bomb_rejected(tmp_path):
+    """解压炸弹 docx 经 DocxReader（shared readers 默认 docx 策略路径）→ 拒收。"""
+    import asyncio
+
+    from novamind.shared.document.readers.docx_reader import DocxReader
+
+    bomb = tmp_path / "bomb.docx"
+    bomb.write_bytes(_zip_bomb_bytes("word/document.xml"))
+    with pytest.raises(MismatchedPayloadError, match="解压炸弹"):
+        asyncio.run(DocxReader().load_data(str(bomb)))
+
+
+def test_xlsx_annotation_preread_zip_bomb_rejected():
+    """解压炸弹 xlsx 进 parse_blocks → 批注预读前即拒收（旁路不再先于守卫）。"""
+    with pytest.raises(MismatchedPayloadError, match="解压炸弹"):
+        RAGFlowExcelParser().parse_blocks(
+            _zip_bomb_bytes("xl/worksheets/sheet1.xml")
+        )
+
+
+def test_ofd_memory_error_propagates_not_swallowed(monkeypatch):
+    """safe_fromstring 抛 MemoryError → 原样上抛（异常收窄后不再吞内存故障）。"""
+    from novamind.engines.document.integrations.deepdoc.parsers import ofd as ofd_mod
+
+    def _boom(_blob):
+        raise MemoryError("模拟内存耗尽")
+
+    monkeypatch.setattr(ofd_mod, "safe_fromstring", _boom)
+    with pytest.raises(MemoryError):
+        RAGFlowOfdParser()(_build_ofd_payload())
+
+
+def test_ofd_corrupt_page_content_skipped_not_fatal():
+    """单页 Content.xml 损坏（正例相邻场景）→ 跳页继续，完好页照常提取。"""
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("Doc_0/Pages/Page_0/Content.xml", b"<broken-not-xml")
+        zf.writestr(
+            "Doc_0/Pages/Page_1/Content.xml",
+            '<?xml version="1.0"?>'
+            f'<ofd:Page xmlns:ofd="{_OFD_NS}"><ofd:Content><ofd:PageBlock>'
+            f'<ofd:TextObject ID="0"><ofd:TextCode>完好页文本</ofd:TextCode></ofd:TextObject>'
+            f"</ofd:PageBlock></ofd:Content></ofd:Page>",
+        )
+    sections = RAGFlowOfdParser()(buf.getvalue())
+    assert sections == ["完好页文本"]
+
+
+def test_csv_bytes_into_parse_blocks_unaffected():
+    """CSV 字节流（无 PK 头，正例）：不触发 zip 守卫，照常解析出块。"""
+    csv_payload = "名称,数量\n扳手,12\n锤子,7".encode("gb18030")
+    blocks, _images = RAGFlowExcelParser().parse_blocks(csv_payload)
+    joined = "\n".join(blocks)
+    assert "扳手" in joined and "12" in joined, f"CSV 解析不预期的结果: {joined!r}"
 
 
 # ---------- epub 容器守卫（上传门禁放开 epub 后补齐的最后一块防御） ----------
