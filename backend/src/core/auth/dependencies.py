@@ -42,8 +42,13 @@ _PASSWORD_CHANGE_EXEMPT_PATHS = (
 
 
 def _password_change_exempt(request: Request) -> bool:
-    """判断当前请求路径是否属于强制改密豁免清单。"""
-    path = request.url.path
+    """判断当前请求路径是否属于强制改密豁免清单。
+
+    事实源用 ``request.scope["path"]``（路由实际匹配用的路径），不用
+    ``request.url.path``——后者由 Host 头拼装，伪造 ``Host: <host>/users/me``
+    可把豁免路径注入展示值绕过门禁（N-09）。
+    """
+    path = request.scope["path"]
     if path.startswith(API_V1_PREFIX):
         path = path[len(API_V1_PREFIX):]
     for p in _PASSWORD_CHANGE_EXEMPT_PATHS:

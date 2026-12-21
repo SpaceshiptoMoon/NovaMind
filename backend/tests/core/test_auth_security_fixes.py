@@ -520,3 +520,57 @@ async def test_active_admin_ws_handshake_unaffected(_ws_env):
     user, close_code = await ws_authenticate(ws, resolver)
     assert close_code is None
     assert user is not None and user["is_admin"] is True
+
+
+# ==================== 6. N-09：门禁豁免判定用 scope["path"] ====================
+
+
+@pytest.mark.asyncio
+async def test_password_gate_forged_host_not_exempt(monkeypatch):
+    """伪造 Host 头注入豁免路径不能绕过强制改密门禁（非豁免端点仍 403）。"""
+    _patch_blacklists(monkeypatch, revoked=False)
+    app = _make_app(_FakeResolver(must_change_password=True))
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        token = await _create_token(user_id=7)
+        resp = await client.get(
+            "/api/v1/ping",
+            headers={"Authorization": f"Bearer {token}", "Host": "localhost/users/me"},
+        )
+        assert resp.status_code == 403
+        assert resp.json()["error"]["code"] == "PASSWORD_CHANGE_REQUIRED"
+
+
+@pytest.mark.asyncio
+async def test_password_gate_real_path_exempt_with_normal_host(monkeypatch):
+    """反例：正常 Host 下真实豁免路径照常放行（scope["path"] 判定不误伤）。"""
+    _patch_blacklists(monkeypatch, revoked=False)
+    app = _make_app(_FakeResolver(must_change_password=True))
+
+    @app.post("/api/v1/user/users/me/change-password")
+    async def change_pw(user: dict = Depends(get_current_user)):
+        return {"ok": True}
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        token = await _create_token(user_id=7)
+        resp = await client.post(
+            "/api/v1/user/users/me/change-password",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_non_gate_user_normal_host_passes(monkeypatch):
+    """反例：非强制改密用户经正常 Host 访问不受影响。"""
+    _patch_blacklists(monkeypatch, revoked=False)
+    app = _make_app(_FakeResolver(must_change_password=False))
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        token = await _create_token(user_id=7)
+        resp = await client.get(
+            "/api/v1/ping",
+            headers={"Authorization": f"Bearer {token}", "Host": "localhost"},
+        )
+        assert resp.status_code == 200
