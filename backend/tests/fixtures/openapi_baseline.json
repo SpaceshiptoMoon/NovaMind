@@ -10184,7 +10184,7 @@
         "type": "object"
       },
       "UserUpdate": {
-        "description": "用户更新模型\n\n字段规范：\n- username: 用户唯一标识符，长度为3-50个字符，支持字母、数字、下划线\n- email: 用户邮箱地址，必须符合邮箱格式，用于找回密码等操作\n- phone: 用户手机号码，可选字段，必须符合手机号格式\n- password: 用户登录密码，可选字段，长度8-30个字符，至少包含字母、数字和特殊字符\n- status: 用户状态，0为禁用，1为启用，默认为None表示不更新；封禁/删除不可经更新接口设置",
+        "description": "用户更新模型\n\n字段规范：\n- username: 用户唯一标识符，长度为3-50个字符，支持字母、数字、下划线\n- email: 用户邮箱地址，必须符合邮箱格式，用于找回密码等操作\n- phone: 用户手机号码，可选字段，必须符合手机号格式\n- password: 用户登录密码，可选字段，长度8-30个字符，至少包含字母、数字和特殊字符\n- old_password: 当前密码；非管理员经本接口修改密码时必填（M-04 凭证确认）\n- status: 用户状态，0为禁用，1为启用，默认为None表示不更新；封禁/删除不可经更新接口设置",
         "properties": {
           "email": {
             "anyOf": [
@@ -10213,6 +10213,19 @@
             ],
             "description": "是否管理员（已弃用，请使用 role_code；保留仅用于兼容旧客户端）",
             "title": "Is Admin"
+          },
+          "old_password": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前密码；非管理员经本接口修改密码时必填（M-04 凭证确认）",
+            "title": "Old Password"
           },
           "password": {
             "anyOf": [
@@ -11486,6 +11499,18 @@
             "title": "Source Refs",
             "type": "array"
           },
+          "sources_last_updated": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sources Last Updated"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -11808,6 +11833,33 @@
           "query"
         ],
         "title": "WikiSearchResponse",
+        "type": "object"
+      },
+      "WikiSemanticLintResponse": {
+        "description": "语义巡检响应（抽样 LLM 判定，无健康分概念）。",
+        "properties": {
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/WikiLintIssueItem"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "sampled": {
+            "default": 0,
+            "title": "Sampled",
+            "type": "integer"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "issues"
+        ],
+        "title": "WikiSemanticLintResponse",
         "type": "object"
       },
       "WikiStatsResponse": {
@@ -19480,6 +19532,78 @@
           }
         ],
         "summary": "自动修复（死链剥除/空页归档/失效来源回收）",
+        "tags": [
+          "知识库 Wiki",
+          "知识库 Wiki"
+        ]
+      }
+    },
+    "/api/v1/spaces/{space_id}/knowledge-bases/{kb_id}/wiki/lint/semantic": {
+      "get": {
+        "operationId": "lint_wiki_semantic_api_v1_spaces__space_id__knowledge_bases__kb_id__wiki_lint_semantic_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "space_id",
+            "required": true,
+            "schema": {
+              "title": "Space Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kb_id",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Kb Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "按互链热度抽样的页面数",
+            "in": "query",
+            "name": "sample_limit",
+            "required": false,
+            "schema": {
+              "default": 8,
+              "description": "按互链热度抽样的页面数",
+              "maximum": 20,
+              "minimum": 1,
+              "title": "Sample Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WikiSemanticLintResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "语义质检（抽样 LLM 判定：语义漂移/接地/事实冲突/分类漂移）",
         "tags": [
           "知识库 Wiki",
           "知识库 Wiki"

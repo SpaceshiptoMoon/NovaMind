@@ -73,7 +73,11 @@ def test_embedding_batch_timeout_is_retried():
 
     calls = {"n": 0}
     fake_response = MagicMock()
-    fake_response.data = [MagicMock(embedding=[0.1, 0.2, 0.3])]
+    # 桩返回数量必须与输入一致（2 条）：L-14 数量校验会拒绝形状不符的响应
+    fake_response.data = [
+        MagicMock(embedding=[0.1, 0.2, 0.3]),
+        MagicMock(embedding=[0.4, 0.5, 0.6]),
+    ]
 
     async def flaky_create(**kwargs):
         if calls["n"] < 2:
@@ -87,7 +91,7 @@ def test_embedding_batch_timeout_is_retried():
     result = asyncio.run(client._generate_batch(["文本1", "文本2"]))
 
     assert calls["n"] == 2, "应重试 2 次后成功"
-    assert result == [[0.1, 0.2, 0.3]]
+    assert result == [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
 
 
 def test_embedding_batch_timeout_exhausts_retries_and_reraises():
@@ -111,7 +115,8 @@ def test_embedding_batch_timeout_exhausts_retries_and_reraises():
     with pytest.raises(APITimeoutError):
         asyncio.run(client._generate_batch(["文本"]))
 
-    assert calls["n"] == 3, "stop_after_attempt(3) 应恰好尝试 3 次"
+    # M-13 语义统一后：max_retries=3 表示重试 3 次、总尝试 4 次（与 openai/anthropic SDK 对齐）
+    assert calls["n"] == 4, "InstanceRetryStop：max_retries=3 应恰好尝试 4 次"
 
 
 # ---- 双层 batch_size 语义 ----
