@@ -46,7 +46,6 @@ dependencies = [
     "minio>=7.2.20",
     "slowapi>=0.1.9",
     "aiofiles>=25.1.0",
-    "aiohttp>=3.13.4",
     "tenacity>=8.2.0",
     "zai-sdk>=0.2.2",
     "docker>=7.0.0",
