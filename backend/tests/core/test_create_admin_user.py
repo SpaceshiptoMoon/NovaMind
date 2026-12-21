@@ -80,7 +80,7 @@ async def test_create_admin_user_when_existing_admin_resets_password_without_rol
             "novamind.features.user.api.startup.UserService", return_value=user_service
         ) as mock_svc_cls,
         patch(
-            "novamind.features.user.api.startup.AuthService.blacklist_all_user_tokens",
+            "novamind.features.user.api.startup.AuthService.revoke_all_user_sessions",
             new_callable=AsyncMock,
         ) as mock_blacklist,
     ):

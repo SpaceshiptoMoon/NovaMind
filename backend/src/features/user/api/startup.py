@@ -49,8 +49,8 @@ async def create_admin_user() -> None:
                         user_update=admin_user_update,
                         allow_super_admin_reset=True,  # YAML 授权通道，不受超管保护拦截
                     )
-                    # 重置密码后撤销所有已有会话
-                    await AuthService.blacklist_all_user_tokens(existing_admin.id)
+                    # 重置密码后走统一会话吊销入口撤销所有已有会话（含 refresh）
+                    await AuthService.revoke_all_user_sessions(existing_admin.id)
                     logger.info("管理员账户密码已重置并清除旧会话", username=admin_config.username)
                     logger.warning("管理员邮箱", email=admin_config.email)
                     logger.warning("请及时修改默认管理员密码！")

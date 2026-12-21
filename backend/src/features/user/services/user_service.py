@@ -517,9 +517,10 @@ class UserService:
                 raise PermissionDeniedError(message="已删除用户不可经更新接口变更状态")
             await self._ensure_status_change_allowed(target, operator_id)
 
-            # 副作用对齐 toggle_user_status：停用拉黑全部 token，启用清黑名单
+            # 副作用对齐 toggle_user_status：停用走统一会话吊销入口（含 refresh），
+            # 启用清黑名单
             if update_data["status"] == UserStatus.INACTIVE:
-                await AuthService.blacklist_all_user_tokens(user_id)
+                await AuthService.revoke_all_user_sessions(user_id)
             elif update_data["status"] == UserStatus.ACTIVE:
                 await AuthService.clear_user_blacklist(user_id)
 
@@ -547,12 +548,12 @@ class UserService:
         return user
 
     async def _apply_password_changed_effects(self, user_id: int) -> None:
-        """密码变更后的联动处理：清除强制改密标记 + 拉黑该用户所有 token。"""
+        """密码变更后的联动处理：清除强制改密标记 + 统一吊销该用户全部会话。"""
         from sqlalchemy import update as sa_update
         async with self.user_repository.db.begin_nested():
             stmt = sa_update(UserModel).where(UserModel.id == user_id).values(must_change_password=False)
             await self.user_repository.db.execute(stmt)
-        await AuthService.blacklist_all_user_tokens(user_id)
+        await AuthService.revoke_all_user_sessions(user_id)
 
     async def _ensure_not_super_admin(self, user: UserModel) -> None:
         """最高管理员保护：不可被其他管理员删除/停用/重置密码/改角色。
@@ -600,7 +601,7 @@ class UserService:
                 status_text = "停用" if new_status == UserStatus.INACTIVE else "激活"
                 # 停用时将用户所有 Token 纳入黑名单，激活时清除黑名单
                 if new_status == UserStatus.INACTIVE:
-                    await AuthService.blacklist_all_user_tokens(user_id)
+                    await AuthService.revoke_all_user_sessions(user_id)
                 else:
                     await AuthService.clear_user_blacklist(user_id)
                 self.logger.info("用户状态切换成功", user_id=user_id, new_status=new_status, status_text=status_text)
@@ -627,7 +628,7 @@ class UserService:
             success = await self.user_repository.soft_delete(user_id)
             if success:
                 # 将用户所有 Token 纳入黑名单，使其立即失效
-                await AuthService.blacklist_all_user_tokens(user_id)
+                await AuthService.revoke_all_user_sessions(user_id)
                 self.logger.info("用户软删除成功", user_id=user_id)
             return success
         except UserError:
@@ -688,7 +689,7 @@ class UserService:
         await self._set_must_change_password(user_id, True)
 
         # 黑名单所有 Token，强制重新登录
-        await AuthService.blacklist_all_user_tokens(user_id)
+        await AuthService.revoke_all_user_sessions(user_id)
 
         self.logger.info("管理员已重置用户密码", user_id=user_id)
         return temp_password, user_id
@@ -747,7 +748,7 @@ class UserService:
 
         # 清除强制改密标记 + 黑名单所有 Token，强制重新登录
         await self._set_must_change_password(user_id, False)
-        await AuthService.blacklist_all_user_tokens(user_id)
+        await AuthService.revoke_all_user_sessions(user_id)
 
         self.logger.info("用户已修改密码", user_id=user_id)
         return True
@@ -785,7 +786,7 @@ class UserService:
         await AuthService.invalidate_reset_token(token)
 
         # 黑名单所有 Token，强制重新登录
-        await AuthService.blacklist_all_user_tokens(user_id)
+        await AuthService.revoke_all_user_sessions(user_id)
 
         self.logger.info("用户通过重置链接修改密码", user_id=user_id)
         return user_id

@@ -13,6 +13,8 @@
 5. 存量无 fam 旧 token 平滑过渡（走现状逻辑不误拒）。
 """
 
+import time
+
 import pytest
 from novamind.features.user.services.auth_service import AuthService
 
@@ -26,6 +28,7 @@ class _FakeFamilyStore:
         self.family_current: dict[str, str] = {}
         self.family_revoked: set[str] = set()
         self.revoked_jtis: set[str] = set()
+        self.user_blacklist: dict[int, int] = {}  # user_id -> iat 墙（N-02 用例写）
 
     async def get_current(self, fam):
         return self.family_current.get(fam)
@@ -47,6 +50,14 @@ class _FakeFamilyStore:
             self.revoked_jtis.add(jti)
 
 
+# 模块导入期捕获原始 classmethod 描述符，供全真实现用例还原（N-02 用例）
+_REAL_REVOKE_TOKEN = AuthService.__dict__["revoke_token"]
+_REAL_ADD_USER_TOKEN = AuthService.__dict__["_add_user_token"]
+import novamind.core.auth.blacklist as _blacklist_mod
+
+_REAL_SET_FAMILY_CURRENT = _blacklist_mod.set_token_family_current_jti
+
+
 def _install(monkeypatch) -> _FakeFamilyStore:
     """把 auth_service 命名空间内的黑名单原语替换为内存假库。"""
     import novamind.core.auth.blacklist as blacklist_mod
@@ -54,10 +65,23 @@ def _install(monkeypatch) -> _FakeFamilyStore:
 
     store = _FakeFamilyStore()
 
+    async def check_blacklists(jti, user_id, token_iat=None):
+        # 家族用例不涉及用户级黑名单（wall 恒空）；token 级语义与 is_token_revoked 等价
+        token_revoked = jti in store.revoked_jtis
+        wall = store.user_blacklist.get(user_id)
+        if wall is None:
+            user_blacklisted = False
+        elif token_iat is None:
+            user_blacklisted = True
+        else:
+            user_blacklisted = token_iat < wall
+        return token_revoked, user_blacklisted
+
     monkeypatch.setattr(auth_mod, "_core_family_current_jti", store.get_current)
     monkeypatch.setattr(auth_mod, "_core_is_family_revoked", store.is_family_revoked)
     monkeypatch.setattr(auth_mod, "_core_mark_family_revoked", store.mark_family_revoked)
     monkeypatch.setattr(auth_mod, "_core_is_token_revoked", store.is_jti_revoked)
+    monkeypatch.setattr(auth_mod, "_core_check_auth_blacklists", check_blacklists)
     # create_refresh_token 函数体内懒 import（调用时读 blacklist 模块属性）
     monkeypatch.setattr(blacklist_mod, "set_token_family_current_jti", store.set_current)
     # revoke_token/_add_user_token 直连 Redis → 打桩为内存记录
@@ -67,6 +91,7 @@ def _install(monkeypatch) -> _FakeFamilyStore:
         return None
 
     monkeypatch.setattr(AuthService, "_add_user_token", _noop_add_user_token)
+    store.user_blacklist = {}
     return store
 
 
@@ -186,3 +211,176 @@ async def test_legacy_token_without_fam_passes_through(monkeypatch):
     _, new_refresh, _ = result
     # 新签发的 token 带新 fam（新 family），不影响旧链语义
     assert _fam_of(new_refresh)
+
+
+# ==================== N-02：刷新路径接入用户级黑名单 ====================
+
+
+class _FakePipeline:
+    """非事务 pipeline 替身：收集命令，execute 时执行（写落库、读出结果）。"""
+
+    def __init__(self, owner: "_FakeRawRedis"):
+        self._owner = owner
+        self._ops: list[tuple] = []
+
+    def setex(self, key, ttl, value):
+        self._ops.append(("setex", key, ttl, value))
+        return self
+
+    def exists(self, key):
+        self._ops.append(("exists", key))
+        return self
+
+    def get(self, key):
+        self._ops.append(("get", key))
+        return self
+
+    async def execute(self):
+        results = []
+        for op in self._ops:
+            if op[0] == "setex":
+                await self._owner.setex(op[1], op[2], op[3])
+                results.append(True)
+            elif op[0] == "exists":
+                results.append(1 if op[1] in self._owner.kv else 0)
+            else:
+                results.append(self._owner.kv.get(op[1]))
+        return results
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _FakeRawRedis:
+    """裸 redis-py（asyncio）假实现：黑名单/会话登记全路径在内存中走真实代码。"""
+
+    def __init__(self):
+        self.kv: dict[str, str] = {}
+        self.ttls: dict[str, int] = {}
+
+    async def setex(self, key, ttl, value):
+        self.kv[key] = value if isinstance(value, str) else str(value)
+        self.ttls[key] = ttl
+
+    async def get(self, key):
+        return self.kv.get(key)
+
+    async def exists(self, key):
+        return 1 if key in self.kv else 0
+
+    async def delete(self, *keys):
+        n = 0
+        for k in keys:
+            if k in self.kv:
+                del self.kv[k]
+                n += 1
+        return n
+
+    async def scan_iter(self, match=None, count=None):
+        import fnmatch
+
+        for k in list(self.kv):
+            if fnmatch.fnmatchcase(k, match):
+                yield k
+
+    def pipeline(self, transaction=False):
+        return _FakePipeline(self)
+
+
+def _install_fake_redis(monkeypatch) -> _FakeRawRedis:
+    """N-02 全真实现模式：黑名单原语从家族打桩还原，Redis 走内存假库。
+
+    在 ``_install`` 之后调用；还原 auth_service 命名空间内的原始 classmethod
+    与 blacklist 模块函数，使刷新/吊销链路运行生产代码路径。
+    """
+    import novamind.core.auth.blacklist as blacklist_mod
+    import novamind.features.user.services.auth_service as auth_mod
+
+    fake = _FakeRawRedis()
+
+    async def _fake_raw_redis():
+        return fake
+
+    monkeypatch.setattr(blacklist_mod, "get_raw_redis", _fake_raw_redis)
+    monkeypatch.setattr(blacklist_mod, "_raw_redis", _fake_raw_redis)
+    monkeypatch.setattr(auth_mod, "_core_family_current_jti", blacklist_mod.get_token_family_current_jti)
+    monkeypatch.setattr(auth_mod, "_core_is_family_revoked", blacklist_mod.is_token_family_revoked)
+    monkeypatch.setattr(auth_mod, "_core_mark_family_revoked", blacklist_mod.mark_token_family_revoked)
+    monkeypatch.setattr(auth_mod, "_core_is_token_revoked", blacklist_mod.is_token_revoked)
+    monkeypatch.setattr(auth_mod, "_core_check_auth_blacklists", blacklist_mod.check_auth_blacklists)
+    monkeypatch.setattr(blacklist_mod, "set_token_family_current_jti", _REAL_SET_FAMILY_CURRENT)
+    monkeypatch.setattr(AuthService, "revoke_token", _REAL_REVOKE_TOKEN)
+    monkeypatch.setattr(AuthService, "_add_user_token", _REAL_ADD_USER_TOKEN)
+    return fake
+
+
+@pytest.mark.asyncio
+async def test_password_change_blacklist_denies_refresh(monkeypatch):
+    """正例：改密拉黑（iat 墙）后，黑名单前签发的 refresh 刷新被拒。"""
+    store = _install(monkeypatch)
+    _install_fake_redis(monkeypatch)
+    _, refresh = await _login_pair()
+
+    # 墙时刻取 iat+3600，规避同秒边界（黑名单必然晚于签发）
+    from unittest.mock import patch
+
+    import novamind.features.user.services.auth_service as auth_mod
+
+    with patch.object(auth_mod.time, "time", return_value=time.time() + 3600):
+        await AuthService.blacklist_all_user_tokens(1)
+
+    result = await AuthService.refresh_access_token(refresh, get_user_func=_active_user)
+    assert result is None, "改密拉黑后旧 refresh 必须被拒（否则可无限续期）"
+
+
+@pytest.mark.asyncio
+async def test_refresh_issued_after_blacklist_passes(monkeypatch):
+    """反例：黑名单墙之后新登录签发的 refresh（iat 晚于墙）刷新不受影响。"""
+    store = _install(monkeypatch)
+    _install_fake_redis(monkeypatch)
+    await AuthService.blacklist_all_user_tokens(1)
+
+    access, refresh = await _login_pair()
+    result = await AuthService.refresh_access_token(refresh, get_user_func=_active_user)
+    assert result is not None, "拉黑后重新登录的 refresh 不应被 iat 墙误拒"
+
+
+@pytest.mark.asyncio
+async def test_revoke_all_user_sessions_revokes_everything(monkeypatch):
+    """统一吊销入口：全部已登记 jti 拉黑、user_tokens 记录删除、iat 墙就位。"""
+    store = _install(monkeypatch)
+    fake = _install_fake_redis(monkeypatch)
+    _, refresh1 = await _login_pair()
+    _, refresh2 = await _login_pair()
+
+    revoked = await AuthService.revoke_all_user_sessions(1)
+
+    assert revoked == 2
+    assert fake.kv.get(f"token_blacklist:{_jti_of(refresh1)}") == "1"
+    assert fake.kv.get(f"token_blacklist:{_jti_of(refresh2)}") == "1"
+    assert not [k for k in fake.kv if k.startswith("user_tokens:1:")], "user_tokens 记录应删除"
+    assert fake.kv.get("user_blacklist:1") is not None, "iat 黑名单墙应就位"
+    assert await AuthService.refresh_access_token(refresh1, get_user_func=_active_user) is None
+    assert await AuthService.refresh_access_token(refresh2, get_user_func=_active_user) is None
+
+
+@pytest.mark.asyncio
+async def test_revoke_all_sessions_redis_failure_not_silent(monkeypatch):
+    """Redis 故障时统一吊销入口必须报错而非假成功（与 logout_all_sessions 语义一致）。"""
+    import novamind.core.auth.blacklist as blacklist_mod
+
+    store = _install(monkeypatch)
+
+    async def _boom():
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(blacklist_mod, "get_raw_redis", _boom)
+    monkeypatch.setattr(blacklist_mod, "_raw_redis", _boom)
+
+    from novamind.features.user.exceptions import AuthenticationError
+
+    with pytest.raises(AuthenticationError):
+        await AuthService.revoke_all_user_sessions(1)

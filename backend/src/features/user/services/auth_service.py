@@ -22,6 +22,9 @@ from novamind.core.auth.blacklist import (
     AuthBlacklistError,
 )
 from novamind.core.auth.blacklist import (
+    check_auth_blacklists as _core_check_auth_blacklists,
+)
+from novamind.core.auth.blacklist import (
     get_token_family_current_jti as _core_family_current_jti,
 )
 from novamind.core.auth.blacklist import (
@@ -288,16 +291,34 @@ class AuthService:
             cls._logger.warning("Token 类型错误，需要 refresh token")
             return None
 
-        # 检查是否在黑名单中 + token family 复用检测
+        # 检查是否在黑名单中 + token family 复用检测 + 用户级黑名单（N-02）
         jti = payload.get("jti")
         fam = payload.get("fam")  # 存量 token 无 fam 时走现状逻辑（平滑过渡）
-        if jti and await cls.is_token_revoked(jti):
-            # 已轮换掉的 token 再次出现 = 被盗或重放 → 连坐撤销整条轮换链
-            # （只拒本次请求挡不住盗贼手里更新的那枚 token）
-            if fam:
-                await cls._revoke_token_family(fam, reason="rotated-jti-reuse")
-            cls._logger.warning("Refresh token 已被撤销")
-            return None
+        user_id = payload.get("user_id")
+        iat = payload.get("iat")
+        if jti:
+            # 改密/停用拉黑后，签发早于黑名单时刻的 refresh 一并失效（N-02）。
+            # 存量无 iat 的 token：黑名单键存在即拒（失败方向安全）；黑名单设置后
+            # 重新登录签发的新 refresh（iat 晚于墙）不受影响
+            try:
+                token_revoked, user_blacklisted = await _core_check_auth_blacklists(
+                    jti, user_id, token_iat=iat
+                )
+            except AuthBlacklistError as e:
+                # 复核修正：保持既有 Redis 故障语义（401）——裸 AuthBlacklistError
+                # 直抛会落 500，违反 BaseAPIError 异常链硬规则
+                cls._logger.error("刷新路径检查 Token 黑名单失败", user_id=user_id, error=str(e))
+                raise TokenInvalidError(f"检查 Token 黑名单失败: {str(e)}") from e
+            if user_blacklisted:
+                cls._logger.warning("用户级黑名单命中，refresh 拒绝", user_id=user_id)
+                return None
+            if token_revoked:
+                # 已轮换掉的 token 再次出现 = 被盗或重放 → 连坐撤销整条轮换链
+                # （只拒本次请求挡不住盗贼手里更新的那枚 token）
+                if fam:
+                    await cls._revoke_token_family(fam, reason="rotated-jti-reuse")
+                cls._logger.warning("Refresh token 已被撤销")
+                return None
         if fam:
             if await _core_is_family_revoked(fam):
                 await cls._revoke_token_family(fam, reason="family-revoked")  # 幂等
@@ -311,7 +332,6 @@ class AuthService:
                 return None
 
         # 获取用户信息
-        user_id = payload.get("user_id")
         username = payload.get("sub")
 
         # 初始化用户信息（默认值）
@@ -565,6 +585,25 @@ class AuthService:
         except Exception as e:
             cls._logger.error("撤销用户所有会话失败", user_id=user_id, error=str(e))
             raise AuthenticationError(f"撤销用户所有会话失败: {str(e)}")
+
+    @classmethod
+    async def revoke_all_user_sessions(cls, user_id: int) -> int:
+        """会话吊销统一入口：撤全部已登记 refresh jti + 用户级 iat 黑名单墙。
+
+        改密/管理员重置/忘记密码重置/停用/软删除/强制下线等安全状态变更统一走
+        本方法，使「该用户全部凭证失效」不再只覆盖 access 侧：refresh 侧逐 jti
+        撤销（连已登记的轮换 token 一并杀掉），iat 时间戳墙兜底未登记的存量
+        token。返回值语义同 logout_all_sessions（撤销的已登记 token 数）。
+
+        Args:
+            user_id: 用户 ID
+
+        Returns:
+            int: 撤销的已登记 refresh token 数量
+        """
+        revoked_count = await cls.logout_all_sessions(user_id)
+        await cls.blacklist_all_user_tokens(user_id)
+        return revoked_count
 
     @classmethod
     async def _add_user_token(cls, user_id: int, jti: str, ttl: int) -> None:

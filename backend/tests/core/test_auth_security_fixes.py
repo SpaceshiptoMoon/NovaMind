@@ -128,7 +128,7 @@ async def test_change_password_writes_hash_directly(tmp_db, monkeypatch):
     async def _noop(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(AuthService, "blacklist_all_user_tokens", _noop)
+    monkeypatch.setattr(AuthService, "revoke_all_user_sessions", _noop)
 
     svc = UserService(UserRepository(tmp_db))
     assert await svc.change_password(user.id, "Old@1234", "New@12345") is True
@@ -164,7 +164,7 @@ async def test_admin_reset_password_roundtrip(tmp_db, monkeypatch):
     async def _noop(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(AuthService, "blacklist_all_user_tokens", _noop)
+    monkeypatch.setattr(AuthService, "revoke_all_user_sessions", _noop)
 
     svc = UserService(UserRepository(tmp_db))
     temp_password, uid = await svc.admin_reset_password(user.id)
