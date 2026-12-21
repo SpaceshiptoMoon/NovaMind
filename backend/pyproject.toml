@@ -9,7 +9,7 @@ dependencies = [
     "aiomysql>=0.3.2",
     "argon2-cffi>=25.1.0",
     "bs4>=0.0.2",
-    "fastapi>=0.128.0",
+    "fastapi>=0.168.0",
     # openai 3.x：传输层切换 httpx2（独立包，与直接依赖 httpx 共存）。
     # 3.31 实测兼容现有用法：chat.completions/embeddings 接口面、异常类型、
     # http_client 传旧 httpx.AsyncClient 均适配（Mem0 PoC 2026-10-16 验证）。
@@ -79,7 +79,9 @@ dependencies = [
     # opencv 传递带入，显式声明防漂移。避开 2.4.0（上游因向后兼容 bug 已 yank）。
     "numpy>=1.26.0,!=2.4.0",
     # 异常处理器/中间件直接消费 Starlette 类型与异常（fastapi 传递依赖防漂移）。
-    "starlette>=0.40.0",
+    # 1.6+ 为公告修复带：fastapi 0.168 起要求 starlette>=1.6.0 无上界，
+    # request.form() 对 urlencoded 的 max_fields 生效、`;` 分隔符扫描线性化。
+    "starlette>=1.6.0",
     # 通知邮件通道（email_service 懒 import）：SMTP 配置后运行时才加载，
     # 缺失则配置了也发不出，core 声明保证开箱可用。
     "aiosmtplib>=3.0.0",
