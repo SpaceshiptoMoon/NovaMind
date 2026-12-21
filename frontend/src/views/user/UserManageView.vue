@@ -388,6 +388,7 @@ import { useUserStore } from '@/stores/user'
 import { usePermissionStore } from '@/stores/permission'
 import type { User, Role } from '@/api/types'
 import type { FormInstance, FormRules } from 'element-plus'
+import { newPasswordRule } from '@/utils/passwordPolicy'
 
 const userStore = useUserStore()
 const permStore = usePermissionStore()
@@ -616,16 +617,10 @@ const resetPwdData = reactive({
   confirmPassword: '',
 })
 
-const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?":{}|<>]).{8,30}$/
-
 const resetPwdRules: FormRules = {
   newPassword: [
     { required: true, message: '请输入新密码', trigger: 'blur' },
-    {
-      pattern: passwordRegex,
-      message: '密码需8-30字符，含大小写字母、数字和特殊字符',
-      trigger: 'blur',
-    },
+    newPasswordRule(),
   ],
   confirmPassword: [
     { required: true, message: '请确认密码', trigger: 'blur' },
@@ -719,11 +714,7 @@ const formRules: FormRules = {
   phone: [{ pattern: /^1[3-9]\d{9}$/, message: '请输入有效的手机号', trigger: 'blur' }],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
-    {
-      pattern: passwordRegex,
-      message: '密码需8-30字符，含大小写字母、数字和特殊字符',
-      trigger: 'blur',
-    },
+    newPasswordRule(),
   ],
 }
 

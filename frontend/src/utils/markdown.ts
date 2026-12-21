@@ -33,8 +33,9 @@ document.addEventListener('click', (e) => {
  *
  * 安全契约：marked 原样透传内嵌 HTML，不消毒（marked 官方立场）；渲染内容可能
  * 含外部不可信来源（research 报告聚合互联网全文、知识库文档），出口统一过
- * DOMPurify 消毒。cite/KaTeX 占位符在消毒之后回填（自产可信 HTML，且占位符
- * 纯 ASCII 本就不会被 marked 改写）。
+ * DOMPurify 消毒。cite/KaTeX 占位符在消毒之后回填——store 只装 KaTeX 渲染成功的
+ * 自产可信 HTML（失败原文交回 marked 走消毒通道，绝不进 store），且占位符
+ * 纯 ASCII 本就不会被 marked 改写。
  */
 
 let codeBlockId = 0
@@ -70,12 +71,16 @@ const CODE_TOKEN_END = '_@@'
 const MATH_TOKEN_START = '@@MATH_'
 const MATH_TOKEN_END = '_@@'
 
-/** KaTeX 渲染；解析失败回退原文（throwOnError: false 也会有红色报错块，这里宁可原文展示） */
-function renderMath(latex: string, display: boolean): string {
+/**
+ * KaTeX 渲染；失败返回 null（throwOnError: false 也会有红色报错块，宁可原文展示）。
+ * null 是关键信号：失败原文绝不能进 store——回填发生在 DOMPurify 消毒之后，
+ * 不可信原文一旦进 store 即绕过消毒（存储型 XSS）。
+ */
+function renderMath(latex: string, display: boolean): string | null {
   try {
     return katex.renderToString(latex, { displayMode: display, throwOnError: true })
   } catch {
-    return null as unknown as string
+    return null
   }
 }
 
@@ -89,23 +94,28 @@ function renderMath(latex: string, display: boolean): string {
  */
 function extractMath(text: string): { text: string; store: string[] } {
   const store: string[] = []
-  const put = (latex: string, display: boolean) => {
+  const put = (latex: string, display: boolean): string | null => {
     const rendered = renderMath(latex, display)
-    // 渲染失败保留原文交 marked 正常处理（$ 显示为普通字符）
-    store.push(rendered ?? `$${display ? '$' : ''}${latex}$${display ? '$' : ''}`)
+    // 失败原文绝不进 store（回填发生在消毒之后）；交回 marked 正常处理，
+    // 经 DOMPurify 消毒后才进页面——结构性消除"消毒后注入不可信内容"通道
+    if (rendered === null) return null
+    store.push(rendered)
     return `${MATH_TOKEN_START}${store.length - 1}${MATH_TOKEN_END}`
   }
 
   const out = text
-    // 块级 $$...$$（可跨行）
+    // 块级 $$...$$（可跨行）；渲染失败保留原匹配文本（?? _m），交回 marked 处理
     .replace(/\$\$([\s\S]+?)\$\$/g, (_m, latex: string) =>
-      latex.trim() ? put(latex, true) : _m,
+      latex.trim() ? (put(latex, true) ?? _m) : _m,
     )
     // 行内 $...$（不跨行）。lead 只排除 $ 本身（空格、行首均可作前导——
-    // "$ 5" 类货币靠 content 首字符非空白排除，而非靠 lead 排除空白）
+    // "$ 5" 类货币靠 content 首字符非空白排除，而非靠 lead 排除空白）。
+    // 失败不能简写为 put(...) ?? m——会把 lead 捕获组吞掉（"有$x$公式"变"公式"）；
+    // lead 是 m 的前缀，失败返回 m 原文完整保留
     .replace(/(^|[^$])\$([^\s$][^$\n]*?)\$(?!\d)/g, (m, lead: string, latex: string) => {
       if (!latex.trim()) return m
-      return lead + put(latex, false)
+      const token = put(latex, false)
+      return token === null ? m : lead + token
     })
 
   return { text: out, store }
@@ -128,7 +138,7 @@ export function renderMarkdown(text: string): string {
   const stash = (m: string) => `${CODE_TOKEN_START}${codeStore.push(m) - 1}${CODE_TOKEN_END}`
   const protectedText = text.replace(/```[\s\S]*?```/g, stash).replace(/`[^`\n]+`/g, stash)
 
-  // 2. 数学公式 → KaTeX HTML 占位符（$$...$$ 块级 + $...$ 行内；失败回退原文）
+  // 2. 数学公式 → KaTeX HTML 占位符（$$...$$ 块级 + $...$ 行内；失败原文留原地交 marked 处理）
   const { text: mathExtracted, store: mathStore } = extractMath(protectedText)
 
   // 3. 引用角标 → 占位符（排除 [n](url) 链接形式）
@@ -151,7 +161,8 @@ export function renderMarkdown(text: string): string {
     (_m, n) => `<sup class="cite-marker" data-cite="${n}">[${n}]</sup>`,
   )
 
-  // 7. 数学占位符 → KaTeX HTML（@ 字符不被 marked 转义，占位符安全穿过解析）
+  // 7. 数学占位符 → KaTeX HTML（@ 字符不被 marked 转义，占位符安全穿过解析；
+  //    store 内容恒为 KaTeX 自产可信 HTML——失败公式从不入 store，不存在消毒后回填原文）
   return withCites.replace(/@@MATH_(\d+)_@@/g, (_m, i) => mathStore[Number(i)] ?? '')
 }
 

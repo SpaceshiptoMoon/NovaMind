@@ -133,6 +133,7 @@ import { ElMessage } from 'element-plus'
 import { Edit, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { userApi } from '@/api/user'
+import { newPasswordRule } from '@/utils/passwordPolicy'
 import type { FormInstance, FormRules } from 'element-plus'
 
 const userStore = useUserStore()
@@ -245,8 +246,6 @@ const passwordForm = reactive({
   confirm_password: '',
 })
 
-const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*(),.?":{}|<>]).{8,30}$/
-
 const validateNewPassword = (_rule: unknown, value: string, callback: (error?: Error) => void) => {
   if (value && value === passwordForm.old_password) {
     callback(new Error('新密码不能与当前密码相同'))
@@ -271,11 +270,7 @@ const passwordRules: FormRules = {
   old_password: [{ required: true, message: '请输入当前密码', trigger: 'blur' }],
   new_password: [
     { required: true, message: '请输入新密码', trigger: 'blur' },
-    {
-      pattern: passwordRegex,
-      message: '密码需8-30字符，含大小写字母、数字和特殊字符',
-      trigger: 'blur',
-    },
+    newPasswordRule(),
     { validator: validateNewPassword, trigger: 'blur' },
   ],
   confirm_password: [
