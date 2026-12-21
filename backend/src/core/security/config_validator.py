@@ -135,7 +135,18 @@ class SecurityConfigValidator:
 
     def _check_admin_password(self, config) -> None:
         """检查管理员密码安全性"""
-        password = config.admin.password
+        # YAML ${ADMIN_PASSWORD} 在 env 缺失时可解析为 None，与 dataclass 默认 ""
+        # 归一后再做字符串检查；空值与 JWT 分支对称落 CRITICAL 并短路
+        password = config.admin.password or ""
+        if not password:
+            self.issues.append(SecurityIssue(
+                level="CRITICAL",
+                category="PASSWORD",
+                message="管理员密码未配置",
+                recommendation="请设置环境变量 ADMIN_PASSWORD 或在配置文件中配置 admin.password",
+                field_path="admin.password",
+            ))
+            return
 
         # 检查是否为不安全的默认密码
         for insecure_pwd in self.INSECURE_PASSWORDS:
