@@ -41,6 +41,10 @@ class FakeEs:
         self.doc_total = doc_total
         self.chunk_exists_flag = chunk_exists
 
+    async def count_document_chunks(self, space_id, doc_id):
+        """数字来源探测走 count 探针（N-13 三态归因后的探针形态）。"""
+        return self.doc_total
+
     async def get_document_chunks(self, space_id, doc_id):
         return {"total": self.doc_total}
 

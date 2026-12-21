@@ -71,3 +71,41 @@ def test_existing_model_provider_error_passthrough():
     original = ModelProviderError("原始错误", status_code=400, model="m1")
     exc = translate_provider_error(original)
     assert exc is original
+
+
+# ==== L-10：额度判据收紧——名词×状态词共现，单名词/权限/回显不再误判 ====
+
+
+@pytest.mark.parametrize(
+    "status_code, body",
+    [
+        # 权限类 403：状态词 insufficient 无计费名词共现，不再命中
+        (403, "insufficient permissions to access this model"),
+        # 瞬时 400：balance 是孤立名词（校验格式类报错），无状态动词
+        (400, "invalid balance format in request payload"),
+        # 回显提示词误中：用户 prompt 里提到 quota/balance 被原样回显在
+        # 参数错误里，无状态动词共现——不再误判"请充值"
+        (400, "Invalid parameter. Prompt echo: how much quota and balance do I have?"),
+    ],
+)
+def test_quota_lookalikes_not_classified_after_tightening(status_code: int, body: str):
+    """反例组：权限/瞬时/回显三例判 ModelProviderError 而非 ModelQuotaError。"""
+    exc = translate_provider_error(_FakeSDKError(status_code, body), model="m1")
+    assert not isinstance(exc, ModelQuotaError)
+    assert type(exc) is ModelProviderError
+    assert exc.status_code == status_code
+
+
+@pytest.mark.parametrize(
+    "status_code, body",
+    [
+        # 名词×状态词共现仍为真（英文）
+        (400, "your credit has been depleted, please recharge"),
+        # 名词×状态词共现仍为真（中文）
+        (400, "配额已超限"),
+    ],
+)
+def test_noun_state_cooccurrence_still_classified(status_code: int, body: str):
+    """正例组：共现判据对新增厂商措辞不漏判（紧收不误杀）。"""
+    exc = translate_provider_error(_FakeSDKError(status_code, body), model="m1")
+    assert isinstance(exc, ModelQuotaError)

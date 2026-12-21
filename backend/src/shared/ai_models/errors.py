@@ -16,7 +16,10 @@ class ModelProviderError(Exception):
     """模型服务商返回错误的统一异常。
 
     Attributes:
-        message: 面向用户的中文说明（含厂商原文摘要）。
+        message: 面向用户的中文说明（含厂商原文摘要，供连接测试/任务失败
+            详情等内部消费方定位）。
+        human_message: 面向外部调用方的裁剪文案（不含上游端点/trace_id 等
+            内部细节）；直构实例未提供时回退 message。
         status_code: 服务商 HTTP 状态码；无法判定时为 None。
         model: 关联的模型名，可为 None。
     """
@@ -26,6 +29,7 @@ class ModelProviderError(Exception):
         message: str,
         status_code: int | None = None,
         model: str | None = None,
+        human_message: str | None = None,
     ):
         """初始化统一异常。
 
@@ -33,9 +37,12 @@ class ModelProviderError(Exception):
             message: 面向用户的中文说明。
             status_code: 服务商 HTTP 状态码。
             model: 关联的模型名。
+            human_message: 对外裁剪文案；None 时回退 message（审计 L-08：
+                上游错误原文只进日志与内部消费方，不出对外网关）。
         """
         super().__init__(message)
         self.message = message
+        self.human_message = message if human_message is None else human_message
         self.status_code = status_code
         self.model = model
 
@@ -116,27 +123,38 @@ _STATUS_MESSAGES: dict[int, str] = {
     429: "触发服务商限流，请稍后重试或降低调用频率",
 }
 
-# 额度类错误的通用词面（小写）：覆盖 quota/arrearage/insufficient/balance/credit
-# 等主流服务商计费错误的英文措辞与中文欠费类措辞。判据从第一性原理出发
-# （计费语义词 + 4xx），具体厂商样例（DashScope Arrearage/AllocationQuota.
-# FreeTierOnly）仅作测试验证，不作判据来源。
-_QUOTA_TEXT_PATTERNS = (
-    "quota",
-    "arrearage",
+# 额度类错误判定（审计 L-10 收紧）：单子串命中误判代价高（下游绑定
+# "永久错误"首败终判，用户被告知"请充值"）——判据从第一性原理出发：
+# 强复合词直判（欠费/免费额度类无歧义词面），或计费名词 × 状态动词共现
+# （quota/balance/credit 与 insufficient/exhausted 等同时出现才构成计费
+# 语境）。厂商样例（DashScope Arrearage/AllocationQuota.FreeTierOnly）仅作
+# 测试验证，不作判据来源。保守方向安全：真额度错误漏判归为普通
+# ModelProviderError 可重试，远好于反向把权限/参数错误误判成终判。
+_QUOTA_STRONG_PATTERNS = ("arrearage", "欠费", "余额不足", "免费额度")
+_QUOTA_BILLING_NOUNS = ("quota", "balance", "credit", "额度", "余额", "配额")
+_QUOTA_BILLING_STATES = (
     "insufficient",
-    "balance",
-    "credit",
-    "欠费",
-    "余额不足",
-    "免费额度",
+    "exhausted",
+    "exceeded",
+    "depleted",
+    "used up",
+    "run out",
+    "top up",
+    "recharge",
+    "free tier",
+    "不足",
+    "耗尽",
+    "超限",
+    "用尽",
+    "充值",
 )
 
 
 def _is_quota_error(status_code: int | None, raw_detail: str) -> bool:
-    """判定是否为额度类错误：4xx（除 404）+ 错误文本命中计费语义词面。
+    """判定是否为额度类错误：4xx（除 404）+ 强复合词或名词×状态词共现。
 
     404 排除：「不存在」语义下 balance/credit 等词面（如 "check balance of
-    model name"）无计费含义，不应归类额度错误。
+    model name"）无计费含义，不应归类额度错误。429 由上游分支先行处理。
 
     Args:
         status_code: 服务商 HTTP 状态码。
@@ -148,7 +166,11 @@ def _is_quota_error(status_code: int | None, raw_detail: str) -> bool:
     if status_code is None or not (400 <= status_code < 500) or status_code == 404:
         return False
     lowered = raw_detail.lower()
-    return any(p in lowered for p in _QUOTA_TEXT_PATTERNS)
+    if any(p in lowered for p in _QUOTA_STRONG_PATTERNS):
+        return True
+    has_noun = any(p in lowered for p in _QUOTA_BILLING_NOUNS)
+    has_state = any(p in lowered for p in _QUOTA_BILLING_STATES)
+    return has_noun and has_state
 
 
 def translate_provider_error(exc: BaseException, model: str | None = None) -> ModelProviderError:
@@ -183,11 +205,17 @@ def translate_provider_error(exc: BaseException, model: str | None = None) -> Mo
     message = f"{human}。服务商返回：{raw_detail}" if raw_detail else human
 
     if status_code == 429:
-        return ModelRateLimitError(message, status_code=429, model=model)
+        # 子类构造器不带 human_message 形参——构造后补属性（L-08 复核修正）：
+        # 对外只给固定中文文案，原文（可能含端点/trace_id）留在 message 与日志
+        err = ModelRateLimitError(message, status_code=429, model=model)
+        err.human_message = _STATUS_MESSAGES[429]
+        return err
     if _is_quota_error(status_code, raw_detail):
         # 额度类错误给短文案 + 行动指引，不再拼「请求参数」类误导前缀
         quota_message = "模型额度不可用（欠费或免费额度耗尽），请充值或在服务商控制台调整"
         if raw_detail:
             quota_message += f"。服务商返回：{raw_detail}"
-        return ModelQuotaError(quota_message, status_code=status_code, model=model)
-    return ModelProviderError(message, status_code=status_code, model=model)
+        err = ModelQuotaError(quota_message, status_code=status_code, model=model)
+        err.human_message = "模型额度不可用（欠费或免费额度耗尽），请充值或在服务商控制台调整"
+        return err
+    return ModelProviderError(message, status_code=status_code, model=model, human_message=human)
