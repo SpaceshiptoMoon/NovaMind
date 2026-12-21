@@ -25,6 +25,9 @@ from novamind.features.user.services.auth_service import AuthService
 from novamind.setting.yaml_config import get_config
 from sqlalchemy import update
 
+# 模块级日志（静态方法用；实例方法走 self.logger，同一底层 logger）
+logger = get_logger(__name__)
+
 
 class UserService:
     """
@@ -168,8 +171,10 @@ class UserService:
     async def request_password_reset(email: str) -> None:
         """忘记密码流程：生成重置 token → 发邮件 → 站内审计通知。
 
-        无论邮箱是否存在均静默成功（防邮箱枚举）；邮件/通知失败不暴露给用户。
-        独立短会话执行（路由无 db 依赖，本方法自开 session）。
+        无论邮箱是否存在均静默成功（防邮箱枚举）；邮件/通知/内部异常不暴露给
+        用户但必须留痕（warning 日志，N-12——"不向用户暴露"不等于"不记录"）。
+        注意：全部日志不带 email，避免加重枚举侧信息。独立短会话执行（路由无
+        db 依赖，本方法自开 session）。
         """
         from novamind.core.database.database import get_db_session
 
@@ -182,14 +187,16 @@ class UserService:
 
                 token = await AuthService.generate_reset_token(user.id)
 
-                # 发送重置邮件（失败不影响响应）
+                # 发送重置邮件（失败不影响响应，对用户静默；日志不含 email）
                 try:
                     from novamind.features.notification.services.email_service import EmailService
 
                     reset_link = f"/reset-password?token={token}"
                     await EmailService.send_reset_email(email, reset_link, user.username)
-                except Exception:
-                    pass  # 邮件发送失败不暴露给用户
+                except Exception as e:
+                    logger.warning(
+                        "忘记密码邮件发送失败（对用户静默，防枚举）", user_id=user.id, error=str(e)
+                    )
 
                 # 站内通知记录（用户此刻未登录无 WS 连接，纯审计记录）
                 try:
@@ -206,10 +213,16 @@ class UserService:
                             "若非本人操作请忽略本通知。"
                         ),
                     )
-                except Exception:
-                    pass  # 通知失败不暴露给用户
-        except Exception:
-            pass  # 任何异常都不暴露给用户（防枚举）
+                except Exception as e:
+                    logger.warning(
+                        "忘记密码站内通知记录失败（对用户静默，防枚举）",
+                        user_id=user.id,
+                        error=str(e),
+                    )
+        except Exception as e:
+            # 含 DB 故障在内的任何异常都不改变对外成功语义（防枚举），但必须留痕；
+            # 日志不带 email，防加重枚举侧信息
+            logger.warning("忘记密码流程内部失败（对用户静默，防枚举）", error=str(e))
 
     async def register_and_login(
         self,

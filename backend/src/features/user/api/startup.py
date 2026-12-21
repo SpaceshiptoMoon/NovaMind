@@ -13,6 +13,21 @@ from novamind.setting.yaml_config import get_config
 logger = get_logger(__name__)
 
 
+def _is_missing_column_error(exc: Exception) -> bool:
+    """判断异常是否为「列不存在」（幂等 DDL 探测的预期分支，按方言消息识别）。
+
+    列不存在时各方言报错：SQLite ``no such column``、MySQL ``Unknown column``
+    (1054)、PostgreSQL ``does not exist`` (42703)。其余异常（连接故障等）返回
+    False，由调用方补 warning 留痕——既有「不阻断启动、幂等重试」设计保留。
+    """
+    msg = str(exc).lower()
+    return (
+        "no such column" in msg
+        or "unknown column" in msg
+        or "does not exist" in msg and "column" in msg
+    )
+
+
 async def create_admin_user() -> None:
     """在应用启动时创建默认管理员账户"""
     # 从 YAML 配置读取管理员信息
@@ -198,7 +213,14 @@ async def _migrate_is_admin_to_role(db) -> None:
     try:
         await db.execute(text("SELECT is_admin FROM users LIMIT 1"))
         has_col = True
-    except Exception:
+    except Exception as e:
+        # 列不存在是幂等探测的预期分支（新库/已迁移），静默跳过；其余异常按
+        # 既有设计不阻断启动，但必须留痕——下次启动幂等重试（N-12）
+        if not _is_missing_column_error(e):
+            logger.warning(
+                "is_admin 列存在性探测失败（按列缺失跳过迁移，不阻断启动，下次启动重试）",
+                error=str(e),
+            )
         has_col = False
 
     if not has_col:
@@ -228,8 +250,15 @@ async def _drop_legacy_is_admin_column(db) -> None:
 
     try:
         await db.execute(text("SELECT is_admin FROM users LIMIT 1"))
-    except Exception:
-        return  # 列已不存在
+    except Exception as e:
+        # 列不存在是幂等探测的预期分支（新库/已迁移），静默跳过；其余异常按
+        # 既有设计不阻断启动，但必须留痕——下次启动幂等重试（N-12）
+        if not _is_missing_column_error(e):
+            logger.warning(
+                "users.is_admin 列存在性探测失败（按列缺失跳过删除，不阻断启动，下次启动重试）",
+                error=str(e),
+            )
+        return  # 列已不存在（或探测失败按缺失语义跳过）
 
     try:
         await db.execute(text("ALTER TABLE users DROP COLUMN is_admin"))
