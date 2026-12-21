@@ -98,6 +98,39 @@ def _tool_calls_to_openai(tool_calls: list) -> list[dict]:
     ]
 
 
+def _tool_event_to_delta(event) -> dict | None:
+    """内部 ToolStreamEvent → OpenAI delta 增量（模块级映射，S-02 压平）。
+
+    无帧语义的事件返回 None——tool_call_end（全量帧，OpenAI 流式惯例由
+    start+args 增量表达）、done（状态机职责）、空文本增量（静默省略）。
+    """
+    etype = event.type
+    if etype == "content":
+        return {"content": event.content} if event.content else None
+    if etype == "reasoning":
+        return {"reasoning_content": event.content} if event.content else None
+    if etype == "tool_call_start":
+        return {"tool_calls": [{
+            "index": 0, "id": event.tool_call_id, "type": "function",
+            "function": {"name": event.tool_name, "arguments": ""},
+        }]}
+    if etype == "tool_call_args":
+        return {"tool_calls": [{
+            "index": 0, "id": event.tool_call_id, "type": "function",
+            "function": {"arguments": event.tool_arguments_delta},
+        }]}
+    return None
+
+
+def _text_chunk_to_delta(chunk) -> dict | None:
+    """内部 StreamChunk → OpenAI delta 增量；finish 帧走状态机不产增量帧。"""
+    if chunk.type == "reasoning" and chunk.text:
+        return {"reasoning_content": chunk.text}
+    if chunk.type == "content" and chunk.text:
+        return {"content": chunk.text}
+    return None
+
+
 class GatewayRequestError(Exception):
     """网关请求级错误（客户端问题：模型不存在/能力不满足/参数不合法）。
 
@@ -355,11 +388,11 @@ class OpenAiGatewayService:
             chunk["usage"] = usage
         return chunk
 
-    async def stream_chat_completion(self, ctx: dict):
-        """SSE 事件流：内部 ToolStreamEvent/StreamChunk → OpenAI chunk 帧 + [DONE]。
+    async def _iter_chat_frames(self, ctx: dict):
+        """正常路径全帧产出：role 首帧 → 正文增量帧 → finish+usage 末帧 → [DONE]。
 
-        流中异常转 data: {"error": ...}（OpenAI 流式错误惯例）——200 已定格，
-        不再抛 HTTP。reasoning 映射 delta.reasoning_content（DeepSeek/Qwen 惯例）。
+        done/finish 语义收敛进 state 状态机（S-02 压平）；流中异常向上抛出，
+        由 stream_chat_completion 统一转错误帧——本方法只负责正常帧序。
         """
         client = ctx["client"]
         model = ctx["model"]
@@ -371,57 +404,55 @@ class OpenAiGatewayService:
             "top_p": ctx["top_p"],
             "enable_thinking": ctx["enable_thinking"],
         }
+        state = {"finish_reason": "stop", "usage": {}, "emitted_tool_calls": False}
+        yield self._sse(self._chunk(model, {"role": "assistant", "content": ""}, chunk_id=stream_id))
+        if ctx["tools"]:
+            async for event in client.generate_with_tools_stream(
+                ctx["messages"], tools=ctx["tools"],
+                tool_choice=ctx["tool_choice"], **call_kwargs,
+            ):
+                if event.type == "done":
+                    state["finish_reason"] = event.finish_reason or "stop"
+                    if event.usage:
+                        state["usage"] = _normalize_usage(event.usage)
+                    continue
+                if event.type == "tool_call_start":
+                    state["emitted_tool_calls"] = True
+                delta = _tool_event_to_delta(event)
+                if delta is not None:
+                    yield self._sse(self._chunk(model, delta, chunk_id=stream_id))
+            # OpenAI 语义：流末帧 finish_reason=tool_calls 表示"执行工具后
+            # 回传结果"。部分上游（DashScope 兼容层）在工具场景也回 stop，
+            # agent 框架据 finish_reason 判断是否执行工具——产出过 tool_call
+            # 增量即归一化为 tool_calls；上游显式给出其他值（如 length 截断）
+            # 则尊重上游。
+            if state["emitted_tool_calls"] and state["finish_reason"] == "stop":
+                state["finish_reason"] = "tool_calls"
+        else:
+            async for chunk in client.generate_text_stream_structured(
+                ctx["messages"], **call_kwargs
+            ):
+                if chunk.type == "finish" and chunk.finish_reason:
+                    # 上游显式 finish_reason（如 Anthropic length 截断）优先于 stop 兜底
+                    state["finish_reason"] = chunk.finish_reason
+                    continue
+                delta = _text_chunk_to_delta(chunk)
+                if delta is not None:
+                    yield self._sse(self._chunk(model, delta, chunk_id=stream_id))
+        yield self._sse(self._chunk(model, {}, finish_reason=state["finish_reason"], usage=state["usage"], chunk_id=stream_id))
+        yield "data: [DONE]\n\n"
+
+    async def stream_chat_completion(self, ctx: dict):
+        """SSE 事件流：内部 ToolStreamEvent/StreamChunk → OpenAI chunk 帧 + [DONE]。
+
+        流中异常转 data: {"error": ...}（OpenAI 流式错误惯例）——200 已定格，
+        不再抛 HTTP。reasoning 映射 delta.reasoning_content（DeepSeek/Qwen 惯例）。
+        正常帧序收敛进 _iter_chat_frames（S-02 压平：本方法只剩帧泵与错误帧）。
+        """
+        model = ctx["model"]
         try:
-            yield self._sse(self._chunk(model, {"role": "assistant", "content": ""}, chunk_id=stream_id))
-            finish_reason = "stop"
-            final_usage: dict = {}
-            emitted_tool_calls = False
-            if ctx["tools"]:
-                async for event in client.generate_with_tools_stream(
-                    ctx["messages"], tools=ctx["tools"],
-                    tool_choice=ctx["tool_choice"], **call_kwargs,
-                ):
-                    if event.type == "content":
-                        if event.content:
-                            yield self._sse(self._chunk(model, {"content": event.content}, chunk_id=stream_id))
-                    elif event.type == "reasoning":
-                        if event.content:
-                            yield self._sse(
-                                self._chunk(model, {"reasoning_content": event.content}, chunk_id=stream_id)
-                            )
-                    elif event.type == "tool_call_start":
-                        emitted_tool_calls = True
-                        yield self._sse(self._chunk(model, {"tool_calls": [{
-                            "index": 0, "id": event.tool_call_id, "type": "function",
-                            "function": {"name": event.tool_name, "arguments": ""},
-                        }]}, chunk_id=stream_id))
-                    elif event.type == "tool_call_args":
-                        yield self._sse(self._chunk(model, {"tool_calls": [{
-                            "index": 0, "id": event.tool_call_id, "type": "function",
-                            "function": {"arguments": event.tool_arguments_delta},
-                        }]}, chunk_id=stream_id))
-                    elif event.type == "done":
-                        finish_reason = event.finish_reason or "stop"
-                        if event.usage:
-                            final_usage = _normalize_usage(event.usage)
-                # OpenAI 语义：流末帧 finish_reason=tool_calls 表示"执行工具后
-                # 回传结果"。部分上游（DashScope 兼容层）在工具场景也回 stop，
-                # agent 框架据 finish_reason 判断是否执行工具——产出过 tool_call
-                # 增量即归一化为 tool_calls；上游显式给出其他值（如 length 截断）
-                # 则尊重上游。
-                if emitted_tool_calls and finish_reason == "stop":
-                    finish_reason = "tool_calls"
-            else:
-                async for chunk in client.generate_text_stream_structured(
-                    ctx["messages"], **call_kwargs
-                ):
-                    if chunk.type == "reasoning" and chunk.text:
-                        yield self._sse(self._chunk(model, {"reasoning_content": chunk.text}, chunk_id=stream_id))
-                    elif chunk.type == "content" and chunk.text:
-                        yield self._sse(self._chunk(model, {"content": chunk.text}, chunk_id=stream_id))
-                    elif chunk.type == "finish" and chunk.finish_reason:
-                        # 上游显式 finish_reason（如 Anthropic length 截断）优先于 stop 兜底
-                        finish_reason = chunk.finish_reason
+            async for frame in self._iter_chat_frames(ctx):
+                yield frame
         except ModelProviderError as e:
             # 对外信封只带 human_message（L-08）；上游原文（含端点/trace_id
             # 等内部细节）进日志供排障，不直出外部调用方
@@ -431,7 +462,6 @@ class OpenAiGatewayService:
             _, body = provider_error_to_openai(e)
             yield self._sse(body)
             yield "data: [DONE]\n\n"
-            return
         except Exception as e:
             translated = translate_provider_error(e, model=model)
             if isinstance(translated, ModelProviderError):
@@ -448,6 +478,3 @@ class OpenAiGatewayService:
                           "param": None, "code": "internal_error"},
             })
             yield "data: [DONE]\n\n"
-            return
-        yield self._sse(self._chunk(model, {}, finish_reason=finish_reason, usage=final_usage, chunk_id=stream_id))
-        yield "data: [DONE]\n\n"
