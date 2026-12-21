@@ -546,7 +546,7 @@ class BaseRerank(ABC):
               多数 API 服务返回 0-1 归一化分数）
 
         Raises:
-            RerankError: 重排序调用失败时抛出
+            ModelProviderError: 重排序调用失败时抛出
         """
         pass
 

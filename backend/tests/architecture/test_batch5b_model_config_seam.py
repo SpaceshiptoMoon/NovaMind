@@ -130,7 +130,6 @@ _STATIC_HELPERS_DOCUMENT = [
     # —— 改从新模块取函数对象。
     "pipeline_steps:get_embedding_client",
     "pipeline_steps:generate_embeddings",
-    "pipeline_steps:generate_single_embedding",
     "pipeline_steps:generate_questions_for_chunks",
     # 共享后置尾（切分/向量化/QG/索引）接收 model_config_port，由三模态管道注入
     "pipeline_steps:run_post_parse_tail",

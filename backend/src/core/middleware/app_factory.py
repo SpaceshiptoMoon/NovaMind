@@ -87,8 +87,16 @@ def create_app() -> FastAPI:
     # 加载配置
     config = get_config()
 
-    # 启动期安全配置诊断（只告警不阻断：弱密钥/占位符/通配 CORS 等记 WARNING 日志）
-    validate_security_config(config)
+    # 启动期安全配置诊断：弱值（弱密钥/通配 CORS 等）只告警不阻断；
+    # SECRET_KEY/ENCRYPTION_KEY 为空或为仓库公开占位值时阻断启动（M-05，
+    # 规则文本见 AGENTS.md/CLAUDE.md 硬规则「部署密码禁止弱值」）
+    security_ok, _ = validate_security_config(config)
+    if not security_ok:
+        raise ValueError(
+            "SECRET_KEY/ENCRYPTION_KEY 为空或为仓库公开占位值，拒绝启动；"
+            "请在仓库根 .env 设置强随机密钥"
+            "（python -c \"import secrets; print(secrets.token_hex(32))\"）"
+        )
 
     # 启动期运行形态诊断（只告警不阻断：多 worker 部署检测）
     _diagnose_runtime_shape()

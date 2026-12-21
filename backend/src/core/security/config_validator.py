@@ -1,8 +1,9 @@
 """
 安全配置诊断器
 
-应用启动时检查配置中的安全隐患（默认密钥/弱密码/通配 CORS 等），
-只记录告警日志、不阻断启动——单一部署模式，无环境名门控。
+应用启动时检查配置中的安全隐患（占位密钥/弱密码/通配 CORS 等）。
+弱值只记录告警日志；SECRET_KEY/ENCRYPTION_KEY 为空或为仓库公开占位值时
+阻断启动（见 validate_security_config）——单一部署模式，无环境名门控。
 """
 
 import os
@@ -10,6 +11,18 @@ import re
 from dataclasses import dataclass
 
 from novamind.core.middleware.structured_logging import get_logger
+
+# .env.example 模板的仓库公开占位值（单一来源，防清单漂移）。
+# 同步锚点：tests/core/test_config_placeholder_coverage.py 读仓库根 .env.example
+# 双向断言本清单与模板一致；deploy.sh/deploy.ps1 的 ensure_env grep 同一清单。
+TEMPLATE_PLACEHOLDER_VALUES = frozenset({
+    "your-mysql-password",
+    "your-minio-access-key",
+    "your-minio-secret-key",
+    "your-jwt-secret-key",
+    "your-aes256-encryption-key",
+    "your-admin-password",
+})
 
 
 @dataclass
@@ -28,6 +41,7 @@ class SecurityConfigValidator:
 
     检查以下配置：
     - JWT 密钥强度
+    - 数据加密密钥（API Key 加密用）
     - 默认密码
     - 数据库连接安全
     - 敏感信息硬编码
@@ -60,9 +74,10 @@ class SecurityConfigValidator:
     ]
 
     def __init__(self):
-        """初始化校验器（issues 清单在每次 validate 时重置）。"""
+        """初始化校验器（issues 清单与阻断标记在每次 validate 时重置）。"""
         self.logger = get_logger(__name__)
         self.issues: list[SecurityIssue] = []
+        self.blocking = False
 
     def validate(self, config) -> list[SecurityIssue]:
         """
@@ -79,6 +94,9 @@ class SecurityConfigValidator:
         # 检查 JWT 密钥
         self._check_jwt_secret(config)
 
+        # 检查数据加密密钥
+        self._check_encryption_key(config)
+
         # 检查管理员密码
         self._check_admin_password(config)
 
@@ -94,7 +112,20 @@ class SecurityConfigValidator:
         # 检查环境变量
         self._check_environment()
 
+        # 阻断判定只看「仓库公开已知值」：SECRET_KEY/ENCRYPTION_KEY 为空或命中
+        # 模板占位值时启动阻断；其余弱值（短密钥/弱密码/通配 CORS）仍只告警
+        self.blocking = (
+            self._is_key_blocked(config.security.secret_key)
+            or self._is_key_blocked(getattr(config.security, "encryption_key", None))
+        )
+
         return self.issues
+
+    @staticmethod
+    def _is_key_blocked(value) -> bool:
+        """判断密钥是否属于阻断形态：为空或为仓库公开占位值。"""
+        normalized = value or ""
+        return not normalized or normalized in TEMPLATE_PLACEHOLDER_VALUES
 
     def _check_jwt_secret(self, config) -> None:
         """检查 JWT 密钥安全性"""
@@ -110,6 +141,16 @@ class SecurityConfigValidator:
                 field_path="security.secret_key",
             ))
             return
+
+        # 检查是否为模板公开占位值（照模板部署即密钥公开，必须显性标出）
+        if secret in TEMPLATE_PLACEHOLDER_VALUES:
+            self.issues.append(SecurityIssue(
+                level="CRITICAL",
+                category="JWT",
+                message="JWT 密钥使用了仓库公开的模板占位值（等同公开凭据）",
+                recommendation="请使用强随机密钥，可通过以下命令生成: python -c \"import secrets; print(secrets.token_hex(32))\"",
+                field_path="security.secret_key",
+            ))
 
         # 检查是否为不安全的默认值
         for pattern in self.INSECURE_SECRET_PATTERNS:
@@ -133,9 +174,65 @@ class SecurityConfigValidator:
                 field_path="security.secret_key",
             ))
 
+    def _check_encryption_key(self, config) -> None:
+        """检查数据加密密钥安全性（与 _check_jwt_secret 对称）"""
+        key = getattr(config.security, "encryption_key", None)
+
+        # 检查是否为空（ensure_crypto_key 对空密钥抛错，此处提前显性诊断）
+        if not key:
+            self.issues.append(SecurityIssue(
+                level="CRITICAL",
+                category="ENCRYPTION",
+                message="数据加密密钥未配置",
+                recommendation="请设置环境变量 ENCRYPTION_KEY 或在配置文件中配置 security.encryption_key",
+                field_path="security.encryption_key",
+            ))
+            return
+
+        # 检查是否为模板公开占位值
+        if key in TEMPLATE_PLACEHOLDER_VALUES:
+            self.issues.append(SecurityIssue(
+                level="CRITICAL",
+                category="ENCRYPTION",
+                message="数据加密密钥使用了仓库公开的模板占位值（已加密存储的 API Key 可被解密）",
+                recommendation="请使用强随机密钥，可通过以下命令生成: python -c \"import secrets; print(secrets.token_hex(32))\"",
+                field_path="security.encryption_key",
+            ))
+
+        # 检查密钥长度
+        if len(key) < 32:
+            self.issues.append(SecurityIssue(
+                level="WARNING",
+                category="ENCRYPTION",
+                message=f"数据加密密钥长度不足 ({len(key)} 字符)",
+                recommendation="建议使用至少 32 字符的随机密钥",
+                field_path="security.encryption_key",
+            ))
+
     def _check_admin_password(self, config) -> None:
         """检查管理员密码安全性"""
-        password = config.admin.password
+        # YAML ${ADMIN_PASSWORD} 在 env 缺失时可解析为 None，与 dataclass 默认 ""
+        # 归一后再做字符串检查；空值与 JWT 分支对称落 CRITICAL 并短路
+        password = config.admin.password or ""
+        if not password:
+            self.issues.append(SecurityIssue(
+                level="CRITICAL",
+                category="PASSWORD",
+                message="管理员密码未配置",
+                recommendation="请设置环境变量 ADMIN_PASSWORD 或在配置文件中配置 admin.password",
+                field_path="admin.password",
+            ))
+            return
+
+        # 检查是否为模板公开占位值（首启防线由 create_admin_user 守卫阻断）
+        if password in TEMPLATE_PLACEHOLDER_VALUES:
+            self.issues.append(SecurityIssue(
+                level="CRITICAL",
+                category="PASSWORD",
+                message="管理员密码使用了仓库公开的模板占位值（等同公开凭据）",
+                recommendation="请设置环境变量 ADMIN_PASSWORD 为强密码（8-30 位，含大小写字母/数字/特殊字符）",
+                field_path="admin.password",
+            ))
 
         # 检查是否为不安全的默认密码
         for insecure_pwd in self.INSECURE_PASSWORDS:
@@ -183,6 +280,16 @@ class SecurityConfigValidator:
                 field_path="database.password",
             ))
 
+        # 检查是否为模板公开占位值
+        if (db.password or "") in TEMPLATE_PLACEHOLDER_VALUES:
+            self.issues.append(SecurityIssue(
+                level="CRITICAL",
+                category="DATABASE",
+                message="数据库密码使用了仓库公开的模板占位值（等同公开凭据）",
+                recommendation="请设置数据库密码为强随机值（.env 的 MYSQL_ROOT_PASSWORD）",
+                field_path="database.password",
+            ))
+
     def _check_minio_config(self, config) -> None:
         """检查 MinIO 配置安全性"""
         minio = config.minio
@@ -194,6 +301,19 @@ class SecurityConfigValidator:
                 category="STORAGE",
                 message="MinIO 使用默认凭据 minioadmin/minioadmin",
                 recommendation="请在配置文件中设置 MinIO 访问密钥",
+                field_path="minio.access_key/minio.secret_key",
+            ))
+
+        # 检查是否为模板公开占位值（access/secret 任一命中模板占位值即标出，
+        # 用集合成员判断可同时覆盖复制粘贴错位）
+        access_hit = (minio.access_key or "") in TEMPLATE_PLACEHOLDER_VALUES
+        secret_hit = (minio.secret_key or "") in TEMPLATE_PLACEHOLDER_VALUES
+        if access_hit or secret_hit:
+            self.issues.append(SecurityIssue(
+                level="CRITICAL",
+                category="STORAGE",
+                message="MinIO 凭据使用了仓库公开的模板占位值（等同公开凭据）",
+                recommendation="请在配置文件中设置 MinIO 访问密钥为强随机值",
                 field_path="minio.access_key/minio.secret_key",
             ))
 
@@ -236,22 +356,30 @@ class SecurityConfigValidator:
 
 def validate_security_config(config) -> tuple[bool, list[SecurityIssue]]:
     """
-    诊断安全配置并记录告警日志（单一模式：永不阻断启动，首个返回值恒为 True，
-    保留 bool 形态以兼容调用方签名）。
+    诊断安全配置并记录日志，返回是否可继续启动。
+
+    弱值（短密钥/弱密码/默认凭据/通配 CORS 等）只记 WARNING 告警；
+    SECRET_KEY/ENCRYPTION_KEY 为空或为仓库公开占位值时返回 False，
+    由调用方（app_factory.create_app）抛错阻断启动。
 
     Args:
         config: AppConfig 配置对象
 
     Returns:
-        Tuple[bool, List[SecurityIssue]]: (True, 问题列表)
+        tuple[bool, list[SecurityIssue]]: (是否放行启动, 问题列表)
     """
     validator = SecurityConfigValidator()
     issues = validator.validate(config)
 
-    if issues:
+    if validator.blocking:
+        validator.logger.error(
+            "安全配置诊断发现阻断项（SECRET_KEY/ENCRYPTION_KEY 为空或为仓库公开占位值，拒绝启动）",
+            issues_count=len(issues),
+        )
+    elif issues:
         validator.logger.warning(
-            "安全配置诊断发现问题（仅告警，不阻断启动）",
+            "安全配置诊断发现问题（弱值仅告警，不阻断启动）",
             issues_count=len(issues),
         )
 
-    return True, issues
+    return not validator.blocking, issues

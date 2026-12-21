@@ -656,6 +656,7 @@ NovaMind/
 | `DEEPDOC_MIRRORS` | DeepDoc 模型降级源清单（可选，JSON 数组，主源失败后按序换源，格式见 `.env.example`） | 模型下载降级 |
 | `DEEPDOC_DISABLE_MIRRORS` | 置 `1` 禁用降级换源 | 模型下载降级 |
 | `CORS_ORIGINS` / `MINIO_SECURE` | 可选调优：跨源 API 消费方存在时收紧 CORS 白名单（默认 `*` 且 credentials 自动禁用）；`MINIO_SECURE=true` 仅 MinIO 经 TLS / 公网可达时需要，compose 内网保持默认 `false` | YAML `cors_origins`、`minio.secure` |
+| `DB_SSL` | 可选：`true` 时后端→MySQL 连接走 TLS（跨主机/公网部署开启；compose 内网容器互通保持默认 `false`，`.env.example` 注释化提供） | YAML `database.ssl` |
 
 Docker 部署的差异写在 `docker-compose.yml` 的 `app.environment` 块里：`DB_HOST=mysql`、`REDIS_HOST=redis`、`MINIO_ENDPOINT=minio:9005`、`MINIO_BUCKET=novamind`、`ES_HOST=http://elasticsearch:9200`、`ES_USERNAME=""`/`ES_PASSWORD=""`（空串 = ES 客户端 falsy 短路免认证）。compose `environment` 优先级高于 `env_file`，因此 `.env` 只存账户密码也不影响 Docker 取到正确的连接值；`.env` 里若显式写了同名变量则会被 compose 值覆盖。
 
