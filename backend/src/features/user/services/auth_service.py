@@ -588,12 +588,13 @@ class AuthService:
 
     @classmethod
     async def revoke_all_user_sessions(cls, user_id: int) -> int:
-        """会话吊销统一入口：撤全部已登记 refresh jti + 用户级 iat 黑名单墙。
+        """会话吊销统一入口：撤全部已登记 refresh jti + 用户级 iat 黑名单墙 + 断开通知 WS。
 
         改密/管理员重置/忘记密码重置/停用/软删除/强制下线等安全状态变更统一走
-        本方法，使「该用户全部凭证失效」不再只覆盖 access 侧：refresh 侧逐 jti
-        撤销（连已登记的轮换 token 一并杀掉），iat 时间戳墙兜底未登记的存量
-        token。返回值语义同 logout_all_sessions（撤销的已登记 token 数）。
+        本方法，使「该用户全部凭证失效」不再散落在三套互不感知的机制里：refresh
+        侧逐 jti 撤销（连已登记的轮换 token 一并杀掉），iat 时间戳墙兜底未登记的
+        存量 token，WS 长连接立即断开（M-02）。返回值语义同 logout_all_sessions
+        （撤销的已登记 token 数）。
 
         Args:
             user_id: 用户 ID
@@ -603,6 +604,10 @@ class AuthService:
         """
         revoked_count = await cls.logout_all_sessions(user_id)
         await cls.blacklist_all_user_tokens(user_id)
+        # WS 断开接线（M-02）：被盗 token 建立的长连接在吊销事件后立即失效
+        from novamind.core.ws.connection_manager import manager as ws_manager
+
+        await ws_manager.disconnect_user(user_id)
         return revoked_count
 
     @classmethod

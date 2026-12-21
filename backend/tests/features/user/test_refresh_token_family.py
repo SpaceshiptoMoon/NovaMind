@@ -384,3 +384,33 @@ async def test_revoke_all_sessions_redis_failure_not_silent(monkeypatch):
 
     with pytest.raises(AuthenticationError):
         await AuthService.revoke_all_user_sessions(1)
+
+
+@pytest.mark.asyncio
+async def test_revoke_all_sessions_disconnects_ws(monkeypatch):
+    """M-02 接线：统一吊销入口断开该用户的 WS 长连接，他人连接不受影响。"""
+    from novamind.core.ws.connection_manager import manager as ws_manager
+
+    store = _install(monkeypatch)
+    _install_fake_redis(monkeypatch)
+
+    class _CloseOnlyWS:
+        def __init__(self):
+            self.close_calls: list[int] = []
+
+        async def close(self, code=1000):
+            self.close_calls.append(code)
+
+    target_ws, other_ws = _CloseOnlyWS(), _CloseOnlyWS()
+    ws_manager._connections.clear()
+    try:
+        ws_manager._connections[1] = {target_ws}
+        ws_manager._connections[2] = {other_ws}
+
+        await AuthService.revoke_all_user_sessions(1)
+
+        assert target_ws.close_calls == [4401], "吊销用户的长连接应被断开"
+        assert other_ws.close_calls == [], "他人连接不应被误断"
+        assert 1 not in ws_manager._connections
+    finally:
+        ws_manager._connections.clear()
