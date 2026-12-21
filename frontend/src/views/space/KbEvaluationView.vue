@@ -1765,6 +1765,7 @@ async function handleSubmitScores() {
 
 async function handleExport(task: EvaluationTask, format: 'json' | 'csv') {
   try {
+    // exportReport 走统一 axios 封装（401 静默刷新重放 + 错误统一 toast），reject 时此处无需重复提示
     await evaluationApi.exportReport(spaceId.value, kbId.value, task.id, format)
     ElMessage.success('导出成功')
   } catch {
