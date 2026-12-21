@@ -456,6 +456,7 @@
       "Body_create_test_set_api_v1_spaces__space_id__knowledge_bases__kb_id__evaluation_test_sets_post": {
         "properties": {
           "file": {
+            "contentMediaType": "application/octet-stream",
             "description": "测试集文件（.json 或 .csv）",
             "format": "binary",
             "title": "File",
@@ -495,6 +496,7 @@
       "Body_put_chunk_api_v1_spaces__space_id__knowledge_bases__kb_id__documents_chunk_upload__upload_id__chunks__chunk_index__put": {
         "properties": {
           "chunk": {
+            "contentMediaType": "application/octet-stream",
             "description": "分片二进制数据",
             "format": "binary",
             "title": "Chunk",
@@ -512,6 +514,7 @@
           "files": {
             "description": "文档文件（支持多文件）",
             "items": {
+              "contentMediaType": "application/octet-stream",
               "format": "binary",
               "type": "string"
             },
@@ -10332,6 +10335,13 @@
       },
       "ValidationError": {
         "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
           "loc": {
             "items": {
               "anyOf": [
