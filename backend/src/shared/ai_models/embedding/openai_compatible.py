@@ -26,12 +26,15 @@ except ImportError:  # pragma: no cover - openai 未安装时降级
     OPENAI_RETRY_EXCEPTIONS = ()
 import re
 
-from novamind.shared.ai_models.base_model import BaseEmbedding, build_openai_http_client
+from novamind.shared.ai_models.base_model import (
+    BaseEmbedding,
+    InstanceRetryStop,
+    build_openai_http_client,
+)
 from novamind.shared.logging import get_logger
 from tenacity import (
     retry,
     retry_if_exception_type,
-    stop_after_attempt,
     wait_exponential,
 )
 
@@ -202,7 +205,7 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
                 )
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=InstanceRetryStop(),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type(
             (httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError, OSError)
@@ -335,7 +338,7 @@ class OpenAICompatibleEmbedding(BaseEmbedding):
         return _parse_batch_limit_error(text)
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=InstanceRetryStop(),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type(
             (httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError, OSError)

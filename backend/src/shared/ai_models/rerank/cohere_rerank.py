@@ -7,12 +7,11 @@
 from typing import Any
 
 import httpx
-from novamind.shared.ai_models.base_model import BaseRerank
+from novamind.shared.ai_models.base_model import BaseRerank, InstanceRetryStop
 from novamind.shared.logging import get_logger
 from tenacity import (
     retry,
     retry_if_exception_type,
-    stop_after_attempt,
     wait_exponential,
 )
 
@@ -102,7 +101,7 @@ class CompatibleRerankClient(BaseRerank):
             self.endpoint = "/rerank"
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=InstanceRetryStop(),
         wait=wait_exponential(min=1, max=10),
         retry=retry_if_exception_type((httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError)),
         reraise=True,

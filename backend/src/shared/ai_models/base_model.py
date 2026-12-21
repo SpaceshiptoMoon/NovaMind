@@ -23,6 +23,28 @@ def client_cache_signature(base_url: str, model: str, extra: dict | None = None)
     return hashlib.md5(payload.encode("utf-8")).hexdigest()[:16]
 
 
+class InstanceRetryStop:
+    """tenacity 停止条件：按运行期实例字段 max_retries 决定是否停止重试。
+
+    语义统一为「max_retries = 重试次数（不含首次），总尝试 N+1」——与
+    OpenAI/anthropic SDK 的 max_retries 对齐消除差一。历史：各客户端装饰器
+    写死 stop_after_attempt(3)，与构造注入的实例字段从无联系（用户设 0 仍
+    重试 3 次、设 10 无效）。
+
+    经 retry_state.args[0] 取绑定实例（装饰的都是实例方法）；非法值
+    （bool/非 int/负数）一律按 0 处理——只试一次，失败方向安全。
+    """
+
+    def __call__(self, retry_state) -> bool:
+        self_ = retry_state.args[0] if retry_state.args else None
+        mr = getattr(self_, "max_retries", 0)
+        if isinstance(mr, bool) or not isinstance(mr, int) or mr < 0:
+            mr = 0
+        # tenacity 9.x 实测：attempt_number 从 1 起，>= mr + 1 即「首次 + mr 次重试」
+        # （mr=0 → 1 次、mr=3 → 4 次；早先的 > mr + 1 是差一，多试一次）
+        return retry_state.attempt_number >= mr + 1
+
+
 @dataclass(frozen=True)
 class LLMCapabilities:
     """LLM 客户端生效能力集——调用侧协商的唯一依据。

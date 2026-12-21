@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 from novamind.shared.ai_models.base_model import (
     BaseLLM,
+    InstanceRetryStop,
     LLMCapabilities,
     LLMResponse,
     LLMResponseWithTools,
@@ -28,7 +29,6 @@ from openai import AsyncOpenAI
 from tenacity import (
     retry,
     retry_if_exception_type,
-    stop_after_attempt,
     wait_exponential,
 )
 
@@ -242,7 +242,7 @@ class OpenAICompatibleLLM(BaseLLM):
         )
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=InstanceRetryStop(),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type(
             (httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError)
@@ -573,7 +573,7 @@ class OpenAICompatibleLLM(BaseLLM):
         await self.client.close()
 
     @retry(
-        stop=stop_after_attempt(3),
+        stop=InstanceRetryStop(),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type(
             (httpx.ConnectError, httpx.TimeoutException, ConnectionError, TimeoutError)
