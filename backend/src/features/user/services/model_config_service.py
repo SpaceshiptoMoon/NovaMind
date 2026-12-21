@@ -2,9 +2,8 @@
 import asyncio
 import random
 import time
-from typing import Any
-
 from pathlib import Path
+from typing import Any
 
 from novamind.core.middleware.structured_logging import get_logger
 from novamind.features.user.exceptions import (
@@ -33,9 +32,9 @@ from novamind.features.user.schemas.model_config_schema import (
 )
 from novamind.shared.ai_models.embedding import BaseEmbedding, create_embedding_client
 from novamind.shared.ai_models.llm import BaseLLM, create_llm_client
-from novamind.shared.ai_models.vlm import create_vlm_client
 from novamind.shared.ai_models.llm.quirks import resolve_quirks
 from novamind.shared.ai_models.rerank import BaseRerank, create_rerank_client
+from novamind.shared.ai_models.vlm import create_vlm_client
 from novamind.shared.utils.crypto import decrypt_api_key_async, encrypt_api_key_async
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,6 +53,29 @@ from novamind.shared.ai_models.llm.quirks import (  # noqa: E402
 )
 
 __all__ = ["ModelConfigService", "is_stream_only_error"]
+
+
+def _bounded_knob(value: Any, default: int, lo: int, hi: int) -> int:
+    """把 extra_config 数值旋钮收敛到合法闭区间，异常输入回落默认值。
+
+    schema 层 ``_EXTRA_CONFIG_RANGES`` validator 是第一道闸（写入口 fail fast）；
+    本函数是读取点二道闸——存量脏数据（validator 上线前入库的 null/字符串/越界
+    值）不走 schema，读取时按默认值兜底而不是把毒值传给 httpx/asyncio 构造层：
+    ``.get("timeout", 120)`` 在键存在但值为 None 时返回 None（默认值不生效），
+    直达 ``httpx.Timeout(None)`` 变无限超时（audit M-11）。
+
+    Args:
+        value: extra_config 读到的原始值；None/bool/非整数/越界一律回落 default。
+        default: 兜底默认（按线传入：llm/vlm 120、embedding 60、rerank 30）。
+        lo: 合法下界（闭区间）；max_retries 的 lo=0 合法（表示禁用重试）。
+        hi: 合法上界（闭区间）。
+
+    Returns:
+        收敛后的整数旋钮值。
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return value if lo <= value <= hi else default
 
 
 # ---------------------------------------------------------------------------
@@ -705,9 +727,9 @@ class ModelConfigService:
                 api_key=c.api_key or "",
                 base_url=c.base_url or "",
                 model_name=c.model,
-                timeout=(c.extra_config or {}).get("timeout", 120),
-                max_retries=(c.extra_config or {}).get("max_retries", 3),
-                max_concurrent=(c.extra_config or {}).get("max_concurrent", 5),
+                timeout=_bounded_knob((c.extra_config or {}).get("timeout"), 120, 1, 3600),
+                max_retries=_bounded_knob((c.extra_config or {}).get("max_retries"), 3, 0, 10),
+                max_concurrent=_bounded_knob((c.extra_config or {}).get("max_concurrent"), 5, 1, 100),
                 prompt_cache_key=self._resolve_prompt_cache_key(c.extra_config, c.model),
                 quirks=resolve_quirks(c.base_url, c.model, c.extra_config),
             ),
@@ -789,9 +811,9 @@ class ModelConfigService:
                     api_key=c.api_key or "",
                     base_url=c.base_url or "",
                     model_name=c.model,
-                    timeout=(c.extra_config or {}).get("timeout", 120),
-                    max_retries=(c.extra_config or {}).get("max_retries", 3),
-                    max_concurrent=(c.extra_config or {}).get("max_concurrent", 5),
+                    timeout=_bounded_knob((c.extra_config or {}).get("timeout"), 120, 1, 3600),
+                    max_retries=_bounded_knob((c.extra_config or {}).get("max_retries"), 3, 0, 10),
+                    max_concurrent=_bounded_knob((c.extra_config or {}).get("max_concurrent"), 5, 1, 100),
                     prompt_cache_key=self._resolve_prompt_cache_key(c.extra_config, c.model),
                     quirks=resolve_quirks(c.base_url, c.model, c.extra_config),
                 ),
@@ -807,9 +829,9 @@ class ModelConfigService:
                     api_key=c.api_key or "",
                     base_url=c.base_url or "",
                     model_name=c.model,
-                    timeout=(c.extra_config or {}).get("timeout", 120),
-                    max_retries=(c.extra_config or {}).get("max_retries", 3),
-                    max_concurrent=(c.extra_config or {}).get("max_concurrent", 5),
+                    timeout=_bounded_knob((c.extra_config or {}).get("timeout"), 120, 1, 3600),
+                    max_retries=_bounded_knob((c.extra_config or {}).get("max_retries"), 3, 0, 10),
+                    max_concurrent=_bounded_knob((c.extra_config or {}).get("max_concurrent"), 5, 1, 100),
                     prompt_cache_key=self._resolve_prompt_cache_key(c.extra_config, c.model),
                     quirks=resolve_quirks(c.base_url, c.model, c.extra_config),
                 ),
@@ -840,9 +862,9 @@ class ModelConfigService:
                 base_url=c.base_url or "",
                 model_name=c.model,
                 expected_dimension=(c.extra_config or {}).get("dimension"),
-                timeout=(c.extra_config or {}).get("timeout", 60),
-                max_retries=(c.extra_config or {}).get("max_retries", 3),
-                max_concurrent=(c.extra_config or {}).get("max_concurrent", 5),
+                timeout=_bounded_knob((c.extra_config or {}).get("timeout"), 60, 1, 3600),
+                max_retries=_bounded_knob((c.extra_config or {}).get("max_retries"), 3, 0, 10),
+                max_concurrent=_bounded_knob((c.extra_config or {}).get("max_concurrent"), 5, 1, 100),
             ),
         )
 
@@ -948,8 +970,8 @@ class ModelConfigService:
                 api_key=c.api_key or "",
                 base_url=c.base_url or "",
                 model_name=c.model,
-                timeout=(c.extra_config or {}).get("timeout", 30),
-                max_retries=(c.extra_config or {}).get("max_retries", 3),
+                timeout=_bounded_knob((c.extra_config or {}).get("timeout"), 30, 1, 3600),
+                max_retries=_bounded_knob((c.extra_config or {}).get("max_retries"), 3, 0, 10),
             ),
         )
 
