@@ -8,6 +8,7 @@ from typing import Any
 
 import httpx
 from novamind.shared.ai_models.base_model import BaseRerank
+from novamind.shared.ai_models.errors import ModelProviderError, translate_provider_error
 from novamind.shared.logging import get_logger
 from tenacity import (
     retry,
@@ -123,61 +124,87 @@ class CompatibleRerankClient(BaseRerank):
 
         Returns:
             [{"index": int, "relevance_score": float}, ...]
+
+        Raises:
+            ModelProviderError: HTTP 错误、响应 schema 漂移（缺 results/空结果/
+                条目缺字段）经翻译后抛出——空结果必须走异常通道让调用方降级，
+                静默返回 [] 会把一次本有结果的检索清空（审计 M-19）。
         """
-        async with self._get_semaphore():
-            client = await self._get_http_client()
+        try:
+            async with self._get_semaphore():
+                client = await self._get_http_client()
 
-            headers = {"Content-Type": "application/json"}
-            if self.api_key:
-                headers["Authorization"] = f"Bearer {self.api_key}"
+                headers = {"Content-Type": "application/json"}
+                if self.api_key:
+                    headers["Authorization"] = f"Bearer {self.api_key}"
 
-            if self._is_dashscope_native:
-                # DashScope 原生 rerank：嵌套 input/parameters 格式
-                # （qwen3-vl-rerank 等模型走该端点，已实测 200）。
-                payload = {
-                    "model": self.model,
-                    "input": {"query": query, "documents": documents},
-                    "parameters": {"top_n": top_k, "return_documents": False},
-                }
-            else:
-                # 标准 /rerank 兼容格式（硅基流动、智谱、DashScope 兼容 API）
-                payload = {
-                    "model": self.model,
-                    "query": query,
-                    "documents": documents,
-                    "top_n": top_k,
-                }
+                if self._is_dashscope_native:
+                    # DashScope 原生 rerank：嵌套 input/parameters 格式
+                    # （qwen3-vl-rerank 等模型走该端点，已实测 200）。
+                    payload = {
+                        "model": self.model,
+                        "input": {"query": query, "documents": documents},
+                        "parameters": {"top_n": top_k, "return_documents": False},
+                    }
+                else:
+                    # 标准 /rerank 兼容格式（硅基流动、智谱、DashScope 兼容 API）
+                    payload = {
+                        "model": self.model,
+                        "query": query,
+                        "documents": documents,
+                        "top_n": top_k,
+                    }
 
-            response = await client.post(
-                f"{self.base_url}{self.endpoint}",
-                headers=headers,
-                json=payload,
-            )
+                response = await client.post(
+                    f"{self.base_url}{self.endpoint}",
+                    headers=headers,
+                    json=payload,
+                )
 
-            response.raise_for_status()
-            result = response.json()
+                response.raise_for_status()
+                result = response.json()
 
-            # 兼容两种响应格式：
-            # 标准格式: {"results": [...]}
-            # 阿里云格式: {"output": {"results": [...]}}
-            results_data = result.get("results", None)
-            if results_data is None:
-                output = result.get("output", {})
-                results_data = output.get("results", [])
+                # 兼容两种响应格式：
+                # 标准格式: {"results": [...]}
+                # 阿里云格式: {"output": {"results": [...]}}
+                results_data = result.get("results", None)
+                if results_data is None:
+                    output = result.get("output", {})
+                    results_data = output.get("results", [])
 
-            rerank_results = []
-            for item in results_data:
-                rerank_results.append({
-                    "index": item["index"],
-                    "relevance_score": item["relevance_score"],
-                })
+                if not results_data:
+                    raise ValueError(
+                        f"Rerank 服务返回空结果或缺 results 字段（model={self.model}），"
+                        "疑似响应 schema 漂移"
+                    )
 
-            logger.debug(
-                "Cohere Rerank 完成",
-                model=self.model,
-                endpoint=self.endpoint,
-                input_count=len(documents),
-                output_count=len(rerank_results),
-            )
+                rerank_results = []
+                for item in results_data:
+                    index, score = item.get("index"), item.get("relevance_score")
+                    if index is None or score is None:
+                        raise ValueError(f"Rerank 响应条目缺 index/relevance_score 字段: {item!r}")
+                    rerank_results.append({
+                        "index": index,
+                        "relevance_score": score,
+                    })
 
-            return rerank_results
+                # 服务商无视 top_n 时本地截断兜底（防超量结果放大下游开销）
+                rerank_results = rerank_results[:top_k]
+
+                logger.debug(
+                    "Cohere Rerank 完成",
+                    model=self.model,
+                    endpoint=self.endpoint,
+                    input_count=len(documents),
+                    output_count=len(rerank_results),
+                )
+
+                return rerank_results
+        except ModelProviderError:
+            raise
+        except httpx.HTTPError as e:
+            # 纯网络错误（ConnectError/TimeoutException）经 translate 原样透传，
+            # @retry 仍可命中重试；HTTP 状态错误翻译为带状态码的统一异常
+            raise translate_provider_error(e, model=self.model) from e
+        except ValueError as e:
+            raise ModelProviderError(str(e), model=self.model) from e
