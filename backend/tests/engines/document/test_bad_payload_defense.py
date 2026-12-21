@@ -328,6 +328,53 @@ def test_dtd_entity_not_expanded():
     assert "".join(root.itertext()).count("aaaa") == 0
 
 
+# ---------- M-10：excel 内嵌 XML 统一走 safe_fromstring ----------
+
+def _zip_with_members(members: dict[str, bytes]) -> bytes:
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, content in members.items():
+            zf.writestr(name, content)
+    return buf.getvalue()
+
+
+def test_xlsx_annotation_malformed_xml_degrades_silently():
+    """workbook.xml malformed → 注解预读静默降级空。
+
+    safe_fromstring 抛的是 lxml 的 XMLSyntaxError——except 必须同步为
+    LxmlError 才能兜住（沿用 ET.ParseError 会让 malformed XML 穿透静默
+    降级契约）。
+    """
+    payload = _zip_with_members({
+        "xl/workbook.xml": b"<broken-not-xml",
+        "xl/_rels/workbook.xml.rels": b"<Relationships/>",
+    })
+    annotations, threaded = RAGFlowExcelParser._parse_drawing_annotations(payload)
+    assert annotations == {} and threaded == {}
+
+
+def test_xlsx_annotation_entity_bomb_not_expanded():
+    """workbook.xml 内嵌实体放大器 → 不炸不抛、秒级返回、实体不展开为内容。"""
+    import time
+
+    entity_bomb = (
+        b'<?xml version="1.0"?><!DOCTYPE workbook [<!ENTITY a "aaaa">'
+        b'<!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;">]>'
+        b"<workbook></workbook>"
+    )
+    payload = _zip_with_members({
+        "xl/workbook.xml": entity_bomb,
+        "xl/_rels/workbook.xml.rels": b"<Relationships/>",
+    })
+    t0 = time.perf_counter()
+    annotations, threaded = RAGFlowExcelParser._parse_drawing_annotations(payload)
+    elapsed = time.perf_counter() - t0
+    assert annotations == {} and threaded == {}
+    assert elapsed < 2.0, f"实体炸弹不得引发放大式解析，实测 {elapsed:.2f}s"
+    joined = f"{annotations}|{threaded}"
+    assert "aaaa" not in joined, "实体引用不得展开进产物"
+
+
 # ---------- CSV 兜底：编码与分隔符 ----------
 
 def test_csv_gbk_semicolon_detected():

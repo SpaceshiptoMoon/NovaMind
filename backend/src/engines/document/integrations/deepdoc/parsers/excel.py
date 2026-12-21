@@ -8,10 +8,12 @@ from io import BytesIO, StringIO
 from pathlib import Path
 
 import pandas as pd
+from lxml.etree import LxmlError
 from novamind.engines.document.exceptions import EncryptedDocumentError
 from novamind.engines.document.integrations.deepdoc.compat import (
     decode_text_binary,
     guard_office_zip,
+    safe_fromstring,
 )
 from novamind.engines.document.integrations.deepdoc.core.document_model import (
     document_salt,
@@ -1197,7 +1199,6 @@ class RAGFlowExcelParser:
         """
         import io
         import posixpath
-        import xml.etree.ElementTree as ET
         import zipfile
 
 
@@ -1216,9 +1217,9 @@ class RAGFlowExcelParser:
         with zf:
             names = set(zf.namelist())
             try:
-                wb_root = ET.fromstring(zf.read("xl/workbook.xml"))
-                wb_rels = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
-            except (KeyError, ET.ParseError):
+                wb_root = safe_fromstring(zf.read("xl/workbook.xml"))
+                wb_rels = safe_fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+            except (KeyError, LxmlError):
                 return annotations, threaded_notes
             rel_targets = {
                 rel.get("Id"): rel.get("Target", "")
@@ -1238,8 +1239,8 @@ class RAGFlowExcelParser:
                 if rels_path not in names:
                     continue
                 try:
-                    part_rels = ET.fromstring(zf.read(rels_path))
-                except ET.ParseError:
+                    part_rels = safe_fromstring(zf.read(rels_path))
+                except LxmlError:
                     continue
                 drawing_path = None
                 tc_paths = []
@@ -1275,22 +1276,21 @@ class RAGFlowExcelParser:
         解码图片（xdr:pic 引用的 EMF/WMF/SVG media）。
         """
         import posixpath
-        import xml.etree.ElementTree as ET
 
         try:
-            root = ET.fromstring(zf.read(part_path))
-        except ET.ParseError:
+            root = safe_fromstring(zf.read(part_path))
+        except LxmlError:
             return []
         base = posixpath.dirname(part_path)
         media_targets: dict[str, str] = {}
         rels_path = f"{base}/_rels/{posixpath.basename(part_path)}.rels"
         if rels_path in names:
             try:
-                for rel in ET.fromstring(zf.read(rels_path)):
+                for rel in safe_fromstring(zf.read(rels_path)):
                     media_targets[rel.get("Id")] = posixpath.normpath(
                         posixpath.join(base, rel.get("Target", ""))
                     )
-            except ET.ParseError:
+            except LxmlError:
                 pass
         entries: list[dict] = []
         for anchor in root:
@@ -1344,24 +1344,22 @@ class RAGFlowExcelParser:
         personId；输出与旧式批注一致的 [note(作者): 文本] 内联形态，回复按
         part 内文档序拼接。
         """
-        import xml.etree.ElementTree as ET
-
         from openpyxl.utils.cell import coordinate_to_tuple
 
         try:
-            root = ET.fromstring(zf.read(part_path))
-        except ET.ParseError:
+            root = safe_fromstring(zf.read(part_path))
+        except LxmlError:
             return []
         persons: dict[str, str] = {}
         persons_path = "xl/persons/person.xml"
         if persons_path in names:
             try:
-                for el in ET.fromstring(zf.read(persons_path)).iter():
+                for el in safe_fromstring(zf.read(persons_path)).iter():
                     if el.get("personId"):
                         persons[el.get("personId")] = (
                             el.get("displayName") or el.get("personId")
                         )
-            except ET.ParseError:
+            except LxmlError:
                 pass
         out: list[tuple[int, int, str]] = []
         for tc in root.iter():
