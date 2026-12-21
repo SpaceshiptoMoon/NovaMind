@@ -314,7 +314,11 @@ class AnthropicLLM(BaseLLM):
             if stop_sequences:
                 kwargs["stop_sequences"] = stop_sequences
 
-            response = await self.client.messages.create(**kwargs)
+            try:
+                response = await self.client.messages.create(**kwargs)
+            except Exception as e:
+                logger.warning("Anthropic 文本生成请求失败", model=self.model, error=str(e)[:200])
+                raise translate_provider_error(e, model=self.model) from e
 
             # 记录 Token 用量
             if response.usage:
@@ -376,9 +380,14 @@ class AnthropicLLM(BaseLLM):
             if stop_sequences:
                 kwargs["stop_sequences"] = stop_sequences
 
-            async with self.client.messages.stream(**kwargs) as stream:
-                async for text in stream.text_stream:
-                    yield text
+            # async generator 整块包裹安全：except Exception 不吞 GeneratorExit（BaseException）
+            try:
+                async with self.client.messages.stream(**kwargs) as stream:
+                    async for text in stream.text_stream:
+                        yield text
+            except Exception as e:
+                logger.warning("Anthropic 流式文本请求失败", model=self.model, error=str(e)[:200])
+                raise translate_provider_error(e, model=self.model) from e
 
     async def generate_with_tools(
         self,
