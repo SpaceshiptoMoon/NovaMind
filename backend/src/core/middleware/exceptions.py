@@ -15,7 +15,7 @@ from novamind.features.agent_api.api.exception_handlers import (
 from novamind.features.evaluation.api.exception_handlers import (
     setup_evaluation_exception_handlers,
 )
-from novamind.features.knowledge_space.api.startup import (
+from novamind.features.knowledge_space.api.exception_handlers import (
     setup_knowledge_space_exception_handlers,
 )
 from novamind.features.notification.api.exception_handlers import (

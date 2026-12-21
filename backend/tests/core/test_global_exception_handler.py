@@ -171,3 +171,56 @@ async def test_auth_error_through_dependency_returns_401_not_500():
     assert r401.json()["error"]["code"] == "AUTHENTICATION_FAILED"
     assert r401b.status_code == 401
     assert r401b.json()["error"]["code"] == "AUTHENTICATION_REVOKED"
+
+
+# ==================== 模块注册位置门禁（L-22，2026-12） ====================
+
+
+def test_module_exception_registration_lives_in_exception_handlers_files():
+    """各 feature 的异常注册函数必须落在规范的 api/exception_handlers.py。
+
+    knowledge_space 的注册函数曾寄存在 api/startup.py（与其余四个 feature
+    不一致）；用 inspect.getsourcefile 断言合规位置，防回迁。
+    """
+    import inspect
+
+    from novamind.features.agent_api.api.exception_handlers import (
+        setup_agent_api_exception_handlers,
+    )
+    from novamind.features.evaluation.api.exception_handlers import (
+        setup_evaluation_exception_handlers,
+    )
+    from novamind.features.knowledge_space.api.exception_handlers import (
+        setup_knowledge_space_exception_handlers,
+    )
+    from novamind.features.notification.api.exception_handlers import (
+        setup_notification_exception_handlers,
+    )
+    from novamind.features.user.api.exception_handlers import (
+        setup_user_exception_handlers,
+    )
+
+    for setup_fn in (
+        setup_user_exception_handlers,
+        setup_knowledge_space_exception_handlers,
+        setup_evaluation_exception_handlers,
+        setup_notification_exception_handlers,
+        setup_agent_api_exception_handlers,
+    ):
+        source_file = inspect.getsourcefile(setup_fn)
+        assert source_file is not None and source_file.replace("\\", "/").endswith(
+            "api/exception_handlers.py"
+        ), f"{setup_fn.__name__} 未落在 api/exception_handlers.py: {source_file}"
+
+
+def test_knowledge_space_setup_registers_status_map():
+    """装配链正例：ks 注册函数在空 app 上注册后，沿 MRO 能解析到非兜底 handler。"""
+    from novamind.features.knowledge_space.api.exception_handlers import (
+        setup_knowledge_space_exception_handlers,
+    )
+    from novamind.features.knowledge_space.exceptions import DocumentNotFoundError
+
+    app = FastAPI()
+    setup_knowledge_space_exception_handlers(app)
+    resolved = next(cls for cls in DocumentNotFoundError.__mro__ if cls in app.exception_handlers)
+    assert resolved is not Exception, "DocumentNotFoundError 落到了 Exception 兜底（status_map 未注册）"
