@@ -5,6 +5,7 @@
 import asyncio
 import mimetypes
 import os
+import secrets
 from datetime import datetime
 from pathlib import Path as FilePath
 from typing import Annotated, Any
@@ -12,11 +13,11 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Body, Depends, File, Path, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
-from novamind.core.auth import get_current_user_media
 from novamind.core.database.database import get_db
 from novamind.core.middleware.rate_limit import RateLimits, get_limiter
 from novamind.features.knowledge_ops.services.ops_action_service import OpsActionService
 from novamind.features.knowledge_space.api.dependencies import (
+    PLAYBACK_TICKET_TTL_SECONDS,
     ensure_space_member,
     get_audit_service,
     get_current_user_id,
@@ -25,6 +26,9 @@ from novamind.features.knowledge_space.api.dependencies import (
     get_document_task_service,
     get_document_upload_service,
     get_lifecycle_service,
+    get_playback_stream_user,
+    get_redis_cache,
+    playback_ticket_key,
     validate_kb_access,
     validate_kb_writable,
     validate_space_editor,
@@ -41,6 +45,7 @@ from novamind.features.knowledge_space.exceptions import (
     InvalidParameterError,
     KnowledgeBaseNotFoundError,
     ParsedTextNotFoundError,
+    PlaybackTicketUnavailableError,
     SpaceAccessDeniedError,
 )
 from novamind.features.knowledge_space.models.document import Document
@@ -72,6 +77,7 @@ from novamind.features.knowledge_space.schemas.document_schema import (
     DocumentTagsUpdateRequest,
     DocumentUploadResponse,
     FailedFileItem,
+    PlaybackTicketResponse,
 )
 from novamind.features.knowledge_space.schemas.document_task_schema import (
     DocumentTaskItemListResponse,
@@ -894,13 +900,70 @@ def _parse_single_range(range_header: str, size: int) -> tuple[int, int] | None:
         return None
 
 
+@router.post(
+    "/{kb_id}/documents/{document_id}/playback-ticket",
+    response_model=PlaybackTicketResponse,
+    summary="签发视频播放票据",
+    description=(
+        "为可流式播放的视频文档签发短期播放票据（TTL 120 秒，绑定单文档、"
+        "仅限 stream 端点使用），替代把长效 access token 拼进 <video> 的 "
+        "?token= 查询串（避免凭证进访问日志）。票据 TTL 内可复用"
+        "（<video> 拖动进度条会发多次 Range 子请求）。非视频类型返回 400。"
+    ),
+)
+async def issue_playback_ticket(
+    space_id: Annotated[int, Path(gt=0, description="空间ID")],
+    kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
+    document_id: Annotated[int, Path(gt=0, description="文档ID")],
+    user_id: int = Depends(get_current_user_id),
+    document_query_service: DocumentQueryService = Depends(get_document_query_service),
+    cache=Depends(get_redis_cache),
+    db: AsyncSession = Depends(get_db),
+) -> PlaybackTicketResponse:
+    """签发视频播放票据：头鉴权 + 空间成员/KB 访问/视频类型校验后落 Redis。
+
+    失败方向安全：Redis 不可用直接 503 拒签，绝不降级为签发长效 token URL。
+
+    Raises:
+        DocumentNotFoundError: 文档不存在或不属于该知识库。
+        InvalidParameterError: 文档不是可流式播放的视频类型。
+        PlaybackTicketUnavailableError: Redis 不可用，票据无法签发。
+    """
+    if cache is None:
+        raise PlaybackTicketUnavailableError()
+
+    await ensure_space_member(space_id, user_id, db)
+    await validate_kb_access(kb_id, space_id, db)
+
+    document = await document_query_service.get_document(document_id)
+    if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
+    if (document.file_type or "").lower() not in _VIDEO_MIME_TYPES:
+        raise InvalidParameterError(
+            f"文档 {document_id} 不是可流式播放的视频类型（{document.file_type}）",
+            field="document_id",
+        )
+
+    ticket = secrets.token_urlsafe(32)
+    # setex 降级返回 False（RedisError 被吞），视为签发失败拒绝而非发空头
+    written = await cache.setex(
+        playback_ticket_key(ticket),
+        PLAYBACK_TICKET_TTL_SECONDS,
+        f"{user_id}:{document_id}",
+    )
+    if not written:
+        raise PlaybackTicketUnavailableError()
+    return PlaybackTicketResponse(ticket=ticket, expires_in=PLAYBACK_TICKET_TTL_SECONDS)
+
+
 @router.get(
     "/{kb_id}/documents/{document_id}/stream",
     summary="流式播放文档",
     description=(
         "视频文档的 HTTP Range 流式端点（区间请求返回 206 分段），供前端"
-        " <video> 内联播放；鉴权支持 Authorization 头或 ?token= 查询串"
-        "（媒体标签无法携带自定义请求头）。非视频类型返回 400。"
+        " <video> 内联播放；鉴权优先 ?ticket= 播放票据（playback-ticket 端点"
+        "签发，TTL 内可复用），无票据回落 Authorization 头或 ?token= 查询串"
+        "（媒体标签无法携带自定义请求头，过渡期兼容）。非视频类型返回 400。"
     ),
 )
 async def stream_document(
@@ -908,13 +971,14 @@ async def stream_document(
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
     request: Request,
-    current_user: dict = Depends(get_current_user_media),
+    current_user: dict = Depends(get_playback_stream_user),
     document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ):
     """视频流式播放：按 Range 分段从 MinIO 流式转发，内存峰值与文件大小解耦。
 
-    空间成员校验用 ``ensure_space_member``（路由体内显式传 query-token 解析出的
+    票据鉴权见 ``get_playback_stream_user``（票据绑定 document_id 与路径一致
+    才放行）。空间成员校验用 ``ensure_space_member``（路由体内显式传认证解析出的
     user_id）而非 ``validate_space_member`` 依赖——后者内嵌 header-only 的
     get_current_user，``<video>`` 无 Authorization 头的子请求会在那里被 401。
     """

@@ -27,6 +27,7 @@ from novamind.core.auth.exceptions import AuthenticationError
 from novamind.core.database.database import get_db
 from novamind.features.knowledge_space.api.dependencies import (
     get_document_query_service,
+    get_playback_stream_user,
 )
 from novamind.features.knowledge_space.api.document_routes import (
     _parse_single_range,
@@ -90,7 +91,9 @@ def _build_app(document, range_calls: list[tuple[int, int]]):
         return iter([data[:7], data[7:]])  # 两块，验证流式拼接
 
     app.dependency_overrides[get_db] = lambda: SimpleNamespace()
-    app.dependency_overrides[get_current_user_media] = lambda: {"id": 1}
+    # stream 端点鉴权依赖已是 get_playback_stream_user（H-03 票据优先）；
+    # 本文件只测 Range 流式行为，鉴权语义由其探针用例与 test_playback_ticket.py 覆盖
+    app.dependency_overrides[get_playback_stream_user] = lambda: {"id": 1}
     app.dependency_overrides[get_document_query_service] = lambda: SimpleNamespace(
         get_document=AsyncMock(return_value=document),
         open_document_range=open_document_range,

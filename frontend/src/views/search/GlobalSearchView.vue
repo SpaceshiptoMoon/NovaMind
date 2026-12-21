@@ -335,11 +335,16 @@ async function playClip(result: GlobalSearchResultItem) {
   const start = Number(meta.start_time)
   const end = Number(meta.end_time ?? start + 30)
   if (result.chunk_type === 'video') {
-    if (playingClipUrl.value) window.URL.revokeObjectURL(playingClipUrl.value)
-    const base = documentApi.getVideoStreamUrl(spaceId, result.kb_id, result.document_id)
-    playingClipUrl.value = `${base}#t=${start},${end}`
-    playingIsVideo.value = true
-    playingClipKey.value = key
+    // 先取播放票据再拼 URL（H-03），失败提示且不改变当前播放态
+    try {
+      const base = await documentApi.getVideoStreamUrl(spaceId, result.kb_id, result.document_id)
+      if (playingClipUrl.value) window.URL.revokeObjectURL(playingClipUrl.value)
+      playingClipUrl.value = `${base}#t=${start},${end}`
+      playingIsVideo.value = true
+      playingClipKey.value = key
+    } catch {
+      ElMessage.error('视频片段获取失败')
+    }
     return
   }
   try {

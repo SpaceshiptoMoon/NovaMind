@@ -2128,3 +2128,9 @@ export interface WikiIssueCreateRequest {
   description: string
   reported_by?: string
 }
+
+/** 视频播放票据（H-03：短期作用域收窄凭证，替代 access token 拼进媒体 URL） */
+export interface PlaybackTicketResponse {
+  ticket: string
+  expires_in: number
+}
