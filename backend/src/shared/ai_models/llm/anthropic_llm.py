@@ -20,12 +20,6 @@ from novamind.shared.ai_models.base_model import (
 from novamind.shared.ai_models.errors import translate_provider_error
 from novamind.shared.ai_models.llm.quirks import LLMQuirks
 from novamind.shared.logging import get_logger
-from tenacity import (
-    retry,
-    retry_if_exception_type,
-    stop_after_attempt,
-    wait_exponential,
-)
 
 logger = get_logger(__name__)
 
@@ -288,12 +282,6 @@ class AnthropicLLM(BaseLLM):
             "cache_write_tokens": getattr(usage, "cache_creation_input_tokens", 0) or 0,
         }
 
-    @retry(
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
-        retry=retry_if_exception_type((ConnectionError, TimeoutError, OSError)),
-        reraise=True,
-    )
     async def generate_text(
         self,
         prompt: str | list,
@@ -306,7 +294,7 @@ class AnthropicLLM(BaseLLM):
         enable_thinking: bool = False,
     ) -> str:
         """
-        生成文本（带重试和并发控制）
+        生成文本（带并发控制；重试由 anthropic SDK 按 max_retries 负责）
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
