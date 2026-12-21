@@ -123,27 +123,38 @@ _STATUS_MESSAGES: dict[int, str] = {
     429: "触发服务商限流，请稍后重试或降低调用频率",
 }
 
-# 额度类错误的通用词面（小写）：覆盖 quota/arrearage/insufficient/balance/credit
-# 等主流服务商计费错误的英文措辞与中文欠费类措辞。判据从第一性原理出发
-# （计费语义词 + 4xx），具体厂商样例（DashScope Arrearage/AllocationQuota.
-# FreeTierOnly）仅作测试验证，不作判据来源。
-_QUOTA_TEXT_PATTERNS = (
-    "quota",
-    "arrearage",
+# 额度类错误判定（审计 L-10 收紧）：单子串命中误判代价高（下游绑定
+# "永久错误"首败终判，用户被告知"请充值"）——判据从第一性原理出发：
+# 强复合词直判（欠费/免费额度类无歧义词面），或计费名词 × 状态动词共现
+# （quota/balance/credit 与 insufficient/exhausted 等同时出现才构成计费
+# 语境）。厂商样例（DashScope Arrearage/AllocationQuota.FreeTierOnly）仅作
+# 测试验证，不作判据来源。保守方向安全：真额度错误漏判归为普通
+# ModelProviderError 可重试，远好于反向把权限/参数错误误判成终判。
+_QUOTA_STRONG_PATTERNS = ("arrearage", "欠费", "余额不足", "免费额度")
+_QUOTA_BILLING_NOUNS = ("quota", "balance", "credit", "额度", "余额", "配额")
+_QUOTA_BILLING_STATES = (
     "insufficient",
-    "balance",
-    "credit",
-    "欠费",
-    "余额不足",
-    "免费额度",
+    "exhausted",
+    "exceeded",
+    "depleted",
+    "used up",
+    "run out",
+    "top up",
+    "recharge",
+    "free tier",
+    "不足",
+    "耗尽",
+    "超限",
+    "用尽",
+    "充值",
 )
 
 
 def _is_quota_error(status_code: int | None, raw_detail: str) -> bool:
-    """判定是否为额度类错误：4xx（除 404）+ 错误文本命中计费语义词面。
+    """判定是否为额度类错误：4xx（除 404）+ 强复合词或名词×状态词共现。
 
     404 排除：「不存在」语义下 balance/credit 等词面（如 "check balance of
-    model name"）无计费含义，不应归类额度错误。
+    model name"）无计费含义，不应归类额度错误。429 由上游分支先行处理。
 
     Args:
         status_code: 服务商 HTTP 状态码。
@@ -155,7 +166,11 @@ def _is_quota_error(status_code: int | None, raw_detail: str) -> bool:
     if status_code is None or not (400 <= status_code < 500) or status_code == 404:
         return False
     lowered = raw_detail.lower()
-    return any(p in lowered for p in _QUOTA_TEXT_PATTERNS)
+    if any(p in lowered for p in _QUOTA_STRONG_PATTERNS):
+        return True
+    has_noun = any(p in lowered for p in _QUOTA_BILLING_NOUNS)
+    has_state = any(p in lowered for p in _QUOTA_BILLING_STATES)
+    return has_noun and has_state
 
 
 def translate_provider_error(exc: BaseException, model: str | None = None) -> ModelProviderError:
