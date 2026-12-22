@@ -1,13 +1,15 @@
 """用户查询/管理路径 DB 异常不得吞成 400 泄露 SQL，业务异常语义保持（D-2 同型治理回归）。
 
 覆盖 user_service 四处同型 catch-all（get_user_by_username/get_users/
-toggle_user_status/soft_delete_user）的 DB 异常泄露面治理。
+toggle_user_status/soft_delete_user）与 create_user 业务拒绝二次包装的消除。
 
 不变量：
 1. SQLAlchemyError 在上述四方法原样上抛——str(e) 含完整 SQL/绑定参数，包进
    UserOperationError 会经 400 响应直出泄露面；上抛后由全局 500 脱敏分支接管；
 2. 非 DB 的普通异常仍包成 UserOperationError（400 语义不回退）；
-3. UserError 业务异常（超管守卫等）保持原样穿透，不被 DB 分支误伤。
+3. UserError 业务异常（超管守卫等）保持原样穿透，不被 DB 分支误伤；
+4. create_user 的 UserCreationError（角色不存在）显式重抛，消息不再被
+   catch-all 二次包装加「创建用户失败」前缀。
 
 服务层用 SimpleNamespace + AsyncMock 伪造 repository（无需 DB）；app 层用最小
 FastAPI + global_exception_handler，经 httpx ASGITransport 断言脱敏响应。
@@ -23,6 +25,7 @@ from httpx import ASGITransport, AsyncClient
 from novamind.core.middleware.base_exception_handler import global_exception_handler
 from novamind.features.user.exceptions import (
     PermissionDeniedError,
+    UserCreationError,
     UserOperationError,
 )
 from novamind.features.user.services.user_service import UserService
@@ -167,6 +170,30 @@ async def test_soft_delete_user_super_admin_guard_passthrough():
 
     with pytest.raises(PermissionDeniedError):
         await svc.soft_delete_user(1)
+
+
+# ===== create_user：业务拒绝不再被二次包装 =====
+
+
+async def test_create_user_missing_role_no_double_wrap():
+    """角色不存在是精确业务拒绝，消息不再被 catch-all 加「创建用户失败」前缀。"""
+    svc = _svc(get_role_by_code=AsyncMock(return_value=None))
+
+    with pytest.raises(UserCreationError) as exc_info:
+        await svc.create_user("alice", "alice@t.com", "Password123!")
+
+    assert str(exc_info.value) == "角色 viewer 不存在"
+    assert "创建用户失败" not in str(exc_info.value)
+
+
+async def test_create_user_non_db_error_still_single_prefix():
+    """非 DB 异常仍包成 UserCreationError 且仅一层前缀（catch-all 语义保留）。"""
+    svc = _svc(create_user=AsyncMock(side_effect=RuntimeError("boom")))
+
+    with pytest.raises(UserCreationError) as exc_info:
+        await svc.create_user("alice", "alice@t.com", "Password123!")
+
+    assert str(exc_info.value) == "创建用户失败: boom"
 
 
 # ===== app 层：全局 500 脱敏分支接管，响应体不含 SQL =====

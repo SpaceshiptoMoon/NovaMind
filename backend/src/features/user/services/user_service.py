@@ -130,6 +130,10 @@ class UserService:
         except UserAlreadyExistsError:
             # 用户已存在，直接重新抛出异常
             raise
+        except UserCreationError:
+            # 角色不存在等创建期业务拒绝已带精确语义，显式重抛避免被下方
+            # catch-all 二次包装成「创建用户失败: 角色 x 不存在」失真前缀
+            raise
         except SQLAlchemyError as e:
             # D-2：注册路径的 DB 基础设施异常不得吞成业务错误——str(exc) 含完整
             # SQL/绑定参数，包进 UserCreationError 会经 400 响应直出泄露面；
