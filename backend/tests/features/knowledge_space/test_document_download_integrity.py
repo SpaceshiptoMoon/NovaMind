@@ -32,6 +32,16 @@ pytestmark = pytest.mark.unit
 _SHA = "a" * 64
 
 
+
+_originals: dict[str, object] = {}
+
+
+def _restore_module():
+    """测试结束立即恢复被 patch 的模块属性（进程级单例，泄漏会毒化后续测试）。"""
+    for name, value in _originals.items():
+        setattr(routes_module, name, value)
+
+
 def _build_app(document, download_bytes=b"file-bytes"):
     """组装只挂下载路由的极简 app。
 
@@ -45,8 +55,10 @@ def _build_app(document, download_bytes=b"file-bytes"):
 
     # validate_kb_access 在路由体内被直接 await 调用（非 Depends），必须 patch
     # 路由模块命名空间的名字才拦得住；permission 语义不是本测试的被测对象
-    original_kb_access = routes_module.validate_kb_access
+    _originals["validate_kb_access"] = routes_module.validate_kb_access
+    _originals["get_hidden_doc_ids_strict"] = routes_module.get_hidden_doc_ids_strict
     routes_module.validate_kb_access = AsyncMock(return_value=None)
+    routes_module.get_hidden_doc_ids_strict = AsyncMock(return_value=[])
 
     class _FakeSession:
         async def execute(self, *a, **k):
@@ -73,12 +85,6 @@ def _build_app(document, download_bytes=b"file-bytes"):
         download_document=AsyncMock(return_value=download_bytes),
     )
 
-    import atexit
-
-    def _restore():
-        routes_module.validate_kb_access = original_kb_access
-
-    atexit.register(_restore)
     return app
 
 
@@ -99,7 +105,10 @@ def test_download_response_carries_integrity_headers():
     document = SimpleNamespace(
         id=9, kb_id=1, filename="烹饪演示.mp4", file_hash=_SHA,
     )
-    headers, content = asyncio.run(_get_headers(document))
+    try:
+        headers, content = asyncio.run(_get_headers(document))
+    finally:
+        _restore_module()
 
     assert content == b"file-bytes"
     assert headers.get("etag") == f'"{_SHA}"'
@@ -113,7 +122,10 @@ def test_download_response_without_hash_omits_headers():
     document = SimpleNamespace(
         id=9, kb_id=1, filename="old.pdf", file_hash=None,
     )
-    headers, content = asyncio.run(_get_headers(document))
+    try:
+        headers, content = asyncio.run(_get_headers(document))
+    finally:
+        _restore_module()
 
     assert content == b"file-bytes"
     assert "etag" not in headers

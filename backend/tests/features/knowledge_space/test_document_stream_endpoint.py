@@ -77,12 +77,21 @@ def _document(file_type: str = "mp4", filename: str = "演示视频.mp4", size: 
     return SimpleNamespace(id=9, kb_id=1, filename=filename, file_type=file_type, file_size=size)
 
 
+_originals: dict[str, object] = {}
+
+
+def _restore_patched():
+    """测试结束立即恢复被 patch 的路由模块属性（泄漏会毒化后续测试）。"""
+    for name, value in _originals.items():
+        setattr(routes_module, name, value)
+
+
 def _build_app(document, range_calls: list[tuple[int, int]]):
     """只挂文档路由的极简 app；open_document_range 桩按区间切 _PAYLOAD 并记录调用。"""
     app = FastAPI()
     app.include_router(router, prefix="/spaces/{space_id}/kb")
 
-    original_kb_access = routes_module.validate_kb_access
+    _originals["validate_kb_access"] = routes_module.validate_kb_access
     routes_module.validate_kb_access = AsyncMock(return_value=None)
 
     def open_document_range(doc, start, length):
@@ -101,22 +110,14 @@ def _build_app(document, range_calls: list[tuple[int, int]]):
 
     # ensure_space_read 在路由体内被直接 await 调用（非 Depends），与
     # validate_kb_access 一样只能 patch 路由模块命名空间的名字
-    original_ensure_member = routes_module.ensure_space_read
+    _originals["ensure_space_read"] = routes_module.ensure_space_read
     routes_module.ensure_space_read = AsyncMock(
         return_value=SpaceMember(id=1, space_id=1, user_id=1, role="editor"),
     )
     # hidden 清单判定桩：空清单（全可见），避免假 db 触发 fail-closed 拒绝
-    original_hidden = routes_module.get_hidden_doc_ids_strict
+    _originals["get_hidden_doc_ids_strict"] = routes_module.get_hidden_doc_ids_strict
     routes_module.get_hidden_doc_ids_strict = AsyncMock(return_value=[])
 
-    import atexit
-
-    def _restore():
-        routes_module.validate_kb_access = original_kb_access
-        routes_module.ensure_space_read = original_ensure_member
-        routes_module.get_hidden_doc_ids_strict = original_hidden
-
-    atexit.register(_restore)
     return app
 
 
@@ -131,6 +132,7 @@ async def _stream(document, headers: dict | None = None):
 def test_range_request_returns_206_with_partial_body():
     """bytes=2-5 → 206、Content-Range/Length 正确、体为对应切片、MinIO 只读该区间。"""
     resp, calls = asyncio.run(_stream(_document(), {"Range": "bytes=2-5"}))
+    _restore_patched()
 
     assert resp.status_code == 206
     assert resp.content == _PAYLOAD[2:6]
@@ -145,6 +147,7 @@ def test_range_request_returns_206_with_partial_body():
 def test_no_range_returns_full_200_stream():
     """无 Range：200 全量流，Content-Length 为文件大小，仍宣告 Accept-Ranges。"""
     resp, calls = asyncio.run(_stream(_document()))
+    _restore_patched()
 
     assert resp.status_code == 200
     assert resp.content == _PAYLOAD
@@ -157,6 +160,7 @@ def test_no_range_returns_full_200_stream():
 def test_suffix_range_returns_tail():
     """bytes=-4 → 末尾 4 字节。"""
     resp, calls = asyncio.run(_stream(_document(), {"Range": "bytes=-4"}))
+    _restore_patched()
 
     n = len(_PAYLOAD)
     assert resp.status_code == 206
@@ -168,6 +172,7 @@ def test_suffix_range_returns_tail():
 def test_out_of_bounds_range_falls_back_to_full():
     """start 越界的 Range 不报 416，宽容退化为 200 全量（播放器仍可播）。"""
     resp, calls = asyncio.run(_stream(_document(), {"Range": "bytes=999-"}))
+    _restore_patched()
 
     assert resp.status_code == 200
     assert resp.content == _PAYLOAD
@@ -177,6 +182,7 @@ def test_out_of_bounds_range_falls_back_to_full():
 def test_mkv_mime_is_explicit_not_mimetypes():
     """mkv 走显式映射 video/x-matroska（mimetypes 在部分系统猜不出）。"""
     resp, _ = asyncio.run(_stream(_document(file_type="mkv", filename="a.mkv"), {"Range": "bytes=0-"}))
+    _restore_patched()
 
     assert resp.status_code == 206
     assert resp.headers["content-type"].startswith("video/x-matroska")
