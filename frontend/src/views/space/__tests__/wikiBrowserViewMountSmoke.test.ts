@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import type { VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import ElementPlus from 'element-plus'
 
 const routeState = vi.hoisted(() => ({
@@ -57,6 +58,9 @@ import WikiBrowserView from '../WikiBrowserView.vue'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // useSpaceAccess（权限重构引入）经 Pinia store 读访问上下文；空 store 按设计
+  // 降级为「读放行/写收起」，smoke 断言只覆盖读面骨架
+  setActivePinia(createPinia())
   routeState.params = { id: '1', kbId: '2' }
   routeState.query = {}
   // jsdom 未实现的浏览器 API
@@ -93,7 +97,7 @@ afterEach(() => {
 async function mountBrowser() {
   const wrapper = mount(WikiBrowserView, {
     global: {
-      plugins: [ElementPlus],
+      plugins: [ElementPlus, createPinia()],
       stubs: { RouterLink: true, RouterView: true },
     },
   })
