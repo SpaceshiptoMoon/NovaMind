@@ -85,6 +85,17 @@
           </div>
         </template>
 
+        <!-- 检索失败（非 200）：内联透出业务错误文案，与「无结果」空态区分（D-3） -->
+        <el-alert
+          v-else-if="hasSearched && !searching && searchError"
+          type="error"
+          :closable="false"
+          show-icon
+          class="gs-search-error"
+          :title="searchError"
+          description="请调整查询后重试，或切换语义 / 混合 / AI 问答档"
+        />
+
         <EmptyState
           v-else-if="hasSearched && !searching"
           variant="search"
@@ -185,6 +196,7 @@ import type {
 } from '@/api/types'
 import { SEARCH_PRESETS, getPreset, type SearchPresetKey } from '@/utils/searchModes'
 import { documentApi } from '@/api/knowledge'
+import { extractApiMessage } from '@/api'
 import { trackCitationClick } from '@/api/knowledge/spaceStats'
 
 const route = useRoute()
@@ -230,6 +242,8 @@ const total = ref(0)
 const elapsedMs = ref(0)
 const searchedKbs = ref(0)
 const skippedKbs = ref<GlobalSearchSkippedKb[]>([])
+// 检索失败（非 200）的业务错误文案：非空时内联展示，替代「无结果」空态（D-3）
+const searchError = ref<string | null>(null)
 const llmAnswer = ref<string | null>(null)
 const answerModel = ref<string | null>(null)
 const answerElapsedMs = ref<number | null>(null)
@@ -271,6 +285,7 @@ async function handleSearch() {
 
   searching.value = true
   hasSearched.value = true
+  searchError.value = null
   const preset = getPreset(presetKey.value)
   stopClip()
 
@@ -295,8 +310,10 @@ async function handleSearch() {
     answerElapsedMs.value = data.answer_elapsed_ms || null
     answerError.value = data.answer_error || null
     lastQuery.value = q
-  } catch {
-    // 请求失败已由拦截器统一提示（唯一 toast 点）
+  } catch (error) {
+    // 拦截器统一 toast（若有）之外，内联透出业务错误文案（信封 error.message），
+    // 与「无结果」空态区分——检索 400 被吞成「换个说法」空态是 D-3 的病灶
+    searchError.value = extractApiMessage(error) || '检索失败，请稍后重试'
     searchResults.value = []
     llmAnswer.value = null
     answerError.value = null
@@ -589,6 +606,11 @@ onMounted(applyRouteQuery)
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+}
+
+/* 检索失败内联错误（与空态互斥展示） */
+.gs-search-error {
+  margin-bottom: var(--space-4);
 }
 
 /* 未检索引导 */

@@ -148,6 +148,19 @@
             </div>
           </template>
 
+          <!-- 检索失败（非 200）：内联透出业务错误文案，与「无结果」空态区分（D-3） -->
+          <el-alert
+            v-else-if="hasSearched && searchError"
+            type="error"
+            :closable="false"
+            show-icon
+            class="search-error-alert"
+            :title="searchError"
+            description="请调整查询或检索参数后重试"
+          >
+            <el-button @click="handleResetAll">重置检索</el-button>
+          </el-alert>
+
           <!-- 空状态 -->
           <EmptyState
             v-else-if="hasSearched"
@@ -554,6 +567,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type InputInstance } from 'element-plus'
 import { Search, ArrowDown, Collection } from '@element-plus/icons-vue'
 import { knowledgeBaseApi, searchApi, documentApi } from '@/api/knowledge'
+import { extractApiMessage } from '@/api'
 import { useSpaceStore } from '@/stores/space'
 import { useUserStore } from '@/stores/user'
 import { trackCitationClick } from '@/api/knowledge/spaceStats'
@@ -650,6 +664,8 @@ function stopClip() {
 
 const searching = ref(false)
 const hasSearched = ref(false)
+// 检索失败（非 200）的业务错误文案：非空时内联展示，替代「无结果」空态（D-3）
+const searchError = ref<string | null>(null)
 // 高级参数墙默认收起（用户反馈：整墙平铺太丑）；顶部四组（范围/模式/阈值/LLM）
 // 保持常驻，工程参数点开高级设置再看
 const advancedCollapsed = ref<string[]>([])
@@ -765,6 +781,7 @@ function resetSession() {
   answerElapsedMs.value = null
   answerError.value = null
   originalMode.value = null
+  searchError.value = null
   hasSearched.value = false
   stopClip()
 }
@@ -934,6 +951,7 @@ async function handleSearch() {
 
   searching.value = true
   hasSearched.value = true
+  searchError.value = null
 
   const queryRewrite = searchForm.qrw_strategy
     ? {
@@ -999,8 +1017,10 @@ async function handleSearch() {
     answerElapsedMs.value = data.answer_elapsed_ms || null
     answerError.value = null
     originalMode.value = data.original_mode || null
-  } catch {
-    // 请求失败已由拦截器统一提示（唯一 toast 点）
+  } catch (error) {
+    // 拦截器统一 toast（若有）之外，内联透出业务错误文案（信封 error.message），
+    // 与「无结果」空态区分——检索失败被吞成「换个说法」空态是 D-3 的病灶
+    searchError.value = extractApiMessage(error) || '检索失败，请稍后重试'
     searchResults.value = []
     llmAnswer.value = null
     answerModel.value = null

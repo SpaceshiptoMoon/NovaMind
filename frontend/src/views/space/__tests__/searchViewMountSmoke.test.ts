@@ -157,6 +157,35 @@ describe('SearchView mount-smoke', () => {
     expect(searchApiMocks.search).toHaveBeenCalled()
     // 检索后：命令条出现，hero 主区让位
     expect(wrapper.find('.query-bar').exists()).toBe(true)
+    // 200 空列表 → 「无结果」空态，而非错误态（D-3 不误伤）
+    expect(wrapper.find('.empty-state').exists()).toBe(true)
+    expect(wrapper.find('.search-error-alert').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('检索 400（业务错误信封）时内联错误文案替代「无结果」空态（D-3）', async () => {
+    routeState.query = { q: '冒烟查询', kbId: '5' }
+    spaceApiMocks.getSpaces.mockResolvedValue({ items: [{ id: 1, name: '空间甲' }] })
+    knowledgeBaseApiMocks.getKnowledgeBases.mockResolvedValue({
+      items: [{ id: 5, name: '库乙', status: 1 }],
+    })
+    searchApiMocks.search.mockRejectedValue({
+      response: {
+        status: 400,
+        data: {
+          error: { code: 'EMBEDDING_ERROR', message: '向量模型未配置，无法执行语义检索' },
+        },
+      },
+    })
+
+    const wrapper = await mountSearch()
+
+    const errorAlert = wrapper.find('.search-error-alert')
+    expect(errorAlert.exists()).toBe(true)
+    expect(errorAlert.text()).toContain('向量模型未配置，无法执行语义检索')
+    // 错误态优先于空态：不得把失败吞成「换个说法」
+    expect(wrapper.find('.empty-state').exists()).toBe(false)
 
     wrapper.unmount()
   })
