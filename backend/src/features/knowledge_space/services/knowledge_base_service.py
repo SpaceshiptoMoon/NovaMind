@@ -153,22 +153,11 @@ class KnowledgeBaseService:
             "minio_prefix": f"kb/{kb.id}",
         }
 
-        # 5. 补充问题生成 LLM 模型配置
-        kb_config = kb.get_config()
-        config_updated = False
-
 
         # 严格模式（2026-12-18）：不再用创建者默认 LLM 自动回填 wiki/问题生成
         # 的模型——模型必须由用户在知识库配置中显式选择；未选时对应任务在
         # 运行期显式报错，而不是静默使用当时碰巧的默认模型。
 
-        if config_updated:
-            # SQLAlchemy 的 JSON 列存在「可变对象陷阱」：
-            # kb_config 与 kb.config 是同一个 dict 对象（由 get_config() 返回）
-            # 原地修改 kb_config 时，SQLAlchemy 内部的 committed_state 引用也被修改
-            # 导致后续赋值 kb.config = {**kb_config} 时，新旧值相同，不生成 UPDATE
-            # 因此必须用 flag_modified 显式标记列已变更
-            flag_modified(kb, "config")
         # 6. 提交事务（ES 索引已在空间创建时建立）
         await self.session.commit()
 

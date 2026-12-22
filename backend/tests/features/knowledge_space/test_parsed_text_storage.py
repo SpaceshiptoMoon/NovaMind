@@ -14,8 +14,8 @@ if str(BACKEND_ROOT) not in sys.path:
 from unittest.mock import AsyncMock
 
 import pytest
-from novamind.features.knowledge_space.api import document_routes
 from novamind.engines.document.media.audio.audio_utils import upload_parsed_text_to_minio
+from novamind.features.knowledge_space.api import document_routes
 from novamind.features.knowledge_space.models.document import Document
 
 pytestmark = pytest.mark.unit
