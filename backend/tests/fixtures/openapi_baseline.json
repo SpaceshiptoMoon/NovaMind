@@ -5258,16 +5258,14 @@
         "type": "object"
       },
       "MemberPermissionsUpdate": {
-        "description": "更新成员细粒度权限请求\n\ncustom_permissions 为 resource → action → bool 的覆盖映射，仅设需覆盖项；\n未列出的 (resource, action) 回退到角色默认。PUT 为全量替换语义。\n合法键见 SpaceAccessChecker.CAPABILITY_KEYS。",
+        "description": "更新成员细粒度权限请求\n\ncustom_permissions 为 resource → action → 覆盖值 的映射，仅设需覆盖项；\n未列出的 (resource, action) 回退到角色默认。PUT 为全量替换语义。\n值形态：能力键为 bool（见 SpaceAccessChecker.CAPABILITY_KEYS），\ndocuments.hidden_doc_ids 为正整数文档 ID 清单（清单型，语义不同故\n不能在 schema 层锁 bool—— stricter 校验由服务层\nSpaceAccessChecker.validate_custom_permissions 统一执行）。",
         "properties": {
           "custom_permissions": {
             "additionalProperties": {
-              "additionalProperties": {
-                "type": "boolean"
-              },
+              "additionalProperties": true,
               "type": "object"
             },
-            "description": "细粒度权限覆盖（resource→action→bool）",
+            "description": "细粒度权限覆盖：能力键=bool，documents.hidden_doc_ids=int 清单",
             "title": "Custom Permissions",
             "type": "object"
           }
@@ -8107,6 +8105,37 @@
         "title": "SetDefaultModelRequest",
         "type": "object"
       },
+      "SpaceAccessInfo": {
+        "description": "空间访问上下文摘要（后端 resolve_space_access 判定结果的透出）。\n\n前端按钮/入口渲染只看这份上下文（UI=API 同源），不得自行推断角色。",
+        "properties": {
+          "can_read": {
+            "default": true,
+            "description": "当前用户是否可读空间内容",
+            "title": "Can Read",
+            "type": "boolean"
+          },
+          "effective_role": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "生效空间角色: 0-查看者, 1-编辑者, 2-管理员；非成员为 null",
+            "title": "Effective Role"
+          },
+          "is_member": {
+            "default": false,
+            "description": "当前用户是否为空间 ACTIVE 成员",
+            "title": "Is Member",
+            "type": "boolean"
+          }
+        },
+        "title": "SpaceAccessInfo",
+        "type": "object"
+      },
       "SpaceConfig": {
         "description": "空间配置（对应模型中的 config JSON 字段）\n\n模型选择口径：空间级只承载 embedding（向量口径与空间 ES 索引维度绑定，\n必须全空间一致）；LLM/VLM/ASR 等解析类模型在知识库级配置\n（parsing.* / question_generation.llm / wiki.llm）。",
         "properties": {
@@ -8438,6 +8467,17 @@
       "SpaceResponse": {
         "description": "空间响应",
         "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpaceAccessInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "当前用户对该空间的访问上下文（列表端点可能省略）"
+          },
           "config": {
             "anyOf": [
               {

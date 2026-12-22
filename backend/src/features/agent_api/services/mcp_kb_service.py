@@ -112,30 +112,55 @@ class McpKbService:
         )
         from novamind.features.knowledge_space.models.knowledge_space import (
             KnowledgeSpace,
+            SpaceStatus,
+            SpaceVisibility,
         )
-        from sqlalchemy import select
+        from sqlalchemy import or_, select
 
         if space_id is None:
-            # 用户所属空间（成员表 join 空间表，只看未删空间）
-            from novamind.features.knowledge_space.models.space_member import SpaceMember
+            # 可检索空间与全站读谓词同源：成员 ∨ TEAM ∨ PUBLIC（未删、活跃）
+            from novamind.features.knowledge_space.models.space_member import (
+                MemberStatus,
+                SpaceMember,
+            )
 
-            rows = (await self.session.execute(
-                select(KnowledgeSpace.id, KnowledgeSpace.name)
-                .join(SpaceMember, SpaceMember.space_id == KnowledgeSpace.id)
+            member_space_ids = (
+                select(SpaceMember.space_id)
                 .where(
                     SpaceMember.user_id == user_id,
+                    SpaceMember.status == MemberStatus.ACTIVE,
+                )
+                .scalar_subquery()
+            )
+            rows = (await self.session.execute(
+                select(KnowledgeSpace.id, KnowledgeSpace.name)
+                .where(
                     KnowledgeSpace.deleted_at.is_(None),
+                    KnowledgeSpace.status == SpaceStatus.ACTIVE,
+                    or_(
+                        KnowledgeSpace.id.in_(member_space_ids),
+                        KnowledgeSpace.visibility.in_(
+                            (SpaceVisibility.TEAM, SpaceVisibility.PUBLIC)
+                        ),
+                    ),
                 )
                 .order_by(KnowledgeSpace.id)
             )).all()
             if not rows:
-                raise ToolTextError("你尚未加入任何知识空间，无法检索。请先在 NovaMind 中加入空间。")
+                raise ToolTextError("你尚未加入任何可检索的知识空间，无法检索。请先在 NovaMind 中加入空间。")
             if len(rows) > 1:
                 candidates = "、".join(f"{r.id}({r.name})" for r in rows)
                 raise ToolTextError(
-                    f"你属于多个知识空间，请指定 space_id 参数。候选：{candidates}"
+                    f"可检索的知识空间有多个，请指定 space_id 参数。候选：{candidates}"
                 )
             space_id = rows[0].id
+        else:
+            # 显式指定 space_id 时校验可读（与读闸门同源：成员 ∨ 管理员 ∨ TEAM/PUBLIC）
+            from novamind.features.knowledge_space.api.dependencies import (
+                ensure_space_read,
+            )
+
+            await ensure_space_read(space_id, user_id, self.session)
 
         if kb_id is None:
             kb = (await self.session.execute(

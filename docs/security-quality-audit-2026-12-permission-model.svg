@@ -1,0 +1,230 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 1620" font-family="'PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK SC',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4A5568"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#C53030"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#38A169"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="1440" height="1620" fill="#FAFBFC"/>
+  <text x="60" y="52" font-size="26" font-weight="700" fill="#1A202C">NovaMind 知识库权限模型全景图</text>
+  <text x="60" y="80" font-size="13" fill="#718096">四层闸门 · 角色矩阵 · custom_permissions 覆盖层 · 已知断裂点（红）　生成于 2026-12-14，依据 backend/src/features/knowledge_space 源码审计</text>
+
+  <!-- ============ ① 实体与归属关系 ============ -->
+  <rect x="60" y="108" width="6" height="20" fill="#3182CE"/>
+  <text x="76" y="124" font-size="17" font-weight="700" fill="#2D3748">① 实体与归属关系</text>
+
+  <!-- users -->
+  <rect x="60" y="150" width="190" height="96" rx="8" fill="#EEF2F7" stroke="#4A5568" stroke-width="1.4"/>
+  <text x="75" y="174" font-size="15" font-weight="700" fill="#1A202C">users</text>
+  <text x="75" y="198" font-size="12.5" fill="#4A5568">is_admin（系统管理员）</text>
+  <text x="75" y="218" font-size="12.5" fill="#22543A">旁路直通全部门（见②）</text>
+
+  <!-- knowledge_spaces -->
+  <rect x="400" y="150" width="260" height="110" rx="8" fill="#EEF2F7" stroke="#4A5568" stroke-width="1.4"/>
+  <text x="415" y="174" font-size="15" font-weight="700" fill="#1A202C">knowledge_spaces</text>
+  <text x="415" y="196" font-size="12.5" fill="#4A5568">visibility: 0 私有 / 1 团队 / 2 公开</text>
+  <text x="415" y="214" font-size="12.5" fill="#4A5568">status: 1 活跃 / 2 归档 / 3 删除</text>
+  <text x="415" y="232" font-size="12.5" fill="#4A5568">deleted_at（软删 ⇒ 按"不存在"拒）</text>
+  <text x="400" y="282" font-size="12.5" font-weight="700" fill="#C53030">⚠ visibility TEAM(1) 全仓库无实现 ⇒ 行为等同私有</text>
+
+  <!-- space_members -->
+  <rect x="400" y="306" width="260" height="128" rx="8" fill="#EEF2F7" stroke="#4A5568" stroke-width="1.4"/>
+  <text x="415" y="330" font-size="15" font-weight="700" fill="#1A202C">space_members（成员关系行）</text>
+  <text x="415" y="352" font-size="12.5" fill="#4A5568">role: 0 VIEWER / 1 EDITOR / 2 ADMIN</text>
+  <text x="415" y="370" font-size="12.5" fill="#4A5568">status: 0 暂停 / 1 活跃 / 2 待接受</text>
+  <text x="415" y="388" font-size="12.5" fill="#4A5568">custom_permissions（JSON，见③④）</text>
+  <text x="415" y="406" font-size="12.5" fill="#4A5568">邀请: token · 72h · invited_by</text>
+  <text x="415" y="424" font-size="12.5" fill="#4A5568">权限主体 = 用户 × 空间，非全局属性</text>
+
+  <!-- knowledge_bases -->
+  <rect x="780" y="150" width="250" height="96" rx="8" fill="#EEF2F7" stroke="#4A5568" stroke-width="1.4"/>
+  <text x="795" y="174" font-size="15" font-weight="700" fill="#1A202C">knowledge_bases</text>
+  <text x="795" y="198" font-size="12.5" fill="#4A5568">status: 活跃 / 归档（归档拒写）</text>
+  <text x="795" y="218" font-size="12.5" fill="#4A5568">无自身权限字段 ⇒ 继承空间</text>
+
+  <!-- documents -->
+  <rect x="1120" y="150" width="260" height="96" rx="8" fill="#EEF2F7" stroke="#4A5568" stroke-width="1.4"/>
+  <text x="1135" y="174" font-size="15" font-weight="700" fill="#1A202C">documents</text>
+  <text x="1135" y="198" font-size="12.5" fill="#4A5568">无自身权限字段 ⇒ 继承空间</text>
+  <text x="1135" y="218" font-size="12.5" fill="#742A2A">唯一例外：按成员隐藏（见④）</text>
+
+  <!-- edges part1 -->
+  <line x1="250" y1="188" x2="394" y2="188" stroke="#4A5568" stroke-width="1.6" marker-end="url(#arr)"/>
+  <text x="322" y="180" font-size="12" fill="#4A5568" text-anchor="middle">owner_id</text>
+  <line x1="650" y1="188" x2="774" y2="188" stroke="#4A5568" stroke-width="1.6" marker-end="url(#arr)"/>
+  <text x="712" y="180" font-size="12" fill="#4A5568" text-anchor="middle">1:N</text>
+  <line x1="1030" y1="188" x2="1114" y2="188" stroke="#4A5568" stroke-width="1.6" marker-end="url(#arr)"/>
+  <text x="1072" y="180" font-size="12" fill="#4A5568" text-anchor="middle">1:N</text>
+  <path d="M 160 246 C 160 330, 300 360, 394 366" fill="none" stroke="#4A5568" stroke-width="1.6" marker-end="url(#arr)"/>
+  <text x="210" y="330" font-size="12" fill="#4A5568">M:N</text>
+  <line x1="530" y1="306" x2="530" y2="266" stroke="#4A5568" stroke-width="1.6" marker-end="url(#arr)"/>
+  <text x="544" y="292" font-size="12" fill="#4A5568">(space_id, user_id) 唯一</text>
+
+  <!-- ============ ② 四层闸门 ============ -->
+  <rect x="60" y="452" width="6" height="20" fill="#3182CE"/>
+  <text x="76" y="468" font-size="17" font-weight="700" fill="#2D3748">② 请求判定流：四层闸门（每层隐含上层判定）</text>
+
+  <!-- entry -->
+  <rect x="300" y="490" width="430" height="44" rx="8" fill="#F7FAFC" stroke="#A0AEC0" stroke-width="1.4"/>
+  <text x="515" y="517" font-size="14" font-weight="700" fill="#2D3748" text-anchor="middle">HTTP 请求（携带 JWT / API key）</text>
+  <line x1="515" y1="534" x2="515" y2="556" stroke="#4A5568" stroke-width="1.6" marker-end="url(#arr)"/>
+
+  <!-- bypass green -->
+  <rect x="850" y="490" width="520" height="44" rx="8" fill="#F0FFF4" stroke="#38A169" stroke-width="1.4" stroke-dasharray="6 4"/>
+  <text x="862" y="509" font-size="12.5" font-weight="700" fill="#22543A">旁路：系统管理员 is_admin ⇒ 直通全部门</text>
+  <text x="862" y="527" font-size="12" fill="#22543A">无成员行时内存构造虚拟 ADMIN 成员（不落库）</text>
+  <line x1="730" y1="512" x2="844" y2="512" stroke="#38A169" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#arrGreen)"/>
+
+  <!-- L1 -->
+  <rect x="300" y="560" width="430" height="92" rx="8" fill="#EBF4FF" stroke="#3182CE" stroke-width="1.6"/>
+  <text x="316" y="583" font-size="14" font-weight="700" fill="#2B6CB0">L1　validate_space_access</text>
+  <text x="316" y="604" font-size="12.5" fill="#2D3748">空间存在 + 未软删 + 未归档 → 成员 ∨ PUBLIC</text>
+  <text x="316" y="624" font-size="12.5" fill="#742A2A">⚠ 判定只认 PUBLIC：TEAM(1) 落入"非 PUBLIC 即拒"</text>
+  <text x="316" y="643" font-size="12" fill="#4A5568">用于：空间详情/配置 · Wiki 读 · 空间内检索</text>
+  <line x1="515" y1="652" x2="515" y2="668" stroke="#4A5568" stroke-width="1.6" marker-end="url(#arr)"/>
+
+  <!-- L2 -->
+  <rect x="300" y="672" width="430" height="64" rx="8" fill="#EBF4FF" stroke="#3182CE" stroke-width="1.6"/>
+  <text x="316" y="695" font-size="14" font-weight="700" fill="#2B6CB0">L2　validate_space_member</text>
+  <text x="316" y="716" font-size="12.5" fill="#2D3748">必须是 ACTIVE 成员（status=1）</text>
+  <text x="316" y="731" font-size="12" fill="#4A5568">用于：文档/KB 列表与详情 · 统计 · ops · 评测</text>
+  <line x1="515" y1="736" x2="515" y2="752" stroke="#4A5568" stroke-width="1.6" marker-end="url(#arr)"/>
+
+  <!-- L3 -->
+  <rect x="300" y="756" width="430" height="64" rx="8" fill="#EBF4FF" stroke="#3182CE" stroke-width="1.6"/>
+  <text x="316" y="779" font-size="14" font-weight="700" fill="#2B6CB0">L3　validate_space_editor</text>
+  <text x="316" y="800" font-size="12.5" fill="#2D3748">成员且 role ≥ EDITOR（纯角色比较，不读覆盖层）</text>
+  <text x="316" y="815" font-size="12" fill="#4A5568">用于：上传文档 · 建/改/归档 KB · KB 配置</text>
+  <line x1="515" y1="820" x2="515" y2="836" stroke="#4A5568" stroke-width="1.6" marker-end="url(#arr)"/>
+
+  <!-- L4 -->
+  <rect x="300" y="840" width="430" height="64" rx="8" fill="#EBF4FF" stroke="#3182CE" stroke-width="1.6"/>
+  <text x="316" y="863" font-size="14" font-weight="700" fill="#2B6CB0">L4　validate_space_admin</text>
+  <text x="316" y="884" font-size="12.5" fill="#2D3748">成员且 role = ADMIN</text>
+  <text x="316" y="899" font-size="12" fill="#4A5568">用于：改/删空间 · 邀请/改角色/移除成员</text>
+
+  <!-- resource boxes right -->
+  <rect x="850" y="560" width="520" height="92" rx="8" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.2"/>
+  <text x="862" y="590" font-size="12.5" fill="#4A5568">资源：空间详情/配置 · Wiki 读 · 空间内检索</text>
+  <text x="862" y="612" font-size="12.5" fill="#4A5568">检索可见：成员 ∨ PUBLIC（search_routes）</text>
+  <text x="862" y="634" font-size="12" fill="#742A2A">但文档/KB 列表在 L2 ⇒ 公开访客落地页 403（口径倒挂）</text>
+
+  <rect x="850" y="672" width="520" height="64" rx="8" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.2"/>
+  <text x="862" y="698" font-size="12.5" fill="#4A5568">资源：文档 列表/详情/分块/下载/预览 · KB 列表/详情</text>
+  <text x="862" y="720" font-size="12.5" fill="#4A5568">统计 · knowledge_ops · evaluation</text>
+
+  <rect x="850" y="756" width="520" height="64" rx="8" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.2"/>
+  <text x="862" y="782" font-size="12.5" fill="#4A5568">资源：上传文档 · 建/改/归档 KB · 改 KB 配置 · 标签编辑</text>
+  <text x="862" y="804" font-size="12" fill="#742A2A">⚠ 唯独 Wiki 写不在此层（见左侧红块）</text>
+
+  <rect x="850" y="840" width="520" height="64" rx="8" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.2"/>
+  <text x="862" y="866" font-size="12.5" fill="#4A5568">资源：改/删空间 · 邀请/改角色/移除成员</text>
+  <text x="862" y="888" font-size="12" fill="#4A5568">owner 不可降级/移除 · 至少保留一名 ADMIN</text>
+
+  <!-- dashed connectors L->resource -->
+  <line x1="730" y1="606" x2="844" y2="606" stroke="#A0AEC0" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <line x1="730" y1="704" x2="844" y2="704" stroke="#A0AEC0" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <line x1="730" y1="788" x2="844" y2="788" stroke="#A0AEC0" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <line x1="730" y1="872" x2="844" y2="872" stroke="#A0AEC0" stroke-width="1.2" stroke-dasharray="5 4"/>
+
+  <!-- red callout 1: wiki write -->
+  <rect x="60" y="545" width="215" height="168" rx="8" fill="#FFF5F5" stroke="#C53030" stroke-width="1.6"/>
+  <text x="72" y="568" font-size="12.5" font-weight="700" fill="#742A2A">⚠ 越级断裂：Wiki 写</text>
+  <text x="72" y="590" font-size="12" fill="#742A2A">建页/改页/删页/回滚/重建</text>
+  <text x="72" y="608" font-size="12" fill="#742A2A">只挂 L1（成员∨PUBLIC），</text>
+  <text x="72" y="626" font-size="12" fill="#742A2A">validate_kb_writable 仅查</text>
+  <text x="72" y="644" font-size="12" fill="#742A2A">KB 存在/归档，不查角色</text>
+  <text x="72" y="668" font-size="12" font-weight="700" fill="#C53030">⇒ 公开空间任意登录用户</text>
+  <text x="72" y="686" font-size="12" font-weight="700" fill="#C53030">可写 Wiki（VIEWER 也可）</text>
+  <line x1="275" y1="620" x2="294" y2="616" stroke="#C53030" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrRed)"/>
+
+  <!-- red callout 2: autofix -->
+  <rect x="60" y="730" width="215" height="96" rx="8" fill="#FFF5F5" stroke="#C53030" stroke-width="1.6"/>
+  <text x="72" y="753" font-size="12.5" font-weight="700" fill="#742A2A">⚠ 无门断裂：Wiki autofix</text>
+  <text x="72" y="775" font-size="12" fill="#742A2A">连 L1 都没挂（仅查 KB）</text>
+  <text x="72" y="795" font-size="12" font-weight="700" fill="#C53030">⇒ 任意空间（含私有）可被</text>
+  <text x="72" y="813" font-size="12" font-weight="700" fill="#C53030">触发破坏性自动修复</text>
+  <line x1="275" y1="778" x2="294" y2="780" stroke="#C53030" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrRed)"/>
+
+  <!-- ============ ③ 角色矩阵 + 覆盖层 ============ -->
+  <rect x="60" y="948" width="6" height="20" fill="#3182CE"/>
+  <text x="76" y="964" font-size="17" font-weight="700" fill="#2D3748">③ 角色默认能力 × custom_permissions 覆盖层</text>
+
+  <!-- table header -->
+  <rect x="60" y="984" width="620" height="36" fill="#EDF2F7" stroke="#CBD5E0" stroke-width="1.2"/>
+  <text x="76" y="1007" font-size="13" font-weight="700" fill="#2D3748">能力</text>
+  <text x="404" y="1007" font-size="13" font-weight="700" fill="#2D3748" text-anchor="middle">VIEWER</text>
+  <text x="490" y="1007" font-size="13" font-weight="700" fill="#2D3748" text-anchor="middle">EDITOR</text>
+  <text x="598" y="1007" font-size="13" font-weight="700" fill="#2D3748" text-anchor="middle">ADMIN</text>
+  <!-- rows -->
+  <rect x="60" y="1020" width="620" height="40" fill="#FFFFFF" stroke="#CBD5E0" stroke-width="1.2"/>
+  <text x="76" y="1045" font-size="13" fill="#2D3748">读空间 / 文档 / 检索</text>
+  <text x="404" y="1045" font-size="14" fill="#38A169" text-anchor="middle">✅</text>
+  <text x="490" y="1045" font-size="14" fill="#38A169" text-anchor="middle">✅</text>
+  <text x="598" y="1045" font-size="14" fill="#38A169" text-anchor="middle">✅</text>
+  <rect x="60" y="1060" width="620" height="40" fill="#FFFFFF" stroke="#CBD5E0" stroke-width="1.2"/>
+  <text x="76" y="1085" font-size="13" fill="#2D3748">上传·删文档 / 建·改·归档 KB / KB 配置</text>
+  <text x="404" y="1085" font-size="14" fill="#C53030" text-anchor="middle">❌</text>
+  <text x="490" y="1085" font-size="14" fill="#38A169" text-anchor="middle">✅</text>
+  <text x="598" y="1085" font-size="14" fill="#38A169" text-anchor="middle">✅</text>
+  <rect x="60" y="1100" width="620" height="40" fill="#FFFFFF" stroke="#CBD5E0" stroke-width="1.2"/>
+  <text x="76" y="1125" font-size="13" fill="#2D3748">成员管理 / 空间设置 / 删空间</text>
+  <text x="404" y="1125" font-size="14" fill="#C53030" text-anchor="middle">❌</text>
+  <text x="490" y="1125" font-size="14" fill="#C53030" text-anchor="middle">❌</text>
+  <text x="598" y="1125" font-size="14" fill="#38A169" text-anchor="middle">✅</text>
+  <text x="60" y="1164" font-size="12" fill="#718096">owner ＝ 创建空间时的首个 ADMIN；保护规则：owner 不可降级/移除 · 至少保留一名 ADMIN（member_service）</text>
+
+  <!-- custom_permissions box -->
+  <rect x="760" y="984" width="610" height="180" rx="8" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.4"/>
+  <text x="776" y="1008" font-size="14" font-weight="700" fill="#2D3748">custom_permissions 覆盖层（SpaceAccessChecker）</text>
+  <text x="776" y="1032" font-size="12.5" fill="#4A5568">设计：覆盖 &gt; 角色默认。键：knowledge_bases.manage · documents.upload/delete/delete_any · members.invite/manage</text>
+  <text x="776" y="1062" font-size="12.5" font-weight="700" fill="#C53030">现实：路由闸门走纯角色比较（is_editor_or_above / is_admin），不读本字段</text>
+  <text x="776" y="1084" font-size="12.5" fill="#742A2A">唯一消费点 member_service.invite 又被路由 L4 挡住 ⇒ 能力型覆盖实际不可达</text>
+  <text x="776" y="1112" font-size="12.5" font-weight="700" fill="#22543A">✅ 存活键仅 documents.hidden_doc_ids（清单型，见④）</text>
+  <text x="776" y="1140" font-size="12" fill="#718096">管理 UI 可给 VIEWER 配"允许上传"，但 API 不认 ⇒ 前后端都出现"配了没用"的假配置</text>
+
+  <!-- ============ ④ 文档级权限 / 检索口径 / 旁路 ============ -->
+  <rect x="60" y="1236" width="6" height="20" fill="#3182CE"/>
+  <text x="76" y="1252" font-size="17" font-weight="700" fill="#2D3748">④ 文档级权限 · 检索口径 · 外部旁路</text>
+
+  <!-- hidden_doc_ids -->
+  <rect x="60" y="1272" width="640" height="170" rx="8" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.4"/>
+  <text x="76" y="1296" font-size="14" font-weight="700" fill="#2D3748">文档级权限：hidden_doc_ids（挂在成员行 custom_permissions）</text>
+  <text x="76" y="1320" font-size="12.5" fill="#4A5568">成员行.custom_permissions.documents.hidden_doc_ids = [doc_id…] ⇒ 对该成员隐藏</text>
+  <text x="76" y="1346" font-size="12.5" font-weight="700" fill="#22543A">✅ 检索结果层过滤（document_permission_filter；引擎无权限、宿主剔除；缓存按 user_id 分段）</text>
+  <text x="76" y="1372" font-size="12.5" font-weight="700" fill="#C53030">❌ 文档 列表/详情/分块/下载/预览 未接过滤 ⇒ 拿到 ID 即可直访绕过</text>
+  <text x="76" y="1396" font-size="12.5" fill="#742A2A">过滤查询失败 fail-open 放行；bypass_document_permission 仅内部归因 worker，未暴露 API</text>
+  <text x="76" y="1424" font-size="12" fill="#718096">公开空间非成员：hidden 清单为空 = 全可见（无成员行不查清单）</text>
+
+  <!-- search scopes -->
+  <rect x="760" y="1272" width="610" height="118" rx="8" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.4"/>
+  <text x="776" y="1296" font-size="14" font-weight="700" fill="#2D3748">检索可见范围：三处口径不一致</text>
+  <text x="776" y="1320" font-size="12.5" fill="#2D3748">空间内检索 = 成员 ∨ PUBLIC（search_routes → L1）</text>
+  <text x="776" y="1342" font-size="12.5" fill="#2D3748">全局检索 = 成员空间 ∪ PUBLIC 空间（global_search fan-out）</text>
+  <text x="776" y="1364" font-size="12.5" fill="#2D3748">MCP 网关 = 仅成员空间</text>
+  <text x="776" y="1382" font-size="12" fill="#C53030">⚠ MCP 忽略 PUBLIC ⇒ 与页面检索可见范围不一致</text>
+
+  <!-- agent api bypass -->
+  <rect x="760" y="1404" width="610" height="64" rx="8" fill="#FFFAF0" stroke="#DD6B20" stroke-width="1.4"/>
+  <text x="776" y="1428" font-size="13" font-weight="700" fill="#7B341E">旁路：agent_api 的 API key（nvm_ 前缀）</text>
+  <text x="776" y="1450" font-size="12.5" fill="#7B341E">完整继承创建者身份（含 is_admin），无 scope / 无过期，吊销是唯一回收手段</text>
+
+  <!-- ============ 图例 ============ -->
+  <rect x="60" y="1500" width="14" height="14" fill="#EBF4FF" stroke="#3182CE" stroke-width="1.4"/>
+  <text x="82" y="1512" font-size="12.5" fill="#4A5568">正常闸门</text>
+  <rect x="180" y="1500" width="14" height="14" fill="#FFF5F5" stroke="#C53030" stroke-width="1.4"/>
+  <text x="202" y="1512" font-size="12.5" fill="#4A5568">断裂 / 风险</text>
+  <rect x="300" y="1500" width="14" height="14" fill="#F0FFF4" stroke="#38A169" stroke-width="1.4" stroke-dasharray="4 3"/>
+  <text x="322" y="1512" font-size="12.5" fill="#4A5568">直通 / 存活能力</text>
+  <rect x="460" y="1500" width="14" height="14" fill="#F7FAFC" stroke="#CBD5E0" stroke-width="1.2"/>
+  <text x="482" y="1512" font-size="12.5" fill="#4A5568">资源 / 设计意图</text>
+  <rect x="600" y="1500" width="14" height="14" fill="#FFFAF0" stroke="#DD6B20" stroke-width="1.4"/>
+  <text x="622" y="1512" font-size="12.5" fill="#4A5568">外部旁路</text>
+  <text x="740" y="1512" font-size="12" fill="#A0AEC0">L1–L4 依次向下隐含上层判定；虚线 = 该闸门放行后触达的资源面</text>
+</svg>

@@ -111,6 +111,26 @@ class MemberRepository:
         result = await self.session.execute(query)
         return result.scalar_one_or_none()
 
+    async def get_active_role_map(self, user_id: int) -> dict[int, int]:
+        """查用户全部 ACTIVE 成员关系的 ``space_id → role`` 映射。
+
+        列表端点批量填充访问上下文（AccessContext）用：一次查询替代逐空间
+        N+1；非成员空间缺键。
+
+        Args:
+            user_id: 用户 ID。
+
+        Returns:
+            ``{space_id: SpaceRole 值}`` 映射。
+        """
+        rows = (await self.session.execute(
+            select(SpaceMember.space_id, SpaceMember.role).where(
+                SpaceMember.user_id == user_id,
+                SpaceMember.status == MemberStatus.ACTIVE,
+            )
+        )).all()
+        return {space_id: role for space_id, role in rows}
+
     async def get_by_space_and_user(
         self,
         space_id: int,

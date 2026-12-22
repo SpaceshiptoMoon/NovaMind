@@ -2,6 +2,8 @@
 
 > 权威参考：本文档描述系统权限机制的设计与边界。代码改动涉及权限时，同步更新本文。
 > 2026-08-30 按三级全局模型定稿重写（原三层调研版已被取代）。
+> 2026-12-14 权限重构（feat/kb-permission-refactor）：空间资源面收敛为「单一可读性谓词 + 三层闸门」，
+> TEAM 可见性兑现，文档级 hidden 清单接全读路径并 fail-closed，Wiki 写挂角色门，禁用管理员即阻断。
 
 ## 总览
 
@@ -70,17 +72,65 @@
 
 **管理端点**：`GET/PUT /users/{id}/app-access`（`user.manage` 守卫，PUT 全量替换被禁集合）；前端在 `/users/me/permissions` 的 `disabled_apps` 一次拉全。
 
-**安全语义**：admin 直通依据 JWT claims（≤30 分钟陈旧性——刚降级的管理员最长残留一个 access token 周期；撤销类检查不受影响，端点认证层仍强制）。这是产品可见性控制与安全边界的取舍，已注明。
+**安全语义**：`role_code` 是 **DB 派生**（`get_auth_status` → Redis 快照 TTL 60s，全部用户写入口/角色变更主动失效），
+非 JWT 断言——降级/禁用最迟 60s 生效（权限码缓存另加 ≤5min）。禁用（含管理员）在认证链无条件阻断
+（2026-12-14 起删除 admin 豁免；应急通道由不可禁用的 `is_super_admin` 种子账号承担）。
 
 ## 空间资源面（features/knowledge_space）
 
-独立于全局层与应用层，查 `space_members` 表：
+独立于全局层与应用层。模型：**可见性只管读、写永远要显式角色、文档级清单只收窄读**——
+三个机制各只有单向作用力，任何机制都不能被意外用来授予另一方向的权限。
 
-- `SpaceRole: VIEWER(0) < EDITOR(1) < ADMIN(2)`，空间 owner 天然 ADMIN
-- 实现类：`services/permission_service.py::SpaceAccessChecker`
-- 判断顺序：`custom_permissions` JSON（`resource → action → bool`，显式覆盖优先）→ 无覆盖回退角色层级
-- 邀请机制：invite_token + 72 小时过期 + PENDING 状态流转
-- 被拉进空间并给予角色，才能操作该空间内容——「除非把我拉到对应空间」的执行点
+### 角色与可见性
+
+- `SpaceRole: VIEWER(0) < EDITOR(1) < ADMIN(2)`，空间 owner 天然 ADMIN（受保护：不可降级/移除，空间至少保留一名 ADMIN）
+- `SpaceVisibility`：
+  - **PRIVATE(0)** 仅成员
+  - **TEAM(1)** 登录用户可读、可被检索，**不进公开目录**（GitLab internal 语义；2026-12-14 前 TEAM 无实现等同私有）
+  - **PUBLIC(2)** 登录用户可读 + 进公开目录（`GET /spaces/public`）+ 搜索曝光；不做匿名读（自部署默认）
+- 邀请机制：invite_token + 72 小时过期 + PENDING 状态流转；公开空间**没有**凭公开即可加入的路径
+
+### 单一可读性谓词（2026-12-14 起）
+
+`api/dependencies.py::resolve_space_access(space, user_id, db) → SpaceAccessContext{can_read, is_member, effective_role}`
+是全站读判定的**唯一出口**，禁止第二实现：
+
+```
+can_read = ACTIVE成员 ∨ 系统管理员(虚拟ADMIN) ∨ (visibility ∈ {TEAM, PUBLIC})
+```
+
+三道闸门全部从它派生：
+
+| 闸门 | 判定 | 消费面 |
+|---|---|---|
+| READ `validate_space_access` / `ensure_space_read` | 上述谓词 | 空间详情/配置、文档与KB列表详情、分块/下载/预览/媒体流、Wiki 读、空间内检索、全局检索、MCP |
+| WRITE `validate_space_editor` | 成员 ∧ role≥EDITOR | 上传/删文档、建/改/归档 KB、KB 配置、**Wiki 写（建/改/删页/回滚/重建/issue 状态）** |
+| ADMIN `validate_space_admin` | 成员 ∧ role=ADMIN | 改/删空间、成员管理、**Wiki autofix** |
+
+可见性放行的非成员在 READ 闸门返回 `member=None`（访客形态）。
+
+### 文档级权限（hidden_doc_ids）
+
+- 挂在成员行 `custom_permissions.documents.hidden_doc_ids`（deny 清单，只对该成员收窄读；仅作用于显式成员，访客无清单）
+- **全读路径生效**（2026-12-14 前只在检索层，文档列表/详情/下载可绕过）：文档列表（查询层 exclude）、
+  详情/分块/下载/预览/图片/音频/解析文本/页面/抽帧/chunk 定位/复审状态/视频叙事/流式播放/kb-id 反查——
+  隐藏文档一律按「不存在」处理（404，不确认存在性）
+- **fail-closed**（原实现 fail-open，违反失败方向规则）：清单判定不可得时——读端点拒绝（`SpaceAccessDeniedError`）、
+  检索丢弃该空间全部结果；均 error 告警。实现见 `services/document_permission_filter.py::get_hidden_doc_ids_strict`
+
+### 前端同源（UI=API）
+
+- `SpaceResponse.access: {can_read, is_member, effective_role}`（`resolve_space_access` 判定结果透出）
+- 前端 `composables/useSpaceAccess.ts` 是按钮/入口渲染的唯一依据：`canEdit`（≥EDITOR）门上传/建库/Wiki 写，
+  `canManage`（≥ADMIN）门空间设置/成员管理/autofix/删库；平台管理员在前端短路为 ADMIN（与后端虚拟成员一致）
+- 公开空间目录：侧栏空间切换器「公开空间」分组（`GET /spaces/public`，剔除已加入），点击即访客进入
+
+### 管理端点现状说明
+
+- 空间名搜索（`GET /spaces/search`）与全局检索、MCP 的可访问集合与读谓词**同源**（成员 ∨ TEAM ∨ PUBLIC，`SpaceRepository.get_accessible_spaces` / `_accessible_space_ids`）
+- `SpaceAccessChecker` 的能力型覆盖键（`knowledge_bases.manage` 等 6 键）**未接线**：路由闸门走纯角色比较，
+  不读 `custom_permissions` 能力布尔——管理 UI 配了不生效（虚假契约）。除 `hidden_doc_ids` 外勿配置能力键；
+  后续批次决定「砍键」或「接线」（业界对标：角色模板/资源 ACL，见权限重构评审 2026-12-14）
 
 ## 命名消歧（2026-08-30 收口）
 
@@ -116,5 +166,7 @@ key 管理走站内 JWT（`/api/v1/agent-api/keys` CRUD）。契约细节见 `do
 ## 范围外（已决策未实施）
 
 - **空间治理旁路**：系统管理员查看全部空间/转移所有权/回收——后续批次
-- **检索/问答空间权限过滤加固**：独立安全任务
+- **文档级 restrictions 资源侧 ACL**（Confluence 语义：资源上收窄清单，替代成员行 deny）——设计占位，后续批次
+- **API key scope/过期/创建者禁用级联**——后续批次
+- **custom_permissions 能力键去留**（砍键或接线为角色模板形态）——产品决策待定
 - **viewer → member 改名**：无功能价值，不做

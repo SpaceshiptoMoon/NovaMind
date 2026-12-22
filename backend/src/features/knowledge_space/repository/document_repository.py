@@ -228,6 +228,7 @@ class DocumentRepository:
         completed_from: datetime | None = None,
         completed_to: datetime | None = None,
         file_type: str | None = None,
+        exclude_ids: list[int] | None = None,
     ) -> list[Document]:
         """获取知识库内的文档列表（keyword 非空时按文件名子串模糊匹配）。
 
@@ -241,6 +242,8 @@ class DocumentRepository:
             completed_from/completed_to: 可选处理完成时间范围（含边界，按最新任务
                 的 completed_at），从未完成的文档被排除，None 表示不限。
             file_type: 可选文件格式过滤（小写扩展名等值），None 表示不过滤。
+            exclude_ids: 可选文档 ID 排除清单（文档级权限 hidden_doc_ids），
+                None 表示不排除。
 
         Returns:
             按创建时间倒序的文档列表，附每文档最新任务。
@@ -250,7 +253,7 @@ class DocumentRepository:
             status=status, keyword=keyword,
             uploaded_from=uploaded_from, uploaded_to=uploaded_to,
             completed_from=completed_from, completed_to=completed_to,
-            file_type=file_type,
+            file_type=file_type, exclude_ids=exclude_ids,
         )
 
     async def get_by_space(
@@ -455,6 +458,7 @@ class DocumentRepository:
         completed_from: datetime | None = None,
         completed_to: datetime | None = None,
         file_type: str | None = None,
+        exclude_ids: list[int] | None = None,
     ) -> int:
         """
         统计知识库内的文档数量
@@ -466,6 +470,7 @@ class DocumentRepository:
             uploaded_from/uploaded_to: 可选上传时间范围（含边界），None 表示不限
             completed_from/completed_to: 可选处理完成时间范围（含边界），从未完成的文档被排除
             file_type: 可选文件格式过滤（小写扩展名等值），None 表示不过滤
+            exclude_ids: 可选文档 ID 排除清单（与 get_by_kb 同源，保证 total 一致）
 
         Returns:
             文档数量
@@ -479,7 +484,7 @@ class DocumentRepository:
             query, status=status, keyword=keyword,
             uploaded_from=uploaded_from, uploaded_to=uploaded_to,
             completed_from=completed_from, completed_to=completed_to,
-            file_type=file_type,
+            file_type=file_type, exclude_ids=exclude_ids,
         )
         result = await self.session.execute(query)
         return result.scalar() or 0
@@ -637,6 +642,7 @@ class DocumentRepository:
         completed_from: datetime | None = None,
         completed_to: datetime | None = None,
         file_type: str | None = None,
+        exclude_ids: list[int] | None = None,
     ) -> list[Document]:
         """按父级字段（kb_id 或 space_id）查询文档列表"""
         query = select(Document).where(
@@ -647,7 +653,7 @@ class DocumentRepository:
             query, status=status, keyword=keyword,
             uploaded_from=uploaded_from, uploaded_to=uploaded_to,
             completed_from=completed_from, completed_to=completed_to,
-            file_type=file_type,
+            file_type=file_type, exclude_ids=exclude_ids,
         )
         # id 作次级键：同刻并列（批量导入/测试同刻插入）时排序仍确定，
         # 分页无全序键会跨页重复/漏行
@@ -667,6 +673,7 @@ class DocumentRepository:
         completed_from: datetime | None,
         completed_to: datetime | None,
         file_type: str | None,
+        exclude_ids: list[int] | None = None,
     ):
         """列表/计数共用的筛选条件（同源保证分页 total 与列表一致）。
 
@@ -676,6 +683,9 @@ class DocumentRepository:
         排除失败/取消文档；LEFT JOIN 下 NULL completed_at（无任务/待处理）
         同样不落区间。
         """
+        if exclude_ids:
+            # 文档级权限排除清单（hidden_doc_ids）；非空才加条件，零成本直通
+            query = query.where(Document.id.not_in(exclude_ids))
         if keyword:
             # 转义通配符，用户输入的 % _ \ 按字面匹配
             query = query.where(

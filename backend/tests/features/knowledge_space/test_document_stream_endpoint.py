@@ -99,18 +99,22 @@ def _build_app(document, range_calls: list[tuple[int, int]]):
         open_document_range=open_document_range,
     )
 
-    # ensure_space_member 在路由体内被直接 await 调用（非 Depends），与
+    # ensure_space_read 在路由体内被直接 await 调用（非 Depends），与
     # validate_kb_access 一样只能 patch 路由模块命名空间的名字
-    original_ensure_member = routes_module.ensure_space_member
-    routes_module.ensure_space_member = AsyncMock(
+    original_ensure_member = routes_module.ensure_space_read
+    routes_module.ensure_space_read = AsyncMock(
         return_value=SpaceMember(id=1, space_id=1, user_id=1, role="editor"),
     )
+    # hidden 清单判定桩：空清单（全可见），避免假 db 触发 fail-closed 拒绝
+    original_hidden = routes_module.get_hidden_doc_ids_strict
+    routes_module.get_hidden_doc_ids_strict = AsyncMock(return_value=[])
 
     import atexit
 
     def _restore():
         routes_module.validate_kb_access = original_kb_access
-        routes_module.ensure_space_member = original_ensure_member
+        routes_module.ensure_space_read = original_ensure_member
+        routes_module.get_hidden_doc_ids_strict = original_hidden
 
     atexit.register(_restore)
     return app

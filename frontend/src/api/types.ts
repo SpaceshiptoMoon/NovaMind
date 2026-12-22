@@ -317,6 +317,14 @@ export interface SpaceConfig {
   limits?: Record<string, unknown>
 }
 
+/** 空间访问上下文（后端 resolve_space_access 判定结果透出；UI=API 同源，
+ * 按钮与入口渲染只看这份上下文，不得自行推断角色） */
+export interface SpaceAccessInfo {
+  can_read: boolean
+  is_member: boolean
+  effective_role: number | null // 0-查看者 1-编辑者 2-管理员；非成员为 null
+}
+
 export interface Space {
   id: number
   name: string
@@ -326,6 +334,7 @@ export interface Space {
   status: number // 1-活跃 2-归档 3-删除
   created_at: string
   updated_at: string | null
+  access?: SpaceAccessInfo | null
 }
 
 export interface CreateSpaceRequest {

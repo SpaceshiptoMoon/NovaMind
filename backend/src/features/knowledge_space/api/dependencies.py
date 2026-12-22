@@ -3,6 +3,7 @@
 
 # ========== 请求级缓存 ==========
 import contextvars
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import Depends, Path, Query, Request
@@ -28,7 +29,11 @@ from novamind.features.knowledge_space.models.knowledge_base import (
     KnowledgeBase,
     KnowledgeBaseStatus,
 )
-from novamind.features.knowledge_space.models.knowledge_space import SpaceStatus, SpaceVisibility
+from novamind.features.knowledge_space.models.knowledge_space import (
+    KnowledgeSpace,
+    SpaceStatus,
+    SpaceVisibility,
+)
 from novamind.features.knowledge_space.models.space_member import (
     MemberStatus,
     SpaceMember,
@@ -164,6 +169,18 @@ async def get_space_service(db: AsyncSession = Depends(get_db)) -> SpaceService:
         minio_client=minio_client,
         model_config_service=model_config_service,
     )
+
+
+async def get_member_repository(db: AsyncSession = Depends(get_db)) -> MemberRepository:
+    """装配成员仓储（列表端点批量填充访问上下文用）。
+
+    Args:
+        db: 请求级数据库会话（FastAPI Depends 注入）。
+
+    Returns:
+        MemberRepository 实例。
+    """
+    return MemberRepository(db)
 
 
 async def get_member_service(db: AsyncSession = Depends(get_db)) -> MemberService:
@@ -492,27 +509,91 @@ async def get_optional_current_user_id(
     return current_user["id"] if current_user is not None else None
 
 
-# ========== 空间访问验证 ==========
+# ========== 空间访问统一判定（单一可读性谓词） ==========
+
+@dataclass
+class SpaceAccessContext:
+    """空间访问判定结果（全站唯一出口：路由闸门/检索范围/前端摘要同源）。
+
+    Attributes:
+        can_read: 是否可读空间内容（一切读端点的唯一准入依据）。
+        is_member: 是否为 ACTIVE 成员（含系统管理员虚拟成员）。
+        effective_role: 生效空间角色；非成员为 None。
+    """
+
+    can_read: bool
+    is_member: bool
+    effective_role: SpaceRole | None
+
+
+def _context_from_member(member: SpaceMember | None) -> SpaceAccessContext:
+    """由成员行构建访问上下文（None 或非 ACTIVE 一律视为不可读非成员）。"""
+    if member is not None and member.is_active():
+        return SpaceAccessContext(
+            can_read=True, is_member=True, effective_role=SpaceRole(member.role)
+        )
+    return SpaceAccessContext(can_read=False, is_member=False, effective_role=None)
+
+
+async def resolve_space_access(
+    space: KnowledgeSpace,
+    user_id: int,
+    db: AsyncSession,
+) -> SpaceAccessContext:
+    """空间访问唯一判定出口：可读 = ACTIVE 成员 ∨ 系统管理员 ∨ TEAM/PUBLIC 可见性。
+
+    可见性只管读、写权限永远来自成员角色——本函数是全站读判定的单一谓词，
+    读闸门（validate_space_access）、可访问空间集合（全局检索/MCP/空间搜索）
+    与下发前端的 AccessContext 摘要全部由此派生，不得出现第二实现。
+
+    前提：space 已由调用方查得且通过存在性/软删/ACTIVE 检查；匿名请求不进入
+    本函数（所有消费端点均先经 get_current_user_id 强制登录，TEAM/PUBLIC 的
+    "登录可读" 由该前提天然保证）。
+
+    Args:
+        space: 已加载的空间 ORM 对象。
+        user_id: 已认证用户 ID。
+        db: 数据库会话。
+
+    Returns:
+        SpaceAccessContext（can_read / is_member / effective_role）。
+    """
+    member = await _get_cached_member(space.id, user_id, db)
+    context = _context_from_member(member)
+    if context.can_read:
+        return context
+
+    # 系统管理员：虚拟 ADMIN 成员（不落库），与 ensure_space_member 语义一致
+    user = await _get_cached_user(user_id, db)
+    if user is not None and user.is_admin:
+        return SpaceAccessContext(
+            can_read=True, is_member=True, effective_role=SpaceRole.ADMIN
+        )
+
+    # 可见性声明：TEAM/PUBLIC 对登录用户开放读；差异仅在曝光面
+    # （TEAM 不进公开目录与搜索曝光，PUBLIC 进）
+    if space.visibility in (SpaceVisibility.TEAM, SpaceVisibility.PUBLIC):
+        return SpaceAccessContext(can_read=True, is_member=False, effective_role=None)
+
+    return context
+
 
 async def validate_space_access(
     space_id: int,
     user_id: int = Depends(get_current_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> tuple:
-    """
-    验证用户对空间的访问权限
+    """读闸门：验证用户对空间的读访问（全站唯一读准入，判定委托 resolve_space_access）。
 
-    Args:
-        space_id: 空间 ID
-        user_id: 用户 ID
-        db: 数据库会话
+    ACTIVE 成员 ∨ 系统管理员 ∨ TEAM/PUBLIC 可见性放行；PRIVATE 非成员拒绝。
+    非成员（可见性放行）返回 member=None，路由层可据此做访客降级。
 
     Returns:
-        (space, member) 元组
+        (space, member) 元组，member 可为 None。
 
     Raises:
-        SpaceNotFoundError: 空间不存在
-        SpaceAccessDeniedError: 无权访问
+        SpaceNotFoundError: 空间不存在/已软删/已归档
+        SpaceAccessDeniedError: 无读权限（PRIVATE 且非成员且非管理员）
     """
     space_repo = SpaceRepository(db)
 
@@ -529,21 +610,11 @@ async def validate_space_access(
     if space.status != SpaceStatus.ACTIVE:
         raise SpaceNotFoundError(space_id)
 
-    # 获取用户信息（用于系统管理员检查）- 使用请求级缓存
-    user = await _get_cached_user(user_id, db)
-
-    # 系统管理员拥有所有空间的访问权限
-    if user and user.is_admin:
-        member = await _get_cached_member(space_id, user_id, db)
-        return space, member
-
-    # 检查是否是成员
-    member = await _get_cached_member(space_id, user_id, db)
-
-    # 如果不是成员，检查是否是公开空间
-    if not member and space.visibility != SpaceVisibility.PUBLIC:
+    context = await resolve_space_access(space, user_id, db)
+    if not context.can_read:
         raise SpaceAccessDeniedError(space_id, user_id)
 
+    member = await _get_cached_member(space_id, user_id, db)
     return space, member
 
 
@@ -617,6 +688,39 @@ async def validate_space_member(
 ) -> SpaceMember:
     """验证用户是空间成员（依赖注入入口，主体见 :func:`ensure_space_member`）。"""
     return await ensure_space_member(space_id, user_id, db)
+
+
+async def ensure_space_read(
+    space_id: int,
+    user_id: int,
+    db: AsyncSession,
+) -> SpaceAccessContext:
+    """校验 user_id 可读空间并返回访问上下文（读闸门的路由体内复用主体）。
+
+    与 :func:`ensure_space_member` 对应的读侧形态：供 query-token 兼容端点
+    （媒体流不能挂 header-only 依赖）与 MCP/服务层显式传 user_id 使用，
+    判定委托 :func:`resolve_space_access`（成员 ∨ 管理员 ∨ TEAM/PUBLIC）。
+
+    Args:
+        space_id: 空间 ID。
+        user_id: 已认证用户 ID。
+        db: 数据库会话。
+
+    Returns:
+        SpaceAccessContext（can_read 恒为 True）。
+
+    Raises:
+        SpaceNotFoundError: 空间不存在/已软删/已归档。
+        SpaceAccessDeniedError: 无读权限（PRIVATE 且非成员非管理员）。
+    """
+    space_repo = SpaceRepository(db)
+    space = await space_repo.get_by_id(space_id)
+    if not space or space.is_deleted() or space.status != SpaceStatus.ACTIVE:
+        raise SpaceNotFoundError(space_id)
+    context = await resolve_space_access(space, user_id, db)
+    if not context.can_read:
+        raise SpaceAccessDeniedError(space_id, user_id)
+    return context
 
 
 async def validate_space_admin(

@@ -66,10 +66,10 @@ def _server_reachable() -> bool:
 
 pytestmark = [
     pytest.mark.e2e,
-    # 权限矩阵属未合并分支 feat/kb-permission-refactor 契约：默认跳过，
-    # KBPERM_E2E=1 且本地栈就绪时启用（避免污染全量收集）
+    # 真实 HTTP 权限矩阵：默认跳过，KBPERM_E2E=1 且本地栈就绪时启用
+    # （避免污染全量收集）
     pytest.mark.skipif(os.environ.get("KBPERM_E2E") != "1",
-                       reason="权限矩阵属未合并分支契约；KBPERM_E2E=1 启用"),
+                       reason="真实 HTTP 权限矩阵；KBPERM_E2E=1 启用"),
     pytest.mark.skipif(ADMIN_PASSWORD is None, reason="缺少 ADMIN_PASSWORD（env 或仓库根 .env）"),
     pytest.mark.skipif(not _server_reachable(), reason=f"后端实例不可达：{BASE_URL}"),
 ]
@@ -152,7 +152,7 @@ def ctx():
             "b_uid": b_uid, "b_username": b_username, "b_password": b_password}
 
     ac = E2EClient(admin_token)
-    # 2026-12 契约变更：空间创建严格模式必须显式选 Embedding 模型（取 admin 可用列表第一个）
+    # 空间创建严格模式必须显式选 Embedding 模型（取 admin 可用列表第一个）
     r = ac.get("/user/model-configs/available")
     assert r.status_code == 200, f"查可用模型失败：{r.text[:200]}"
     emb_models = r.json().get("embedding") or []

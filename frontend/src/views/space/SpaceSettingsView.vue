@@ -81,7 +81,7 @@
                 </div>
               </el-form-item>
               <el-form-item>
-                <el-button type="primary" :loading="infoSaving" @click="handleSaveInfo">
+                <el-button v-if="canManage" type="primary" :loading="infoSaving" @click="handleSaveInfo">
                   保存基本信息
                 </el-button>
               </el-form-item>
@@ -187,7 +187,7 @@
             </div>
 
             <div style="margin-top: var(--space-4)">
-              <el-button type="primary" :loading="modelsSaving" @click="handleSaveModels">
+              <el-button v-if="canManage" type="primary" :loading="modelsSaving" @click="handleSaveModels">
                 保存模型配置
               </el-button>
             </div>
@@ -197,7 +197,7 @@
         <!-- Tab 3: 成员管理 -->
         <el-tab-pane label="成员管理" name="members">
           <div class="action-bar">
-            <el-button type="primary" @click="showInviteDialog">
+            <el-button v-if="canManage" type="primary" @click="showInviteDialog">
               <el-icon><Plus /></el-icon>
               邀请成员
             </el-button>
@@ -208,6 +208,10 @@
           </div>
 
           <el-table :data="members" v-loading="memberLoading" stripe>
+            <template #empty>
+              <span v-if="membersLoadFailed">无权查看成员列表（需要空间管理员权限）</span>
+              <span v-else>暂无成员</span>
+            </template>
             <el-table-column prop="username" label="用户名" min-width="120" />
             <el-table-column prop="email" label="邮箱" min-width="180" />
             <el-table-column prop="role" label="角色" width="120" align="center">
@@ -225,10 +229,10 @@
             <el-table-column label="操作" width="230" fixed="right">
               <template #default="{ row }">
                 <template v-if="row.user_id !== currentUserId">
-                  <el-button type="primary" link size="small" @click="showRoleDialog(row)">
+                  <el-button v-if="canManage" type="primary" link size="small" @click="showRoleDialog(row)">
                     修改角色
                   </el-button>
-                  <el-button type="primary" link size="small" @click="showPermDialog(row)">
+                  <el-button v-if="canManage" type="primary" link size="small" @click="showPermDialog(row)">
                     细粒度权限
                   </el-button>
                   <el-button type="danger" link size="small" @click="handleRemove(row)">
@@ -403,6 +407,7 @@
 </template>
 
 <script setup lang="ts">
+import { useSpaceAccess } from '@/composables/useSpaceAccess'
 /**
  * 空间设置页：空间配置 / 模型配置 / 成员管理三个 tab。
  *
@@ -444,6 +449,8 @@ import type { FormInstance, FormRules } from 'element-plus'
 
 const route = useRoute()
 const router = useRouter()
+// 空间访问上下文：设置页敏感操作渲染唯一依据（管理面=ADMIN；UI=API 同源）
+const { canManage } = useSpaceAccess()
 const userStore = useUserStore()
 const spaceStore = useSpaceStore()
 const spaceId = computed(() => Number(route.params.id))
@@ -574,6 +581,7 @@ const inviteDialogVisible = ref(false)
 const inviteResultVisible = ref(false)
 const roleDialogVisible = ref(false)
 const members = ref<Member[]>([])
+const membersLoadFailed = ref(false)
 const memberTotal = ref(0)
 const memberCurrentPage = ref(1)
 const memberPageSize = 20
@@ -658,8 +666,13 @@ async function fetchMembers() {
     })
     members.value = data.items || []
     memberTotal.value = data.total || 0
+    membersLoadFailed.value = false
   } catch {
-    // ignore
+    // 非管理员（含公开空间访客）无成员读取权：403 落「无权查看」提示而非空表格，
+    // 不再静默吞掉制造「全员被删光」的假象
+    membersLoadFailed.value = true
+    members.value = []
+    memberTotal.value = 0
   } finally {
     memberLoading.value = false
   }

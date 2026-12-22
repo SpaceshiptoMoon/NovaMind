@@ -11,6 +11,8 @@ BACKEND_ROOT = Path(__file__).resolve().parents[3]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from unittest.mock import AsyncMock
+
 import pytest
 from novamind.engines.document.media.audio.audio_utils import upload_parsed_text_to_minio
 from novamind.features.knowledge_space.models.document import Document
@@ -95,7 +97,9 @@ def _make_parsed_text_client(parsed_text):
     from novamind.core.database.database import get_db
     from novamind.features.knowledge_space.api import document_routes
     from novamind.features.knowledge_space.api.dependencies import (
+        get_current_user_id,
         get_document_query_service,
+        validate_space_access,
         validate_space_member,
     )
 
@@ -138,6 +142,14 @@ def _make_parsed_text_client(parsed_text):
     )
     app.dependency_overrides[get_document_query_service] = lambda: FakeQueryService()
     app.dependency_overrides[validate_space_member] = fake_member
+    # 下载端点已换读闸门（成员 ∨ TEAM/PUBLIC）：覆盖读门与登录依赖，
+    # hidden 清单桩返回空（全可见），避免假 db 触发 fail-closed 拒绝
+    app.dependency_overrides[validate_space_access] = lambda: (
+        SimpleNamespace(id=1, visibility=2, status=1, is_deleted=lambda: False),
+        SimpleNamespace(user_id=1, space_id=1, role=0),
+    )
+    app.dependency_overrides[get_current_user_id] = lambda: 1
+    document_routes.get_hidden_doc_ids_strict = AsyncMock(return_value=[])
     app.dependency_overrides[get_db] = fake_db
     # validate_kb_access 在路由体内被直接调用（非 Depends），dependency_overrides 拦不住；
     # 直接替换路由模块导入的符号

@@ -51,7 +51,7 @@
                   <el-icon><Document /></el-icon>
                   格式说明
                 </el-button>
-                <el-button type="primary" @click="showUploadDialog">
+                <el-button v-if="canEdit" type="primary" @click="showUploadDialog">
                   <el-icon><Upload /></el-icon>
                   上传测试集
                 </el-button>
@@ -72,7 +72,7 @@
               </el-table-column>
               <el-table-column label="操作" width="280" fixed="right">
                 <template #default="{ row }">
-                  <el-button type="primary" link size="small" @click="showCreateTaskDialog(row)">
+                  <el-button v-if="canEdit" type="primary" link size="small" @click="showCreateTaskDialog(row)">
                     开始测评
                   </el-button>
                   <el-button link size="small" @click="handlePreviewTestSet(row)"> 预览 </el-button>
@@ -1114,6 +1114,7 @@ import {
 
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
+import { useSpaceAccess } from '@/composables/useSpaceAccess'
 import { evaluationApi } from '@/api/knowledge'
 import { userApi } from '@/api/user'
 import { useSpaceStore } from '@/stores/space'
@@ -1130,6 +1131,8 @@ import type { FormInstance, FormRules, UploadFile } from 'element-plus'
 
 const route = useRoute()
 const router = useRouter()
+// 空间访问上下文：评测写操作（上传测试集/建任务）=EDITOR（UI=API 同源）
+const { canEdit } = useSpaceAccess()
 const spaceStore = useSpaceStore()
 const spaceId = computed(() => Number(route.params.id))
 

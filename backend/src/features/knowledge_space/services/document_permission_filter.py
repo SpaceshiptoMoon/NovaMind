@@ -60,7 +60,8 @@ async def get_hidden_doc_ids_for_member(
     """查成员的隐藏文档清单（无成员行/无 custom_permissions 返回空 = 全可见）。
 
     短会话调用（请求级 session 传入）；公开空间匿名访问（无成员行）不限制
-    ——文档级权限只作用于显式成员。
+    ——文档级权限只作用于显式成员。查询失败向上抛异常，由调用方决定降级
+    形态（检索侧走 fail-closed 丢弃，见 apply_document_permission_filter）。
     """
     from novamind.features.knowledge_space.models.space_member import (
         MemberStatus,
@@ -75,6 +76,46 @@ async def get_hidden_doc_ids_for_member(
             SpaceMember.status == MemberStatus.ACTIVE,
         ))
     )).scalar_one_or_none()
+    if row is None:
+        return []
+    return extract_hidden_doc_ids(row)
+
+
+async def get_hidden_doc_ids_strict(
+    session,
+    *,
+    space_id: int,
+    user_id: int,
+) -> list[int] | None:
+    """查成员隐藏文档清单（fail-closed 版，文档读路径专用）。
+
+    与 :func:`get_hidden_doc_ids_for_member` 同判定语义，差异仅在失败方向：
+    查询/解析失败不返回"全可见"，而是返回 None 并 error 告警——调用方必须
+    按「判定不可得 ⇒ 拒绝或空结果」处理（宁可少给不给错），不得当作全可见。
+
+    Returns:
+        清单（空 = 全可见）；判定不可得返回 None。
+    """
+    from novamind.features.knowledge_space.models.space_member import (
+        MemberStatus,
+        SpaceMember,
+    )
+    from sqlalchemy import and_, select
+
+    try:
+        row = (await session.execute(
+            select(SpaceMember.custom_permissions).where(and_(
+                SpaceMember.space_id == space_id,
+                SpaceMember.user_id == user_id,
+                SpaceMember.status == MemberStatus.ACTIVE,
+            ))
+        )).scalar_one_or_none()
+    except Exception as e:
+        logger.error(
+            "文档权限清单查询失败（fail-closed：判定不可得）",
+            space_id=space_id, user_id=user_id, error=str(e),
+        )
+        return None
     if row is None:
         return []
     return extract_hidden_doc_ids(row)
@@ -115,19 +156,20 @@ async def apply_document_permission_filter(
     user_id: int,
     results: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """检索结果过滤入口：查清单 → 剔除。清单为空零成本返回原列表。"""
-    try:
-        hidden = await get_hidden_doc_ids_for_member(
-            session, space_id=space_id, user_id=user_id,
+    """检索结果过滤入口：查清单 → 剔除。清单为空零成本返回原列表。
+
+    失败方向安全：清单判定不可得（查询失败）时 fail-closed——丢弃本空间
+    全部结果并 error 告警（宁可少给不给错），绝不放行未过滤结果。
+    """
+    hidden = await get_hidden_doc_ids_strict(
+        session, space_id=space_id, user_id=user_id,
+    )
+    if hidden is None:
+        logger.error(
+            "文档权限清单判定不可得，本次检索结果按 fail-closed 丢弃",
+            space_id=space_id, user_id=user_id, dropped=len(results),
         )
-    except Exception as e:
-        # 失败方向安全：查不到权限清单时不过滤（宽松方向），并告警——
-        # 权限系统故障不应表现为检索全空
-        logger.warning(
-            "文档权限清单查询失败（本次不过滤）",
-            space_id=space_id, user_id=user_id, error=str(e),
-        )
-        return results
+        return []
     filtered = filter_results_by_permission(results, hidden)
     if len(filtered) != len(results):
         logger.info(

@@ -55,8 +55,12 @@ def test_filter_results_by_permission():
 
 
 @pytest.mark.asyncio
-async def test_apply_filter_query_fails_open():
-    """清单查询异常 → 不过滤（宽松方向）+ 告警。"""
+async def test_apply_filter_query_fail_closed():
+    """清单查询异常 → fail-closed 丢弃全部结果（宁可少给不给错）+ error 告警。
+
+    旧契约是 fail-open（判定不可得时放行未过滤结果，会泄漏隐藏文档），
+    随权限重构改为 fail-closed：判定不可得 = 拒绝，检索侧表现为空结果。
+    """
     from novamind.features.knowledge_space.services.document_permission_filter import (
         apply_document_permission_filter,
     )
@@ -65,11 +69,11 @@ async def test_apply_filter_query_fails_open():
 
     with patch(
         "novamind.features.knowledge_space.services.document_permission_filter."
-        "get_hidden_doc_ids_for_member",
-        new=AsyncMock(side_effect=RuntimeError("db gone")),
+        "get_hidden_doc_ids_strict",
+        new=AsyncMock(return_value=None),
     ):
         out = await apply_document_permission_filter(None, space_id=1, user_id=1, results=results)
-    assert out == results
+    assert out == []
 
 
 # ========== SpaceAccessChecker 校验器 ==========

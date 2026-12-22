@@ -187,6 +187,10 @@ class TestDeleteRouteWarningsPassThrough:
         monkeypatch.setattr(
             routes_mod, "validate_kb_writable", AsyncMock(return_value=None)
         )
+        # hidden_doc_ids 检查需真实 db 会话；本测试直调路由聚焦 warnings 透传，桩掉
+        monkeypatch.setattr(
+            routes_mod, "_hidden_doc_ids_or_deny", AsyncMock(return_value=[])
+        )
         warnings = ["ES 分块清理失败，残留索引将由下次重建索引收敛"]
         response = asyncio.run(self._call_route(warnings))
         assert response.success is True
@@ -197,6 +201,10 @@ class TestDeleteRouteWarningsPassThrough:
 
         monkeypatch.setattr(
             routes_mod, "validate_kb_writable", AsyncMock(return_value=None)
+        )
+        # hidden_doc_ids 检查需真实 db 会话；本测试直调路由聚焦 warnings 透传，桩掉
+        monkeypatch.setattr(
+            routes_mod, "_hidden_doc_ids_or_deny", AsyncMock(return_value=[])
         )
         response = asyncio.run(self._call_route([]))
         assert response.success is True

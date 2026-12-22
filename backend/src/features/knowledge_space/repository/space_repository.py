@@ -253,11 +253,11 @@ class SpaceRepository:
         return list(result.scalars().all())
 
     async def get_accessible_spaces(self, user_id: int) -> list[KnowledgeSpace]:
-        """获取用户可检索的空间集合（活跃成员空间 ∪ 公开活跃空间）。
+        """获取用户可检索的空间集合（成员 ∨ TEAM ∨ PUBLIC，与统一读谓词同源）。
 
-        与空间内检索的权限语义对齐（成员或 PUBLIC）；全局检索的参与范围
-        取两者并集。PUBLIC 且非成员的空间无文档级隐藏清单——文档级权限
-        只作用于显式成员。
+        与空间内检索闸门（validate_space_access → resolve_space_access）的
+        可读性语义严格对齐：ACTIVE 成员空间 ∪ TEAM/PUBLIC 活跃空间。非成员
+        空间无文档级隐藏清单——文档级权限只作用于显式成员。
 
         Args:
             user_id: 用户 ID。
@@ -280,7 +280,9 @@ class SpaceRepository:
                 KnowledgeSpace.deleted_at.is_(None),
                 or_(
                     KnowledgeSpace.id.in_(member_space_ids),
-                    KnowledgeSpace.visibility == SpaceVisibility.PUBLIC,
+                    KnowledgeSpace.visibility.in_(
+                        (SpaceVisibility.TEAM, SpaceVisibility.PUBLIC)
+                    ),
                 ),
             )
             .order_by(KnowledgeSpace.created_at.desc())
@@ -370,7 +372,8 @@ class SpaceRepository:
 
         Args:
             keyword: 搜索关键词
-            user_id: 用户 ID（限制为用户可访问的空间）
+            user_id: 用户 ID（限制为用户可访问的空间：成员 ∨ TEAM ∨ PUBLIC，
+                与 get_accessible_spaces 同源）
             skip: 跳过数量
             limit: 返回数量
 
@@ -385,15 +388,11 @@ class SpaceRepository:
             KnowledgeSpace.name.ilike(f"%{escaped_keyword}%", escape="\\"),
         )
 
-        # 如果指定了用户，只返回用户可访问的空间
+        # 如果指定了用户，只返回用户可访问的空间（可读性谓词同源，不再仅限成员）
         if user_id:
-            query = query.join(
-                SpaceMember,
-                SpaceMember.space_id == KnowledgeSpace.id,
-            ).where(
-                SpaceMember.user_id == user_id,
-                SpaceMember.status == MemberStatus.ACTIVE,
-            )
+            query = query.where(KnowledgeSpace.id.in_(
+                self._accessible_space_ids(user_id)
+            ))
 
         query = query.order_by(KnowledgeSpace.created_at.desc())
         query = query.offset(skip).limit(limit)
@@ -411,7 +410,7 @@ class SpaceRepository:
 
         Args:
             keyword: 搜索关键词
-            user_id: 用户 ID（限制为用户可访问的空间）
+            user_id: 用户 ID（限制为用户可访问的空间：成员 ∨ TEAM ∨ PUBLIC）
 
         Returns:
             匹配的空间数量
@@ -424,16 +423,43 @@ class SpaceRepository:
         )
 
         if user_id:
-            query = query.join(
-                SpaceMember,
-                SpaceMember.space_id == KnowledgeSpace.id,
-            ).where(
-                SpaceMember.user_id == user_id,
-                SpaceMember.status == MemberStatus.ACTIVE,
-            )
+            query = query.where(KnowledgeSpace.id.in_(
+                self._accessible_space_ids(user_id)
+            ))
 
         result = await self.session.execute(query)
         return result.scalar() or 0
+
+    @staticmethod
+    def _accessible_space_ids(user_id: int):
+        """可访问空间 ID 子查询（ACTIVE 成员 ∨ TEAM ∨ PUBLIC），读谓词同源。
+
+        Args:
+            user_id: 用户 ID。
+
+        Returns:
+            可用于 ``KnowledgeSpace.id.in_(...)`` 的 scalar 子查询。
+        """
+        member_space_ids = (
+            select(SpaceMember.space_id)
+            .where(
+                SpaceMember.user_id == user_id,
+                SpaceMember.status == MemberStatus.ACTIVE,
+            )
+            .scalar_subquery()
+        )
+        return (
+            select(KnowledgeSpace.id).where(
+                KnowledgeSpace.status == SpaceStatus.ACTIVE,
+                KnowledgeSpace.deleted_at.is_(None),
+                or_(
+                    KnowledgeSpace.id.in_(member_space_ids),
+                    KnowledgeSpace.visibility.in_(
+                        (SpaceVisibility.TEAM, SpaceVisibility.PUBLIC)
+                    ),
+                ),
+            )
+        ).scalar_subquery()
 
     async def update(
         self,

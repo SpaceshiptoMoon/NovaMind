@@ -15,7 +15,7 @@
               <span class="page-head__desc-text">{{ inheritSummary }}</span>
             </p>
           </div>
-          <el-button type="primary" class="page-head__cta" @click="showUploadDialog">
+          <el-button v-if="canEdit" type="primary" class="page-head__cta" @click="showUploadDialog">
             <el-icon><Upload /></el-icon>
             上传文档
           </el-button>
@@ -63,6 +63,18 @@
             </template>
           </div>
           <div class="right-actions">
+            <!-- 本页全选（半选态）：勾选追加当前页全部，取消移除当前页全部，其它页选择保留 -->
+            <el-checkbox
+              class="select-all-check"
+              :model-value="allSelected"
+              :indeterminate="someSelected"
+              @change="toggleSelectAllPage"
+            >
+              全选本页
+            </el-checkbox>
+            <el-button v-if="selectedIds.length > 0 && canEdit" @click="showProcessDialog(selectedIds)">
+              批量处理 ({{ selectedIds.length }})
+            </el-button>
             <el-input
               v-model="searchKeyword"
               class="search-input"
@@ -228,12 +240,12 @@
                   <el-button class="is-kebab" :icon="MoreFilled" text size="small" aria-label="文档操作" />
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item v-if="canProcess(row)" :icon="VideoPlay" command="process">处理</el-dropdown-item>
-                      <el-dropdown-item v-if="canCancel(row)" :icon="Close" command="cancel">取消处理</el-dropdown-item>
-                      <el-dropdown-item v-if="canRetry(row)" :icon="RefreshRight" command="retry">重试</el-dropdown-item>
+                      <el-dropdown-item v-if="canEdit && canProcess(row)" :icon="VideoPlay" command="process">处理</el-dropdown-item>
+                      <el-dropdown-item v-if="canEdit && canCancel(row)" :icon="Close" command="cancel">取消处理</el-dropdown-item>
+                      <el-dropdown-item v-if="canEdit && canRetry(row)" :icon="RefreshRight" command="retry">重试</el-dropdown-item>
                       <el-dropdown-item :icon="View" command="detail">详情</el-dropdown-item>
                       <el-dropdown-item
-                        v-if="canDelete(row)"
+                        v-if="canEdit && canDelete(row)"
                         :icon="Delete"
                         command="delete"
                         class="is-danger-item"
@@ -390,10 +402,13 @@ import {
 import Pagination from '@/components/common/Pagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
+import { useSpaceAccess } from '@/composables/useSpaceAccess'
 import { formatDuration, formatFileSize, formatShortDate } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
+// 空间访问上下文：上传/处理/删除按钮渲染唯一依据（UI=API 同源）
+const { canEdit } = useSpaceAccess()
 
 /** 失败桶点击：跳任务列表预筛选含失败子项的批次（route query 驱动任务页筛选器） */
 function goFailedTasks() {
@@ -456,6 +471,28 @@ const MAX_UPLOAD_COUNT = 200
 // 文件夹选择时手动入队的 uid 基数，取负值避免与 el-upload 内部正序 uid 冲突
 let folderFileUid = -1
 const selectedIds = ref<number[]>([])
+
+/** 全选态：当前页全部已选（列表非空才有全选语义） */
+const allSelected = computed(
+  () =>
+    documents.value.length > 0 && documents.value.every((d) => selectedIds.value.includes(d.id)),
+)
+
+/** 半选态：当前页部分已选 */
+const someSelected = computed(
+  () => !allSelected.value && documents.value.some((d) => selectedIds.value.includes(d.id)),
+)
+
+/** 本页全选/清除：勾选追加当前页全部未选 id，取消移除当前页全部 id（其它页选择保留，
+ * 支持跨页累积后一次批量处理）。 */
+function toggleSelectAllPage(checked: boolean | string | number) {
+  const pageIds = documents.value.map((d) => d.id)
+  if (checked) {
+    selectedIds.value = [...new Set([...selectedIds.value, ...pageIds])]
+  } else {
+    selectedIds.value = selectedIds.value.filter((id) => !pageIds.includes(id))
+  }
+}
 const processTargetIds = ref<number[]>([])
 const statusFilter = ref<number | undefined>(undefined)
 // 文件名搜索关键词（回车或清空时提交）

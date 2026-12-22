@@ -14,6 +14,7 @@ from novamind.features.knowledge_space.api.dependencies import (
     get_knowledge_base_service,
     validate_kb_access,
     validate_kb_writable,
+    validate_space_access,
     validate_space_admin,
     validate_space_editor,
     validate_space_member,
@@ -55,7 +56,7 @@ async def list_knowledge_bases(
     status: Annotated[int | None, Query(description="状态过滤: 1-活跃, 2-已归档")] = None,
     skip: Annotated[int, Query(ge=0, description="跳过的记录数")] = 0,
     limit: Annotated[int, Query(ge=1, le=1000, description="返回的最大记录数")] = 100,
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
     kb_repo: KnowledgeBaseRepository = Depends(get_kb_repository),
     kb_service = Depends(get_knowledge_base_service),
 ):
@@ -97,7 +98,7 @@ async def list_knowledge_bases(
 async def get_knowledge_base(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
     db: AsyncSession = Depends(get_db),
     kb_service = Depends(get_knowledge_base_service),
 ):
@@ -245,7 +246,7 @@ async def delete_knowledge_base(
 async def get_knowledge_base_config(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
-    member: SpaceMember = Depends(validate_space_member),
+    _access: tuple = Depends(validate_space_access),
     kb_service: KnowledgeBaseService = Depends(get_knowledge_base_service),
     db: AsyncSession = Depends(get_db),
 ):

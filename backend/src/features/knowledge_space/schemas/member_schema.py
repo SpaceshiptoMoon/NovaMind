@@ -41,12 +41,17 @@ class MemberUpdate(BaseModel):
 class MemberPermissionsUpdate(BaseModel):
     """更新成员细粒度权限请求
 
-    custom_permissions 为 resource → action → bool 的覆盖映射，仅设需覆盖项；
+    custom_permissions 为 resource → action → 覆盖值 的映射，仅设需覆盖项；
     未列出的 (resource, action) 回退到角色默认。PUT 为全量替换语义。
-    合法键见 SpaceAccessChecker.CAPABILITY_KEYS。
+    值形态：能力键为 bool（见 SpaceAccessChecker.CAPABILITY_KEYS），
+    documents.hidden_doc_ids 为正整数文档 ID 清单（清单型，语义不同故
+    不能在 schema 层锁 bool—— stricter 校验由服务层
+    SpaceAccessChecker.validate_custom_permissions 统一执行）。
     """
-    custom_permissions: dict[str, dict[str, bool]] = Field(
-        default_factory=dict, description="细粒度权限覆盖（resource→action→bool）"
+
+    custom_permissions: dict[str, dict[str, Any]] = Field(
+        default_factory=dict,
+        description="细粒度权限覆盖：能力键=bool，documents.hidden_doc_ids=int 清单",
     )
 
 
