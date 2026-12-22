@@ -8,7 +8,7 @@ from novamind.core.authorization.dependencies import (
     require_permission,
 )
 from novamind.core.database.database import get_db
-from novamind.core.middleware.rate_limit import RateLimits, get_limiter
+from novamind.core.middleware.rate_limit import LOGIN_LIMIT_MESSAGE, RateLimits, get_limiter
 from novamind.features.user.api.dependencies import get_user_service
 from novamind.features.user.exceptions import (
     PermissionDeniedError,
@@ -84,7 +84,7 @@ async def create_user(
     summary="用户登录",
     description="通过用户名密码获取访问令牌和刷新令牌",
 )
-@get_limiter().limit(RateLimits.LOGIN)
+@get_limiter().limit(RateLimits.LOGIN, error_message=LOGIN_LIMIT_MESSAGE)
 async def login_user(
     request: Request,  # 速率限制需要
     user_login: Annotated[UserLogin, Body(...)],
@@ -172,7 +172,7 @@ async def register_user(
     summary="刷新令牌",
     description="使用刷新令牌获取新的访问令牌",
 )
-@get_limiter().limit(RateLimits.LOGIN)
+@get_limiter().limit(RateLimits.LOGIN, error_message=LOGIN_LIMIT_MESSAGE)
 async def refresh_token(
     request: Request,  # 速率限制需要
     token_refresh: Annotated[TokenRefresh, Body(...)],

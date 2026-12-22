@@ -325,8 +325,8 @@ class GlobalSearchService(SearchService):
         """按预取的逐空间隐藏清单过滤（保序单遍，语义同单库路径的结果层过滤）。
 
         top_k 截断在过滤后执行：隐藏文档的 chunk 同样占据融合名次——与
-        单库路径同向（宁少给不给错）。非成员的 PUBLIC 空间无成员行 → 无
-        隐藏清单（文档级权限只作用于显式成员）。
+        单库路径同向（宁少给不给错）。访客空间的清单已由 get_hidden_doc_ids_map
+        按成员并集口径预取，此处只做纯过滤。
         """
         hidden_sets = {sid: set(ids) for sid, ids in hidden_by_space.items() if ids}
         if not hidden_sets:
