@@ -237,7 +237,8 @@
                   trigger="click"
                   @command="(cmd: string) => handleRowCommand(cmd, row)"
                 >
-                  <el-button class="is-kebab" :icon="MoreFilled" text size="small" aria-label="文档操作" />
+                  <!-- click.stop（D-16）：阻断冒泡到 el-table row-click，否则点击 kebab 直接跳详情，菜单永远打不开 -->
+                  <el-button class="is-kebab" :icon="MoreFilled" text size="small" aria-label="文档操作" @click.stop />
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item v-if="canEdit && canProcess(row)" :icon="VideoPlay" command="process">处理</el-dropdown-item>
