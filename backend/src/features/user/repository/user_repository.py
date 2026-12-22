@@ -14,7 +14,7 @@ from novamind.features.user.models.role import Role
 from novamind.features.user.models.user import User, UserStatus
 from novamind.features.user.schemas.user_schema import UserUpdate
 from novamind.shared.storage.client_factory import get_redis_client
-from sqlalchemy import event, select, update
+from sqlalchemy import event, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -363,25 +363,42 @@ class UserRepository:
         # 角色变更没有 token 黑名单兜底，降级后的 is_admin 残留只能靠这里清掉
         self._schedule_post_commit_invalidation(user_id)
 
-    async def get_users(self, skip: int = 0, limit: int = 100) -> list[User]:
-        """获取用户列表（排除已删除用户）。
+    async def get_users(
+        self, skip: int = 0, limit: int = 100, keyword: str | None = None
+    ) -> list[User]:
+        """获取用户列表（排除已删除用户），支持用户名/邮箱模糊过滤。
 
         Args:
             skip: 偏移量，默认 0。
             limit: 数量上限，默认 100。
+            keyword: 模糊匹配用户名或邮箱（大小写不敏感）；空/空白视为不过滤。
+                含 ``%``/``_`` 时按字面量匹配（通配符转义），防止过宽匹配
+                （审计 D-12：keyword 失效导致全量返回、误停 19 个账号）。
 
         Returns:
-            用户列表。
+            用户列表，按主键顺序分页。
 
         Raises:
             ValueError: 数据库会话未设置。
         """
         if not self.db:
             raise ValueError("数据库会话未设置")
-        stmt = select(User).where(
+        conditions = [
             User.status != UserStatus.DELETED,
             User.deleted_at.is_(None),
-        ).offset(skip).limit(limit)
+        ]
+        cleaned = (keyword or "").strip()
+        if cleaned:
+            # 参数化 ilike + 通配符字面量转义：匹配面只由用户输入的原文决定
+            escaped = cleaned.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
+            conditions.append(
+                or_(
+                    User.username.ilike(pattern, escape="\\"),
+                    User.email.ilike(pattern, escape="\\"),
+                )
+            )
+        stmt = select(User).where(*conditions).offset(skip).limit(limit)
         result = await self.db.execute(stmt)
         return result.scalars().all()
 

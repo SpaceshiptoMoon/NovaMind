@@ -239,6 +239,10 @@ async def get_users(
     current_user: dict = Depends(require_permission("user.manage")),
     skip: Annotated[int, Query(ge=0, description="跳过的记录数")] = 0,
     limit: Annotated[int, Query(ge=1, le=100, description="返回的最大记录数")] = 20,
+    keyword: Annotated[
+        str | None,
+        Query(max_length=100, description="模糊匹配用户名/邮箱（大小写不敏感），空则全量"),
+    ] = None,
 ):
     """
     获取用户列表
@@ -246,13 +250,14 @@ async def get_users(
     Args:
         skip: 跳过的记录数
         limit: 返回的最大记录数（上限 100）
+        keyword: 模糊匹配用户名/邮箱的过滤词（D-12），空/空白返回全量
         user_service: 用户服务
         current_user: 当前登录的管理员用户
 
     Returns:
         List[UserResponse]: 用户列表
     """
-    users = await user_service.get_users(skip, limit)
+    users = await user_service.get_users(skip, limit, keyword)
     return users
 
 

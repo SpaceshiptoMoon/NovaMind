@@ -311,18 +311,21 @@ class UserService:
             self.logger.error("获取用户失败", username=username, error=str(e))
             raise UserOperationError(f"获取用户失败: {str(e)}")
 
-    async def get_users(self, skip: int = 0, limit: int = 100) -> list[UserModel]:
+    async def get_users(
+        self, skip: int = 0, limit: int = 100, keyword: str | None = None
+    ) -> list[UserModel]:
         """
         获取用户列表
         Args:
             skip: 跳过的记录数，默认为0
             limit: 返回的最大记录数，默认为100
+            keyword: 模糊匹配用户名/邮箱的过滤词（D-12）；空/空白返回全量
 
         Returns:
             List[User]: 用户对象列表
         """
         try:
-            users = await self.user_repository.get_users(skip, limit)
+            users = await self.user_repository.get_users(skip, limit, keyword)
             return users
 
         except UserError:
