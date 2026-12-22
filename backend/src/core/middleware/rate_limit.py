@@ -115,16 +115,31 @@ def rate_limit_exceeded_handler(request: Request, exc: RateLimitExceeded) -> JSO
         content={
             "error": {
                 "code": "RATE_LIMIT_EXCEEDED",
-                "message": "请求过于频繁，请稍后再试",
+                # 语境化文案（D-19）：路由 error_message 优先，其余端点通用
+                "message": _get_error_message(exc),
                 "detail": str(exc.detail),
                 "retry_after": _get_retry_after_remaining(exc),
             },
         },
         headers={
             "Retry-After": str(_get_retry_after_remaining(exc)),
-            "X-RateLimit-Limit": str(_extract_limit_number(str(exc.detail))),
+            # X-RateLimit-Limit 从规范 limit 串解析（error_message 被设置时
+            # exc.detail 是自定义文案，不再含 "N per M unit" 结构）
+            "X-RateLimit-Limit": str(_extract_limit_number(_get_limit_description(exc))),
         },
     )
+
+
+def _get_limit_description(exc: RateLimitExceeded) -> str:
+    """取规范限流描述串（如 "5 per 1 minute"）。
+
+    优先取 Limit 对象上的 RateLimitItem（不受 error_message 影响）；取不到
+    时回退 exc.detail（无自定义文案时二者等价）。
+    """
+    limit_obj = getattr(exc, "limit", None)
+    if limit_obj is not None and limit_obj.limit is not None:
+        return str(limit_obj.limit)
+    return str(exc.detail)
 
 
 def _extract_limit_number(detail: str) -> int:
@@ -199,8 +214,9 @@ def _get_retry_after_remaining(exc: RateLimitExceeded) -> int:
     except Exception:
         pass
 
-    # 回退：从详情字符串解析窗口时长，返回一半作为估计
-    window = _extract_retry_after(str(exc.detail))
+    # 回退：从规范限流串解析窗口时长，返回一半作为估计（exc.detail 被自定义
+    # 文案占据时解析不出 "N per M unit"，故走 _get_limit_description）
+    window = _extract_retry_after(_get_limit_description(exc))
     return max(1, window // 2)
 
 
@@ -228,3 +244,32 @@ class RateLimits:
 
     # 通用 API
     DEFAULT = "100/minute"  # 默认每分钟 100 次
+
+
+# 认证类端点（登录/刷新令牌）被 IP 限流时的语境化文案（D-19）：与账户级节流
+# 401「登录失败次数过多，请稍后再试」共用「请稍后再试」后缀，语义可区分——
+# 「尝试过于频繁」= IP 限流，「失败次数过多」= 账户节流。经 limit(error_message=)
+# 传入，由 rate_limit_exceeded_handler 优先透出。
+LOGIN_LIMIT_MESSAGE = "登录尝试过于频繁，请稍后再试"
+
+
+def _get_error_message(exc: RateLimitExceeded) -> str:
+    """取限流 429 的用户文案：路由自定义 error_message 优先，无则通用文案。
+
+    Args:
+        exc: slowapi 限流异常（limit.error_message 支持字符串或零参可调用）。
+
+    Returns:
+        用户可见文案（必非空）。
+    """
+    message = None
+    limit_obj = getattr(exc, "limit", None)
+    if limit_obj is not None:
+        message = limit_obj.error_message
+        if callable(message):
+            try:
+                message = message()
+            except Exception:
+                logger.warning("限流自定义文案可调用执行失败，回退通用文案")
+                message = None
+    return message or "请求过于频繁，请稍后再试"
