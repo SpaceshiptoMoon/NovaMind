@@ -88,7 +88,7 @@
                 ><el-icon><Search /></el-icon
               ></template>
             </el-input>
-            <el-button v-if="selectedIds.length > 0" @click="showProcessDialog(selectedIds)">
+            <el-button v-if="selectedIds.length > 0 && canEdit" @click="showProcessDialog(selectedIds)">
               批量处理 ({{ selectedIds.length }})
             </el-button>
           </div>
@@ -751,7 +751,7 @@ function showProcessDialog(ids: number[]) {
 
 async function handleProcess() {
   // 用户要求（2026-11-27）：点击「开始处理」立即关闭弹窗，提交在后台完成。
-  // 失败时全局拦截器会弹错误提示，弹窗保持关闭；列表随后轮询/刷新兜底。
+  // 弹窗保持关闭；列表随后轮询/刷新兜底。
   processDialogVisible.value = false
   const targetIds = [...processTargetIds.value]
   selectedIds.value = []
@@ -780,6 +780,14 @@ async function handleProcess() {
     // 判定不成立导致轮询不启动、卡片停留旧态。无条件起一轮状态轮询（5s tick
     // 拉取+活跃判定，终态自动停），首个 tick 即收敛显示。
     statusPolling.start()
+  } catch (error: unknown) {
+    // 拦截器对 403 全局静默（权限域由页面门控兜底）：按钮显隐是第一道闸，
+    // 勾选态残留等路径提交 403 时不能退化成无感知的 console 报错（D-18），
+    // 此处按状态补一条提示；其余状态（500/网络层）拦截器已统一弹错，不重复。
+    const status = (error as { response?: { status?: number } } | null)?.response?.status
+    if (status === 403) {
+      ElMessage.error('没有权限批量处理文档，需要编辑者及以上角色')
+    }
   } finally {
     processLoading.value = false
   }
