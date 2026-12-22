@@ -40,7 +40,8 @@ class _FakeChecker:
 class _FakeUserService:
     """用户服务假实现：避免单元测试命中真实数据库。"""
 
-    async def get_users(self, skip: int, limit: int) -> list:
+    async def get_users(self, skip: int, limit: int, keyword: str | None = None) -> list:
+        # keyword 形参对齐真实 UserService 签名（D-12 列表过滤）
         return []
 
 
