@@ -1,6 +1,7 @@
 """统一异常族测试：状态码提取、中文翻译、非模型异常透传。"""
 import httpx
 from novamind.shared.ai_models.errors import (
+    ModelNetworkError,
     ModelProviderError,
     ModelRateLimitError,
     translate_provider_error,
@@ -55,10 +56,12 @@ def test_400_and_5xx_map_to_human_messages():
 
 
 def test_timeout_translated_as_network_error():
-    """无状态码的连接/超时异常 → 网络错误提示。"""
+    """无状态码的超时异常 → 网络错误提示（D-13：升级为 ModelNetworkError 504）。"""
     translated = translate_provider_error(TimeoutError("connection timed out"))
-    assert "无法连接" in translated.message
-    assert translated.status_code is None
+    assert "超时" in translated.message
+    assert isinstance(translated, ModelNetworkError)
+    assert translated.is_timeout is True
+    assert translated.status_code == 504
 
 
 # ========== 透传语义 ==========
