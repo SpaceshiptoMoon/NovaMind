@@ -655,8 +655,14 @@ class AuthService:
 
             raw_client = await get_raw_redis()
             key = f"{cls.USER_BLACKLIST_PREFIX}{user_id}"
-            # 存储黑名单时间戳，过期时间与 Refresh Token 最长有效期一致（7天）
-            await raw_client.setex(key, cls.BLACKLIST_DEFAULT_TTL, str(int(time.time())))
+            # 时间戳墙前移 1 秒（D-7）：读侧判定为 token_iat < wall（严格小于），
+            # 墙取当前秒时与吊销同秒签发的存量 access（iat == wall）不会被杀，
+            # 可撑到自然过期；前移 1 秒保证吊销时刻所在秒内签发的全部 token 被杀。
+            # 秒粒度代价：吊销后同一秒内重新登录签发的新 token 也会被杀（改密/
+            # 停用后当前会话整体重登一次），即失败方向安全取舍——宁可多杀
+            # （重登即可恢复）不可漏杀（改密/停用前凭证存活）；自吊销次秒起
+            # 签发的新 token 一律放行。过期时间与 Refresh Token 最长有效期一致（7天）
+            await raw_client.setex(key, cls.BLACKLIST_DEFAULT_TTL, str(int(time.time()) + 1))
             cls._logger.info("已将用户所有 Token 纳入黑名单", user_id=user_id)
         except Exception as e:
             cls._logger.error("用户级 Token 黑名单设置失败", user_id=user_id, error=str(e))

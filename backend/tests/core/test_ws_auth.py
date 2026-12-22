@@ -186,6 +186,104 @@ async def test_user_deleted(fake_config, no_blacklist):
     ws.close.assert_not_called()
 
 
+# ===== D-10：close code 契约——状态检查先于黑名单（4403 优先于 4401）=====
+# 文档契约（notification-architecture.md / permission-architecture.md）：
+# 4401 = token 无效（不重连），4403 = 账号禁用（不重连）。停用/软删除用户
+# 会经 revoke_all_user_sessions 连带用户级拉黑，若黑名单分支先行会误报 4401。
+
+
+def _blacklist_stub(result: tuple[bool, bool]):
+    async def _check(jti, user_id, token_iat=None):
+        return result
+
+    return _check
+
+
+_INACTIVE_USER = {
+    "id": 7,
+    "username": "disabled",
+    "email": "disabled@x.com",
+    "is_admin": False,
+    "status": 0,
+    "is_active": False,
+    "is_deleted": False,
+}
+
+
+@pytest.mark.asyncio
+async def test_inactive_user_with_blacklisted_token_returns_4403(fake_config, monkeypatch):
+    """INACTIVE + 已拉黑 → 4403（状态契约优先，不被黑名单分支抢先 4401）。"""
+    import novamind.core.auth.ws_auth as ws_mod
+
+    # 停用时 revoke_all_user_sessions 连带用户级拉黑
+    monkeypatch.setattr(ws_mod, "check_auth_blacklists", _blacklist_stub((False, True)))
+    token = _make_jwt(user_id=7, username="disabled")
+    ws = FakeWS({"sec-websocket-protocol": f"bearer.{token}"})
+    resolver = _make_resolver(dict(_INACTIVE_USER))
+
+    user, close_code = await ws_authenticate(ws, resolver)
+
+    assert user is None
+    assert close_code == 4403
+
+
+@pytest.mark.asyncio
+async def test_deleted_user_with_blacklisted_token_returns_4403(fake_config, monkeypatch):
+    """DELETED + 已拉黑 → 4403（软删除同契约）。"""
+    import novamind.core.auth.ws_auth as ws_mod
+
+    monkeypatch.setattr(ws_mod, "check_auth_blacklists", _blacklist_stub((False, True)))
+    token = _make_jwt(user_id=8, username="ghost")
+    ws = FakeWS({"sec-websocket-protocol": f"bearer.{token}"})
+    resolver = _make_resolver(
+        {**_INACTIVE_USER, "id": 8, "username": "ghost", "status": 3, "is_deleted": True}
+    )
+
+    user, close_code = await ws_authenticate(ws, resolver)
+
+    assert user is None
+    assert close_code == 4403
+
+
+@pytest.mark.asyncio
+async def test_active_user_with_blacklisted_token_returns_4401(fake_config, monkeypatch):
+    """ACTIVE + token 级拉黑（登出/改密/被盗）→ 4401（黑名单分支仍保留）。"""
+    import novamind.core.auth.ws_auth as ws_mod
+
+    monkeypatch.setattr(ws_mod, "check_auth_blacklists", _blacklist_stub((True, False)))
+    token = _make_jwt(user_id=9, username="revoked-active")
+    ws = FakeWS({"sec-websocket-protocol": f"bearer.{token}"})
+    resolver = _make_resolver(
+        {**_INACTIVE_USER, "id": 9, "username": "revoked-active",
+         "status": 1, "is_active": True}
+    )
+
+    user, close_code = await ws_authenticate(ws, resolver)
+
+    assert user is None
+    assert close_code == 4401
+
+
+@pytest.mark.asyncio
+async def test_active_user_with_user_blacklist_returns_4401(fake_config, monkeypatch):
+    """ACTIVE + 用户级拉黑（iat 晚于墙等边缘）→ 4401；正常路径放行见
+    test_valid_token_active_user（三态中的通过态）。"""
+    import novamind.core.auth.ws_auth as ws_mod
+
+    monkeypatch.setattr(ws_mod, "check_auth_blacklists", _blacklist_stub((False, True)))
+    token = _make_jwt(user_id=10, username="wallhit")
+    ws = FakeWS({"sec-websocket-protocol": f"bearer.{token}"})
+    resolver = _make_resolver(
+        {**_INACTIVE_USER, "id": 10, "username": "wallhit",
+         "status": 1, "is_active": True}
+    )
+
+    user, close_code = await ws_authenticate(ws, resolver)
+
+    assert user is None
+    assert close_code == 4401
+
+
 # ===== M-02：ping 时黑名单轻量复查 =====
 
 
