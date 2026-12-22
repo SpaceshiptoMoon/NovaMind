@@ -10,6 +10,8 @@ import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   PASSWORD_PATTERN,
+  PASSWORD_RULE_MESSAGE,
+  missingClassesMessage,
   missingPasswordClasses,
   newPasswordRule,
 } from '../passwordPolicy'
@@ -31,6 +33,32 @@ describe('missingPasswordClasses', () => {
 
   it('空串报全部四类缺失', () => {
     expect(missingPasswordClasses('')).toEqual(['大写字母', '小写字母', '数字', '特殊字符'])
+  })
+})
+
+describe('missingClassesMessage', () => {
+  it('多类缺失按「密码还需包含：A、B」统一句式渲染（顿号连接，保持类别顺序）', () => {
+    expect(missingClassesMessage(['大写字母', '数字'])).toBe('密码还需包含：大写字母、数字')
+    expect(missingClassesMessage(['大写字母', '小写字母', '数字', '特殊字符'])).toBe(
+      '密码还需包含：大写字母、小写字母、数字、特殊字符',
+    )
+  })
+
+  it('单类缺失输出单类提示', () => {
+    expect(missingClassesMessage(['特殊字符'])).toBe('密码还需包含：特殊字符')
+  })
+
+  it('空数组返回空串（四类齐备即通过，不得展示任何提示）', () => {
+    expect(missingClassesMessage([])).toBe('')
+    // 与 missingPasswordClasses 的通过语义闭环：齐备密码 → 空缺失 → 空提示
+    const missing = missingPasswordClasses('Abc!1234')
+    expect(missing).toEqual([])
+    expect(missingClassesMessage(missing)).toBe('')
+  })
+
+  it('整体式权威文案与逐类句式互不为对方前缀，两套句式并存不混淆', () => {
+    expect(PASSWORD_RULE_MESSAGE.startsWith('密码还需包含')).toBe(false)
+    expect(missingClassesMessage(['数字']).startsWith(PASSWORD_RULE_MESSAGE)).toBe(false)
   })
 })
 
@@ -57,7 +85,7 @@ describe('newPasswordRule', () => {
   it('返回 Element Plus 规则片段：权威正则 + 统一文案 + blur 触发', () => {
     const rule = newPasswordRule()
     expect(rule.pattern).toBe(PASSWORD_PATTERN)
-    expect(rule.message).toBe('密码需8-30字符，含大小写字母、数字和特殊字符')
+    expect(rule.message).toBe(PASSWORD_RULE_MESSAGE)
     expect(rule.trigger).toBe('blur')
   })
 })

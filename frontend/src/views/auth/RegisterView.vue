@@ -87,7 +87,13 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { User, Message, Phone, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, missingPasswordClasses } from '@/utils/passwordPolicy'
+import {
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_RULE_MESSAGE,
+  missingClassesMessage,
+  missingPasswordClasses,
+} from '@/utils/passwordPolicy'
 import type { RegisterRequest } from '@/api/types'
 
 const router = useRouter()
@@ -140,16 +146,17 @@ const rules = {
     {
       min: PASSWORD_MIN_LENGTH,
       max: PASSWORD_MAX_LENGTH,
-      message: `密码长度 ${PASSWORD_MIN_LENGTH}-${PASSWORD_MAX_LENGTH} 字符`,
+      // 长度不足提示与其余密码入口统一为权威文案（passwordPolicy 单一出处）
+      message: PASSWORD_RULE_MESSAGE,
       trigger: 'blur',
     },
     {
-      // 保留逐类提示风格，判定统一走 passwordPolicy 单一出处
+      // 保留逐类提示体验：判定与句式模板统一走 passwordPolicy 单一出处
       validator: (_rule: unknown, value: string, callback: (e?: Error) => void) => {
         if (!value) return callback()
         const missing = missingPasswordClasses(value)
         if (missing.length > 0) {
-          callback(new Error(`密码必须包含至少一个${missing.join('、')}`))
+          callback(new Error(missingClassesMessage(missing)))
         } else {
           callback()
         }
