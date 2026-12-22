@@ -79,3 +79,67 @@ forgot_password ×3（需活 Redis）。执行中确认的新增环境性项 1 �
 2. G-9 治理包：kbstats 清键夹具、D-6 toast 透出、D-5 文案统一、D-12 keyword 过滤修复。
 3. 新增测试文件入库建议：L1/L5/L2/L3 的测试随下个提交进 main（`integration`/`e2e` 标记默认跳过不影响 CI 主路径；`tests/e2e/test_permission_e2e.py` 需按分支合并决策处理）。
 4. 第三轮修复候选不变：7.3 清单（邮箱改绑、API key 吊销、deepdoc 默认路径预算）+ 本报告 D-1/D-2。
+
+---
+
+## 十三、端到端模拟用户测试（GUI，2026-12-23 追加）
+
+> 两个 Playwright agent 并行（端口组 A：8010/5173 权限模型专项；端口组 B：8020/5174 认证回归专项）。
+> 覆盖：权限模型合并后的 UI 行为（三层闸门/hidden_doc_ids/角色显隐）+ 第三轮修复的用户可见回归
+> （D-5/D-6/D-11/D-12 前端/D-3 UI）。证据：`gui-test-screenshots/audit-gui-r4{,b}/`（103 张截图 + 断言 JSON + results.log）。
+
+### 13.1 修复回归验证（全部通过）
+
+| 项 | 旅程结果 |
+|---|---|
+| D-11 强制改密直达改密页 | PASS：临时密码 UI 登录**直达 /home/change-password?forced=1 无弹回**；改密 200→自动登出→新密码重登正常 |
+| D-6 登录节流文案 | PASS：第 6 次正确密码 toast **逐字显示「登录失败次数过多，请稍后再试」**（修复前恒「登录失败」）；清键恢复 |
+| D-5 密码文案统一 | PASS：三入口弱密码提示**逐字等于权威文案**；注册逐类句式统一「密码还需包含：…」 |
+| D-12 服务端 keyword | PASS：防抖后仅 1 次请求且携带 keyword、检索分页重置回第 1 页、清空重拉全量 |
+| D-3 UI 错误透出 | PASS：非 admin 全局检索**内联红色 alert 逐字透出后端业务文案**（不再是空态） |
+
+### 13.2 权限模型 UI 行为矩阵（合并后实测）
+
+| 操作 | owner | EDITOR | VIEWER | 访客 |
+|---|---|---|---|---|
+| Wiki 读 | ✓ | ✓ | ✓ | ✓（公开空间读闭环生效） |
+| Wiki 新建/编辑按钮 | 可见 | 可见 | **隐藏** | **隐藏** |
+| API 直建 Wiki | 200 | 201 | 403 | 404（零落库） |
+| 语义质检 | — | 触发 | 403+中文文案（按钮仍可见=已知 UX） | 404+文案，不崩 |
+| 文档列表-隐藏篇 | 可见 | 可见 | **不含/详情 404**（fail-closed 生效） | 可见（口径差异见 13.4） |
+| 批量处理按钮 | — | 显示 | VIEWER 亦显示（缺口 N-4a，403 兜底） | — |
+| 设置页成员 tab | ✓ | — | 正常列表+邀请按钮隐藏（直接添加/移除按钮缺口 N-4b/c） | 「无权查看成员列表」 |
+
+### 13.3 新发现缺陷账本（GUI 轮新增，均只报告未修）
+
+**P1**
+| 编号 | 缺陷 | 实测 |
+|---|---|---|
+| D-14 | **平台管理员访问 `GET /spaces/{id}/members/me` 500 裸崩溃**：ensure_space_member 为 admin 构造的虚拟成员未设 created_at，MemberResponse 校验 ValidationError 未捕获——admin 每次进空间页面必触发（console 10 条 + 后端 5 次 traceback） | dependencies.py:666-672 / member_routes.py:269 |
+| D-15 | **批量处理前后端契约漂移**：202 响应 `{task_id,total,success,failed,skipped}` 无 `results` 字段，前端 `res.results.filter` 抛 TypeError → 成功 toast 不弹、轮询不启动，**列表停留「待处理」>3 分钟**（文档实际 30s 解析完成）；违反「改契约三处同步」 | document_schema.py:393 / types.ts:874 / DocumentView.vue handleProcess |
+| D-16 | **文档行 kebab 菜单全角色不可达**：行点击未对操作列 `click.stop` → 点 ⋯ 直跳详情页，删除/重试/处理菜单永远打不开（GUI 层删除文档无任何路径；详情页与工具栏亦无删除入口） | DocumentView.vue:570 |
+| D-17 | **WikiGenerationError 未走业务异常通道**：EDITOR 触发语义质检（未配 LLM）→ 未继承 BaseAPIError/未注册 → 500 无 CORS，前端误报「网络异常」——违反硬规则「业务异常继承 BaseAPIError 并注册」 | wiki_tasks.py:506 |
+
+**P2**
+| 编号 | 缺陷 | 实测 |
+|---|---|---|
+| D-18 | UI 写操作显隐缺口（后端 403 兜底已逐一验证，无越权写入）：「批量处理」按钮两处缺 `canEdit`（VIEWER 可见可点，403 后 AxiosError 未 catch 无 toast）、「直接添加/移除成员」缺 `canManage`（VIEWER 可见） | DocumentView.vue:91、SpaceSettingsView.vue:204/:238 |
+| D-19 | 登录双限流文案并存易混淆：IP 429「请求过于频繁」与账户级 401「登录失败次数过多」并存，快速重试用户先见前者 | J5 实测 |
+
+### 13.4 口径差异（需产品确认）
+
+- **hidden_doc_ids 按设计仅约束显式成员**（document_permission_filter.py 注释明示"公开空间匿名访问不限制"）：公开空间访客仍可见/可读隐藏篇全文——与"隐藏=对非授权者不可见"的直觉不符；若需覆盖访客需改判定方向（注意 fail-closed 不可反转为 fail-open）。
+- 访客可打开设置页（前端无路由守卫；只读、写操作 403 兜底）。
+- 语义质检按钮无角色显隐（已知 UX；VIEWER/访客点击 403/404 + 中文文案、页面不崩）。
+- 访客每页加载调 `members/me` → 404 console 噪音（建议 `access.is_member=false` 时跳过）。
+
+### 13.5 console 门禁
+
+两组合计非归因 console 错误 = **0**（全部归因到预期越权窗口或已上报缺陷）。
+
+### 13.6 缺陷优先级建议（GUI 轮新增）
+
+1. **D-14（admin members/me 500）+ D-16（kebab 菜单不可达）+ D-15（契约漂移）**——三个都是高频主路径，建议一个小修复批次优先处理（虚拟成员补 created_at、行点击 click.stop + 响应缺字段兜底、前端 results 防御或后端补 results）。
+2. D-17（WikiGenerationError 收编 BaseAPIError）随 D-2 同法。
+3. D-18 显隐缺口一批前端小改；D-19 文案口径产品确认。
+4. hidden_doc_ids 访客口径——产品决策。
