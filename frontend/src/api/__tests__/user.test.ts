@@ -43,6 +43,8 @@ describe('userApi', () => {
     const { userApi } = await loadUserApi()
 
     await userApi.getUsers({ skip: 10, limit: 20 })
+    await userApi.getUsers({ skip: 0, limit: 100, keyword: 'ali' })
+    await userApi.getUsers({ skip: 0, limit: 100, keyword: undefined })
     await userApi.getUser(7)
     await userApi.createUser({ username: 'nova', email: 'nova@example.com', password: 'secret' })
     await userApi.updateUser(7, { email: 'nova@example.com' })
@@ -51,7 +53,18 @@ describe('userApi', () => {
     await userApi.logoutAll(7)
 
     expect(request.get).toHaveBeenNthCalledWith(1, '/user/users', { skip: 10, limit: 20 })
-    expect(request.get).toHaveBeenNthCalledWith(2, '/user/users/7')
+    // D-12 契约：keyword 由服务端匹配用户名/邮箱；undefined 不序列化为查询参数
+    expect(request.get).toHaveBeenNthCalledWith(2, '/user/users', {
+      skip: 0,
+      limit: 100,
+      keyword: 'ali',
+    })
+    expect(request.get).toHaveBeenNthCalledWith(3, '/user/users', {
+      skip: 0,
+      limit: 100,
+      keyword: undefined,
+    })
+    expect(request.get).toHaveBeenNthCalledWith(4, '/user/users/7')
     expect(request.post).toHaveBeenNthCalledWith(1, '/user/users', {
       username: 'nova',
       email: 'nova@example.com',

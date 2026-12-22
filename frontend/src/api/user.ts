@@ -68,8 +68,13 @@ export const userApi = {
   getMyPermissions() {
     return request.get<MyPermissionsResponse>(`${BASE_URL}/me/permissions`)
   },
-  /** 用户列表（分页；需管理员权限） */
-  getUsers(params?: { skip?: number; limit?: number }) {
+  /**
+   * 用户列表（分页；需管理员权限）
+   *
+   * keyword 由服务端模糊匹配用户名/邮箱（大小写不敏感，已排除已删除用户），
+   * 空/空白返回全量；响应为裸数组无 total，调用方按 limit≤100 循环翻页
+   */
+  getUsers(params?: { skip?: number; limit?: number; keyword?: string }) {
     return request.get<User[]>(BASE_URL, params)
   },
   /**
