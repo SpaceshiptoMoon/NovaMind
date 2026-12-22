@@ -33,6 +33,25 @@ export function missingPasswordClasses(password: string): string[] {
 }
 
 /**
+ * 把缺失类别列表渲染为逐类提示的统一句式（三入口文案一致性的单一出处）。
+ *
+ * 注册页保留逐类提示体验，但句子模板必须取自本函数，视图不得自行手拼；
+ * 与整体式权威文案（PASSWORD_RULE_MESSAGE）配套，构成全站仅有的两种
+ * 密码强度提示句式。
+ *
+ * Args:
+ *     missingClasses: missingPasswordClasses 的返回值（缺失类别中文名列表）。
+ *
+ * Returns:
+ *     「密码还需包含：A、B」式提示；空数组返回空串（四类齐备即通过，
+ *     调用方不得展示任何提示）。
+ */
+export function missingClassesMessage(missingClasses: string[]): string {
+  if (missingClasses.length === 0) return ''
+  return `密码还需包含：${missingClasses.join('、')}`
+}
+
+/**
  * Element Plus 密码强度规则片段（整体正则型，长度与四类一次把关）。
  * 适用于管理端创建/重置密码、个人资料改密等单条规则即可的表单。
  */

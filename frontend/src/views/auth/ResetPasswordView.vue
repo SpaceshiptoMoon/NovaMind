@@ -60,7 +60,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { userApi } from '@/api/user'
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, newPasswordRule } from '@/utils/passwordPolicy'
+import { newPasswordRule } from '@/utils/passwordPolicy'
 import UnicornIcon from '@/components/common/UnicornIcon.vue'
 
 const router = useRouter()
@@ -77,13 +77,8 @@ const form = reactive({
 const rules: FormRules = {
   newPassword: [
     { required: true, message: '请输入新密码', trigger: 'blur' },
-    {
-      min: PASSWORD_MIN_LENGTH,
-      max: PASSWORD_MAX_LENGTH,
-      message: `密码长度为${PASSWORD_MIN_LENGTH}-${PASSWORD_MAX_LENGTH}位`,
-      trigger: 'blur',
-    },
-    // 原先仅校验长度、依赖后端兜底报错——恢复完整强度校验（与后端权威规则对齐）
+    // 整体正则一次把关长度与四类，长度不足/类别缺失都落权威文案——
+    // 不再另设逐字不同的长度规则（三入口文案一致性，passwordPolicy 单一出处）
     newPasswordRule(),
   ],
   confirmPassword: [
