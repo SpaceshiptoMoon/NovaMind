@@ -41,11 +41,16 @@ def ws_extract_token(websocket: WebSocket) -> str | None:
 async def ws_authenticate(
     websocket: WebSocket, resolver: UserService
 ) -> tuple[dict | None, int | None]:
-    """WS 握手认证：subprotocol JWT → 黑名单 → 用户状态。
+    """WS 握手认证：subprotocol JWT → 用户状态 → 黑名单。
 
     返回 ``(user, close_code)``：
     - 成功：``(user_dict, None)``（user dict 字段对齐 HTTP ``get_current_user``）
     - 失败：``(None, close_code)``（4401 未认证 / 4403 状态不允许）
+
+    状态检查先于黑名单检查（D-10）：停用/软删除用户会经会话吊销统一入口
+    连带拉黑全部 token，若黑名单先行会以 4401（未认证）返回，违背路由文档
+    「停用 → 4403」契约；DB 状态是更权威的拒绝原因，先行返回。真拉黑的
+    活跃用户（登出/改密/被盗）仍在黑名单分支以 4401 拒绝。
 
     **不调 ``websocket.close``**——由调用方 ``accept`` 后 ``close(close_code)``
     确保 close code 作为 WS close frame 传到客户端。
@@ -55,15 +60,7 @@ async def ws_authenticate(
     if not claims or not claims.user_id:
         return None, WS_CLOSE_UNAUTHENTICATED
 
-    # token 级黑名单（登出/刷新轮换后该 jti 立即失效）+ 用户级黑名单（用户被
-    # 软删除/停用时所有 Token 立即失效），合并为一次 Redis 往返
-    token_revoked, user_blacklisted = await check_auth_blacklists(
-        claims.jti, claims.user_id, token_iat=claims.iat
-    )
-    if token_revoked or user_blacklisted:
-        return None, WS_CLOSE_UNAUTHENTICATED
-
-    # 经端口取 DB 最新用户状态（core 不碰 user ORM）
+    # 经端口取 DB 最新用户状态（core 不碰 user ORM）：停用/删除 → 4403 先行
     user = await resolver.get_auth_status(claims.user_id)
     if not user:
         return None, WS_CLOSE_UNAUTHENTICATED
@@ -73,6 +70,15 @@ async def ws_authenticate(
     # user_service._ensure_not_super_admin 守卫保证
     if not user.get("is_active"):
         return None, WS_CLOSE_FORBIDDEN
+
+    # token 级黑名单（登出/刷新轮换后该 jti 立即失效）+ 用户级黑名单（用户被
+    # 软删除/停用时所有 Token 立即失效，兜底 DB 状态 60s 快照延迟窗口），
+    # 合并为一次 Redis 往返
+    token_revoked, user_blacklisted = await check_auth_blacklists(
+        claims.jti, claims.user_id, token_iat=claims.iat
+    )
+    if token_revoked or user_blacklisted:
+        return None, WS_CLOSE_UNAUTHENTICATED
 
     return (
         {
