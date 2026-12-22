@@ -25,6 +25,7 @@ from novamind.engines.wiki.slug import (
     extract_wiki_link_slugs,
     normalize_slug,
 )
+from novamind.features.knowledge_space.exceptions import WikiGenerationError
 from novamind.features.knowledge_space.models.wiki import (
     WikiEditSource,
     WikiIngestStatus,
@@ -107,10 +108,6 @@ class IngestOutcome:
     empty_llm_responses: int = 0
 
 
-
-
-class WikiGenerationError(Exception):
-    """wiki 生成失败（LLM 不可用等致命错误）"""
 
 
 class WikiIngestService:

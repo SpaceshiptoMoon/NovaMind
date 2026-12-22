@@ -662,7 +662,10 @@ async def ensure_space_member(
     if user and user.is_admin:
         member = await _get_cached_member(space_id, user_id, db)
         if member is None:
-            # 构造虚拟管理员成员（不持久化，仅供权限判断）
+            # 构造虚拟管理员成员（不持久化，仅供权限判断）。created_at/updated_at
+            # 必须显式赋值：未持久化的实例不会触发列默认值，保持 None 会让
+            # MemberResponse.model_validate（created_at 为必填 datetime）在
+            # GET /members/me 处抛 ValidationError 裸 500（D-14）。
             member = SpaceMember(
                 id=0,
                 space_id=space_id,
@@ -670,6 +673,8 @@ async def ensure_space_member(
                 role=SpaceRole.ADMIN,
                 status=MemberStatus.ACTIVE,
                 joined_at=now_china(),
+                created_at=now_china(),
+                updated_at=now_china(),
             )
         return member
 
