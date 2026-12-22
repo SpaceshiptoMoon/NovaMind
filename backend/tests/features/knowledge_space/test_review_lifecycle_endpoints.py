@@ -49,6 +49,17 @@ API = "/api/v1/spaces/1/knowledge-bases/2/documents/9"
 USER_ID = 7  # 同时是文档 owner
 
 
+_ORIGINAL_HIDDEN_STRICT = None
+
+
+@pytest.fixture(autouse=True)
+def _restore_hidden_strict():
+    """hidden 清单桩的立即恢复（泄漏毒化同进程后续测试，隔离治理同款）。"""
+    yield
+    if _ORIGINAL_HIDDEN_STRICT is not None:
+        document_routes.get_hidden_doc_ids_strict = _ORIGINAL_HIDDEN_STRICT
+
+
 def _doc(**overrides) -> Document:
     fields = dict(
         id=9, space_id=1, kb_id=2, filename="报销制度.docx", uploader_id=USER_ID,
@@ -106,6 +117,8 @@ def _make_app(
         or AsyncMock(return_value=_doc(lifecycle_status="active")),
     )
     app.dependency_overrides[get_lifecycle_service] = lambda: lifecycle_service
+    global _ORIGINAL_HIDDEN_STRICT
+    _ORIGINAL_HIDDEN_STRICT = document_routes.get_hidden_doc_ids_strict
     document_routes.get_hidden_doc_ids_strict = _AsyncMock(return_value=[])
     return app, {
         "review": review_service,

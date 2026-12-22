@@ -14,6 +14,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from unittest.mock import AsyncMock
 
 import pytest
+from novamind.features.knowledge_space.api import document_routes
 from novamind.engines.document.media.audio.audio_utils import upload_parsed_text_to_minio
 from novamind.features.knowledge_space.models.document import Document
 
@@ -85,6 +86,17 @@ def test_upload_parsed_text_to_minio_writes_utf8_sig():
 # ===== 解析全文下载端点（GET .../parsed-text/download）=====
 
 
+_ORIGINAL_HIDDEN_STRICT = None
+
+
+@pytest.fixture(autouse=True)
+def _restore_hidden_strict():
+    """hidden 清单桩的立即恢复（泄漏毒化同进程后续测试，隔离治理同款）。"""
+    yield
+    if _ORIGINAL_HIDDEN_STRICT is not None:
+        document_routes.get_hidden_doc_ids_strict = _ORIGINAL_HIDDEN_STRICT
+
+
 def _make_parsed_text_client(parsed_text):
     """构造挂载 knowledge_space 文档路由的 TestClient，注入假 service。
 
@@ -95,7 +107,6 @@ def _make_parsed_text_client(parsed_text):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from novamind.core.database.database import get_db
-    from novamind.features.knowledge_space.api import document_routes
     from novamind.features.knowledge_space.api.dependencies import (
         get_current_user_id,
         get_document_query_service,
@@ -149,6 +160,10 @@ def _make_parsed_text_client(parsed_text):
         SimpleNamespace(user_id=1, space_id=1, role=0),
     )
     app.dependency_overrides[get_current_user_id] = lambda: 1
+    # hidden 清单桩 patch 的是模块属性（进程级单例）——记录原值，
+    # 由下方 autouse 夹具在每用例结束后立即恢复，防泄漏毒化后续测试
+    global _ORIGINAL_HIDDEN_STRICT
+    _ORIGINAL_HIDDEN_STRICT = document_routes.get_hidden_doc_ids_strict
     document_routes.get_hidden_doc_ids_strict = AsyncMock(return_value=[])
     app.dependency_overrides[get_db] = fake_db
     # validate_kb_access 在路由体内被直接调用（非 Depends），dependency_overrides 拦不住；

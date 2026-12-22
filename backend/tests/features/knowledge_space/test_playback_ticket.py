@@ -80,6 +80,16 @@ def _build_app(monkeypatch, document, cache):
         AsyncMock(return_value=SimpleNamespace(role="editor")),
     )
     monkeypatch.setattr(routes_module, "validate_kb_access", AsyncMock(return_value=None))
+    # 权限模型合并后 stream 路由的读闸门换为 ensure_space_read（内部空间查询走
+    # get_db）+ hidden 清单检查（均走 db）——票据测试桩一并覆盖，防 fake session
+    # 触发 AttributeError 500
+    monkeypatch.setattr(
+        routes_module, "ensure_space_read",
+        AsyncMock(return_value=SimpleNamespace(role="editor")),
+    )
+    monkeypatch.setattr(
+        routes_module, "get_hidden_doc_ids_strict", AsyncMock(return_value=[]),
+    )
     return app
 
 
