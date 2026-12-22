@@ -5136,6 +5136,14 @@
             "description": "操作是否成功",
             "title": "Success",
             "type": "boolean"
+          },
+          "warnings": {
+            "description": "非阻断性警告（基础设施清理失败等，残留将异步收敛）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
           }
         },
         "required": [
