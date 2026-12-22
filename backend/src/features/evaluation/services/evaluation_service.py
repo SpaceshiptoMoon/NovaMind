@@ -50,6 +50,7 @@ from novamind.shared.logging import Logger
 from novamind.shared.prompts.prompt_manager import PromptManager
 from novamind.shared.storage.minio_client import MinioClient
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -62,6 +63,21 @@ _HOST_LOGGER: Logger = get_logger("evaluation.evaluators")
 
 MAX_ERROR_LENGTH = 2000
 EVALUATION_CONCURRENCY = 5
+
+
+def _summarize_task_error(exc: BaseException) -> str:
+    """底层异常 → 任务 error_message 摘要（截断 + 敏感面裁剪，保证非空）。
+
+    - str 为空的异常（无消息抛出）回退异常类名，保证 error_message 非空，
+      失败原因不再只存在于服务日志（L4 实测 error_message 为空的直接根因）；
+    - SQLAlchemyError 按 N-04 同口径脱敏：SQL 语句与绑定参数不得进入任务
+      记录（前端可见面），只保留异常类名——完整细节在服务日志 traceback。
+    """
+    if isinstance(exc, SQLAlchemyError):
+        summary = f"数据库访问失败：{type(exc).__name__}"
+    else:
+        summary = str(exc).strip() or type(exc).__name__
+    return summary[:MAX_ERROR_LENGTH]
 
 # 注意：这是单 worker 进程内的 asyncio.Task 跟踪字典。
 # 在多 worker（多进程）部署场景下，此字典无法跨 worker 共享任务状态。
@@ -1390,14 +1406,27 @@ class EvaluationService:
             except Exception as e:
                 tb = traceback.format_exc()
                 logger.error("测评任务执行失败", task_id=task_id, error=str(e), traceback=tb)
-                error_msg = str(e)[:MAX_ERROR_LENGTH]
+                error_msg = _summarize_task_error(e)
                 try:
                     t = await task_repo.get_by_id(task_id)
                     if t and t.status != EvaluationStatus.CANCELLED:
                         await task_repo.update_error(task_id, error_msg)
                     await session.commit()
                 except Exception as e2:
-                    logger.error("更新错误状态失败", task_id=task_id, error=str(e2))
+                    # 落库失败常见于 session 已被底层异常破坏（pending rollback）：
+                    # 回滚后重写一次，避免任务停留 RUNNING 且 error_message 为空
+                    logger.error("更新错误状态失败，回滚后重试", task_id=task_id, error=str(e2))
+                    try:
+                        await session.rollback()
+                        t = await task_repo.get_by_id(task_id)
+                        if t and t.status != EvaluationStatus.CANCELLED:
+                            await task_repo.update_error(task_id, error_msg)
+                        await session.commit()
+                    except Exception as e3:
+                        logger.error(
+                            "错误状态重写仍失败（任务状态由恢复扫描兜底）",
+                            task_id=task_id, error=str(e3),
+                        )
 
     async def _replay_search(
         self,

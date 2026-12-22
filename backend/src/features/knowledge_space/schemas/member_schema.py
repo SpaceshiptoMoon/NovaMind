@@ -81,6 +81,11 @@ class MemberActionResponse(BaseModel):
     """通用操作响应"""
     success: bool = Field(..., description="操作是否成功")
     message: str = Field(..., description="响应消息")
+    # 非阻断性警告（如 ES 停机时分块清理失败）：操作本体成功但基础设施清理
+    # 未完成，必须透传给前端/调用方避免假成功；默认空列表保持旧契约兼容。
+    warnings: list[str] = Field(
+        default_factory=list, description="非阻断性警告（基础设施清理失败等，残留将异步收敛）"
+    )
 
 
 class InviteResponse(BaseModel):

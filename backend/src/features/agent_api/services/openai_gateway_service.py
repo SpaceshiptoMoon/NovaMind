@@ -16,6 +16,7 @@ from typing import Any
 from novamind.core.middleware.structured_logging import get_logger
 from novamind.shared.ai_models.base_model import BaseLLM, LLMCapabilities, resolve_capabilities
 from novamind.shared.ai_models.errors import (
+    ModelNetworkError,
     ModelProviderError,
     ModelQuotaError,
     ModelRateLimitError,
@@ -35,8 +36,9 @@ def provider_error_to_openai(exc: ModelProviderError) -> tuple[int, dict]:
     """ModelProviderError → (HTTP 状态码, OpenAI 错误信封)。
 
     映射依据官方语义：429→rate_limit_error（SDK 自动退避重试）、
-    额度类→insufficient_quota（OpenAI 同款 code）、5xx→api_error、
-    其余 4xx→invalid_request_error。
+    额度类→insufficient_quota（OpenAI 同款 code）、网络层失败→超时 504/
+    连接失败 502 + api_error（D-13：不再以 500 INTERNAL_ERROR 兜底）、
+    5xx→api_error、其余 4xx→invalid_request_error。
 
     信封 message 取 ``human_message``（对外裁剪文案，不含上游端点/
     trace_id 等内部细节；审计 L-08）——含原文的完整 ``message`` 留给
@@ -50,6 +52,11 @@ def provider_error_to_openai(exc: ModelProviderError) -> tuple[int, dict]:
         err_type, code = _TYPE_INVALID_REQUEST, "insufficient_quota"
         if status is None:
             status = 400
+    elif isinstance(exc, ModelNetworkError):
+        # 网络层失败：超时 504 / 连接失败 502，type=api_error（上游侧问题，
+        # SDK 可重试），code 区分两类根因便于调用方定位
+        status = 504 if exc.is_timeout else 502
+        err_type, code = _TYPE_API_ERROR, "upstream_timeout" if exc.is_timeout else "provider_error"
     elif status is not None and status >= 500:
         err_type, code = _TYPE_API_ERROR, "provider_error"
     else:

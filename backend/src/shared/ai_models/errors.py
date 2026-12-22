@@ -8,6 +8,30 @@ import re
 # 从异常对象提取 HTTP 状态码的兜底正则：OpenAI SDK 的错误串形如 "Error code: 403 - {...}"
 _STATUS_CODE_IN_TEXT = re.compile(r"Error code:\s*(\d{3})")
 
+# 网络层异常族（D-13）：httpx 独立异常体系不继承内置 ConnectionError/TimeoutError，
+# openai SDK 又把 httpx 异常包装为自有类型（APITimeoutError/APIConnectionError 同样
+# 不继承内置族且无 status_code/response）——漏网的网络异常会以 500 INTERNAL_ERROR
+# 透出而非 provider 类错误。可选依赖缺失时降级为内置族，不阻断导入。
+_NETWORK_EXCEPTIONS: tuple[type[BaseException], ...] = (ConnectionError, TimeoutError)
+_NETWORK_TIMEOUT_EXCEPTIONS: tuple[type[BaseException], ...] = (TimeoutError,)
+try:
+    import httpx as _httpx
+
+    _NETWORK_EXCEPTIONS += (_httpx.TimeoutException, _httpx.ConnectError, _httpx.TransportError)
+    # ConnectTimeout/ReadTimeout/WriteTimeout/PoolTimeout 均 TimeoutException 子类
+    _NETWORK_TIMEOUT_EXCEPTIONS += (_httpx.TimeoutException,)
+except ImportError:  # pragma: no cover - httpx 未安装时降级
+    pass
+try:
+    from openai import APIConnectionError as _OpenAIConnErr
+    from openai import APITimeoutError as _OpenAITimeoutErr
+
+    # APITimeoutError 是 APIConnectionError 子类，超时判定必须先于连接失败
+    _NETWORK_EXCEPTIONS += (_OpenAIConnErr, _OpenAITimeoutErr)
+    _NETWORK_TIMEOUT_EXCEPTIONS += (_OpenAITimeoutErr,)
+except ImportError:  # pragma: no cover - openai 未安装时降级
+    pass
+
 # 厂商原文在用户消息中的截断长度（保留定位证据，避免整段 dict 刷屏）
 _RAW_DETAIL_MAX_LEN = 300
 
@@ -87,8 +111,34 @@ class ModelQuotaError(ModelProviderError):
         status_code: int | None = 400,
         model: str | None = None,
     ):
-        """初始化额度异常（默认状态码 400，同模型重试无意义）。"""
+        """初始化额度异常（状态码缺省 400，同模型重试无意义）。"""
         super().__init__(message, status_code, model)
+
+
+class ModelNetworkError(ModelProviderError):
+    """模型服务网络层失败（连接不可达/响应超时），非服务商 HTTP 错误。
+
+    status_code 取网关语义码（502 连接失败/504 超时）供 HTTP 映射与
+    调用方分类，不代表服务商返回过该状态码；is_timeout 区分两类根因
+    （超时→上游慢可加大超时配置，连接失败→地址不可达/服务未启动）。
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        is_timeout: bool,
+        model: str | None = None,
+        human_message: str | None = None,
+    ):
+        """初始化网络异常（按 is_timeout 落 504/502 语义码）。"""
+        super().__init__(
+            message,
+            status_code=504 if is_timeout else 502,
+            model=model,
+            human_message=human_message,
+        )
+        self.is_timeout = is_timeout
 
 
 def _extract_status_code(exc: BaseException) -> int | None:
@@ -190,18 +240,27 @@ def translate_provider_error(exc: BaseException, model: str | None = None) -> Mo
         return exc
 
     status_code = _extract_status_code(exc)
-    if status_code is None and not isinstance(exc, (ConnectionError, TimeoutError)):
+    if status_code is None and not isinstance(exc, _NETWORK_EXCEPTIONS):
         # 无状态码且非网络异常：大概率不是模型调用的错，原样透传
         return exc  # type: ignore[return-value]
 
     raw_detail = str(exc).strip()[:_RAW_DETAIL_MAX_LEN]
     if status_code is None:
-        human = "无法连接到模型服务（网络错误或超时）"
+        # 网络层失败按根因细分文案（超时→上游慢，连接失败→地址不可达），
+        # 归 ModelNetworkError（网关侧映射 504/502 + api_error 信封）
+        is_timeout = isinstance(exc, _NETWORK_TIMEOUT_EXCEPTIONS)
+        human = (
+            "模型服务响应超时（网络慢或上游过载）"
+            if is_timeout
+            else "无法连接到模型服务（地址不可达或服务未启动）"
+        )
+        message = f"{human}。服务商返回：{raw_detail}" if raw_detail else human
+        return ModelNetworkError(message, is_timeout=is_timeout, model=model, human_message=human)
+
+    if status_code >= 500:
+        human = "模型服务商暂不可用（服务端错误）"
     else:
-        if status_code >= 500:
-            human = "模型服务商暂不可用（服务端错误）"
-        else:
-            human = _STATUS_MESSAGES.get(status_code, f"模型调用失败（HTTP {status_code}）")
+        human = _STATUS_MESSAGES.get(status_code, f"模型调用失败（HTTP {status_code}）")
     message = f"{human}。服务商返回：{raw_detail}" if raw_detail else human
 
     if status_code == 429:
