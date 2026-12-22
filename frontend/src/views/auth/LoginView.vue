@@ -93,6 +93,9 @@ const handleLogin = async () => {
 
     loading.value = true
     try {
+      // store.login 仅在令牌持久化（响应式镜像 + localStorage）与资料/权限
+      // 初始化完成后 resolve——此处跳转必然晚于持久化，守卫读 token 不会落空；
+      // 强制改密用户的资料拉取 403 已由 store 按非致命处理（D-11 登录弹回竞态）
       const data = await userStore.login(form.username, form.password)
       ElMessage.success('登录成功')
       if (data.must_change_password) {

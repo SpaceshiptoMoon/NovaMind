@@ -96,3 +96,54 @@ describe('LoginView 登录错误反馈', () => {
     wrapper.unmount()
   })
 })
+
+describe('LoginView 登录成功跳转（D-11）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    routeState.query = {}
+    localStorage.clear()
+    vi.spyOn(ElMessage, 'error').mockImplementation(
+      () => ({ close: () => undefined }) as never,
+    )
+    vi.spyOn(ElMessage, 'success').mockImplementation(
+      () => ({ close: () => undefined }) as never,
+    )
+  })
+
+  it('must_change_password：跳转强制改密页，且持久化先于跳转', async () => {
+    const order: string[] = []
+    userStoreMocks.login.mockImplementation(async () => {
+      // 模拟 store.login 的持久化步骤（真实实现：setToken 同步落 localStorage 后才 resolve）
+      order.push('persist')
+      localStorage.setItem('access_token', 'token-abc')
+      return { must_change_password: true }
+    })
+    routerMocks.push.mockImplementation(() => {
+      order.push('push')
+    })
+
+    const wrapper = await submitLogin()
+
+    expect(ElMessage.success).toHaveBeenCalledWith('登录成功')
+    expect(routerMocks.push).toHaveBeenCalledWith('/home/change-password?forced=1')
+    // 顺序不变量：令牌持久化（localStorage 落盘）发生在 SPA 跳转之前
+    expect(order).toEqual(['persist', 'push'])
+
+    wrapper.unmount()
+  })
+
+  it('普通登录：默认跳 /home/spaces，redirect 查询参数为安全站内路径时优先', async () => {
+    userStoreMocks.login.mockResolvedValue({ must_change_password: false })
+
+    routeState.query = { redirect: '/home/notifications' }
+    let wrapper = await submitLogin()
+    expect(routerMocks.push).toHaveBeenCalledWith('/home/notifications')
+    wrapper.unmount()
+
+    routeState.query = {}
+    routerMocks.push.mockClear()
+    wrapper = await submitLogin()
+    expect(routerMocks.push).toHaveBeenCalledWith('/home/spaces')
+    wrapper.unmount()
+  })
+})
