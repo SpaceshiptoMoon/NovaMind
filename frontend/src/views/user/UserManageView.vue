@@ -373,14 +373,16 @@
 /**
  * 用户管理页（管理员）。
  *
- * 对应路由 /home/admin/users（需 user.manage 权限），循环拉取全量用户后前端筛选分页，
- * 承载创建/编辑、停用启用、强制下线、重置密码、删除、应用权限（deny-list）与角色分配
- * 七类管理操作；超级管理员账号对所有操作免疫。
+ * 对应路由 /home/admin/users（需 user.manage 权限），关键词检索由服务端完成
+ * （GET /users?keyword= 匹配用户名/邮箱，输入 300ms 防抖触发），列表仍按
+ * API 单页上限循环翻页后在前端做状态筛选与分页。承载创建/编辑、停用启用、
+ * 强制下线、重置密码、删除、应用权限（deny-list）与角色分配七类管理操作；
+ * 超级管理员账号对所有操作免疫。
  * 页面模式：统计卡条点击即状态筛选；行操作低频项收敛进「更多」下拉，表格只留一列操作入口。
  * 关键交互：应用权限弹窗以「勾选=可用」展示，提交时换算为后端 disabled_apps 被禁集合。
  */
 
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Loading, Search, MoreFilled } from '@element-plus/icons-vue'
 import { userApi } from '@/api/user'
@@ -395,9 +397,12 @@ const permStore = usePermissionStore()
 
 const loading = ref(false)
 const submitLoading = ref(false)
+// 服务端检索结果集（keyword 由后端匹配用户名/邮箱，已排除已删除用户）
 const users = ref<User[]>([])
+// 输入框绑定值与实际下发服务端的检索词分离：防抖窗口内不触发请求
 const searchKeyword = ref('')
-// ''=全部；1/0/2=状态；'admin'/'super'=角色维度（统计卡点击联动）
+const committedKeyword = ref('')
+// ''=全部；1/0/2=状态；'admin'/'super'=角色维度（统计卡点击联动，前端筛选）
 const statusFilter = ref<'' | 0 | 1 | 2 | 'admin' | 'super'>('')
 
 // 分页
@@ -418,28 +423,18 @@ function setStatusFilter(next: '' | 0 | 1 | 2 | 'admin' | 'super') {
   currentPage.value = 1
 }
 
-// 筛选 + 分页
+// 状态/角色维度前端筛选 + 分页（关键词过滤已上收服务端，本地不再按名/邮过滤）
 const filteredUsers = computed(() => {
-  let list = users.value
-  if (searchKeyword.value) {
-    const keyword = searchKeyword.value.toLowerCase()
-    list = list.filter(
-      (u) => u.username.toLowerCase().includes(keyword) || u.email.toLowerCase().includes(keyword),
-    )
-  }
   switch (statusFilter.value) {
     case '':
-      break
+      return users.value
     case 'admin':
-      list = list.filter((u) => u.is_admin)
-      break
+      return users.value.filter((u) => u.is_admin)
     case 'super':
-      list = list.filter((u) => u.is_super_admin)
-      break
+      return users.value.filter((u) => u.is_super_admin)
     default:
-      list = list.filter((u) => u.status === statusFilter.value)
+      return users.value.filter((u) => u.status === statusFilter.value)
   }
-  return list
 })
 
 const pagedUsers = computed(() => {
@@ -548,16 +543,38 @@ function handleCommand(...args: unknown[]) {
   }
 }
 
-// 循环拉取全部用户（API 单页 limit 上限 100），前端搜索/筛选/分页
+// 服务端检索：输入经 300ms 防抖后以 committedKeyword 重新拉取，分页重置回第 1 页
+const SEARCH_DEBOUNCE_MS = 300
+let searchTimer: ReturnType<typeof setTimeout> | null = null
+// 竞态防护：仅采纳最新一次请求的结果，乱序返回的过期响应直接丢弃
+let fetchSeq = 0
+
+watch(searchKeyword, (next) => {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    searchTimer = null
+    committedKeyword.value = next.trim()
+    currentPage.value = 1
+    void fetchUsers()
+  }, SEARCH_DEBOUNCE_MS)
+})
+
+onBeforeUnmount(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
+
+// 关键词由服务端匹配（GET /users?keyword=，空=全量）；API 单页 limit 上限 100，仍循环翻页
 async function fetchUsers() {
+  const seq = ++fetchSeq
   loading.value = true
   try {
+    const keyword = committedKeyword.value || undefined
     const allUsers: User[] = []
     let skip = 0
     const limit = 100
-    // API 限制 limit 最大 100，循环拉取全部
     while (true) {
-      const batch = await userApi.getUsers({ skip, limit })
+      const batch = await userApi.getUsers({ skip, limit, keyword })
+      if (seq !== fetchSeq) return // 已有更新的检索请求，丢弃过期响应
       allUsers.push(...batch)
       if (batch.length < limit) break
       skip += limit
@@ -566,7 +583,7 @@ async function fetchUsers() {
   } catch {
     // 请求失败已由拦截器统一提示（唯一 toast 点）
   } finally {
-    loading.value = false
+    if (seq === fetchSeq) loading.value = false
   }
 }
 
