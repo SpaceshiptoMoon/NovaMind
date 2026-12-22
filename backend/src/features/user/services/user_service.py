@@ -24,6 +24,7 @@ from novamind.features.user.schemas.user_schema import UserUpdate
 from novamind.features.user.services.auth_service import AuthService
 from novamind.setting.yaml_config import get_config
 from sqlalchemy import update
+from sqlalchemy.exc import SQLAlchemyError
 
 # 模块级日志（静态方法用；实例方法走 self.logger，同一底层 logger）
 logger = get_logger(__name__)
@@ -128,6 +129,12 @@ class UserService:
             return user
         except UserAlreadyExistsError:
             # 用户已存在，直接重新抛出异常
+            raise
+        except SQLAlchemyError as e:
+            # D-2：注册路径的 DB 基础设施异常不得吞成业务错误——str(exc) 含完整
+            # SQL/绑定参数，包进 UserCreationError 会经 400 响应直出泄露面；
+            # 完整信息入日志后原样上抛，由全局 500 脱敏分支（N-04）接管
+            self.logger.error("创建用户数据库访问失败", error=str(e), exc_info=True)
             raise
         except Exception as e:
             self.logger.error("创建用户失败", error=str(e))
@@ -359,6 +366,11 @@ class UserService:
             return user
         except AuthenticationError:
             raise
+        except SQLAlchemyError as e:
+            # D-2：认证路径的 DB 基础设施异常不吞成 401——message 携带完整 SQL
+            # 即泄露面；完整信息入日志后原样上抛，由全局 500 脱敏分支接管
+            self.logger.error("认证数据库访问失败", username=username, error=str(e), exc_info=True)
+            raise
         except Exception as e:
             self.logger.error("认证失败", username=username, error=str(e))
             raise AuthenticationError(f"认证失败: {str(e)}")
@@ -423,6 +435,12 @@ class UserService:
                     },
                 }
 
+        except SQLAlchemyError as e:
+            # D-2：登录路径的 DB 基础设施异常不吞成 401——message 携带完整 SQL/
+            # 绑定参数即泄露面；不入账户失败计数（与凭证错误区分），完整信息入
+            # 日志后原样上抛，由全局 500 脱敏分支（N-04）接管
+            self.logger.error("登录数据库访问失败", username=username, error=str(e), exc_info=True)
+            raise
         except AuthenticationError:
             # 凭证错误计入账户维度失败计数（仅认证失败计数，基础设施异常不计）
             await register_login_failure(username)
@@ -700,6 +718,11 @@ class UserService:
             exists = user is not None
             return exists
         except UserError:
+            raise
+        except SQLAlchemyError as e:
+            # D-2：注册唯一性检查位于认证/注册路径，DB 异常不得包成 400 业务
+            # 错误（str(e) 泄露完整 SQL）；上抛走全局 500 脱敏分支
+            self.logger.error("检查用户存在性数据库访问失败", username=username, error=str(e), exc_info=True)
             raise
         except Exception as e:
             self.logger.error("检查用户是否存在失败", username=username, error=str(e))
