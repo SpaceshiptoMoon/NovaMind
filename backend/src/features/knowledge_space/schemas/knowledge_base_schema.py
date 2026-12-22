@@ -1,7 +1,6 @@
 """知识库请求/响应 Schema：切分/解析配置结构（含旧扁平配置的向后兼容迁移）。"""
 
 from datetime import datetime
-from novamind.features.knowledge_space.schemas.serializers import serialize_status_int
 from typing import Annotated, Any, Literal
 
 from novamind.engines.document.pipeline.config_defaults import (
@@ -17,6 +16,7 @@ from novamind.engines.document.pipeline.config_defaults import (
 from novamind.engines.document.pipeline.config_defaults import (
     DEFAULT_EMBED_BATCH_SIZE as DEFAULT_BATCH_SIZE,
 )
+from novamind.features.knowledge_space.schemas.serializers import serialize_status_int
 from pydantic import (
     BaseModel,
     ConfigDict,

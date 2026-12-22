@@ -242,7 +242,7 @@ async def test_same_user_second_login_family_isolated(monkeypatch):
 class _FakePipeline:
     """非事务 pipeline 替身：收集命令，execute 时执行。"""
 
-    def __init__(self, owner: "_FakeRawRedis"):
+    def __init__(self, owner: _FakeRawRedis):
         self._owner = owner
         self._ops: list[tuple] = []
 

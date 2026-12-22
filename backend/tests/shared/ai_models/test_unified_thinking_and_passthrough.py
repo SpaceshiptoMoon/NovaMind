@@ -16,10 +16,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from novamind.shared.ai_models.errors import ModelRateLimitError
 from novamind.shared.ai_models.llm.anthropic_llm import AnthropicLLM
-from novamind.shared.ai_models.llm.openai_compatible import OpenAICompatibleLLM
 from novamind.shared.ai_models.llm.ollama_llm import OllamaLLM
+from novamind.shared.ai_models.llm.openai_compatible import OpenAICompatibleLLM
 from novamind.shared.ai_models.llm.quirks import LLMQuirks, normalize_thinking, resolve_quirks
-
 
 # ========== quirks 层：normalize_thinking 与 num_ctx ==========
 

@@ -31,6 +31,7 @@ from novamind.shared.storage.minio_client import MinioClient
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+
 def _get_config_nested(config: dict | None, path: tuple[str, ...]):
     """按字段路径取嵌套配置值；任一层缺失返回 None。"""
     cur: Any = config
@@ -156,11 +157,6 @@ class KnowledgeBaseService:
         kb_config = kb.get_config()
         config_updated = False
 
-        # 批次 5b：用注入的 ModelConfigService，不再内部自建 ModelConfigService
-        model_config_service = self.model_config_service
-        qg_config = kb_config.get("question_generation") or {}
-        qg_llm_config = qg_config.get("llm") or {}
-        qg_llm_model = qg_llm_config.get("model")
 
         # 严格模式（2026-12-18）：不再用创建者默认 LLM 自动回填 wiki/问题生成
         # 的模型——模型必须由用户在知识库配置中显式选择；未选时对应任务在

@@ -1,6 +1,8 @@
 """Wiki 读侧查询服务：页面列表/详情/搜索/索引/统计/生成状态/来源证据/版本历史的读编排，路由层只保留参数解析与鉴权。"""
 from __future__ import annotations
 
+from datetime import datetime
+
 from novamind.features.knowledge_space.exceptions import (
     KnowledgeBaseNotFoundError,
     WikiPageNotFoundError,
@@ -134,12 +136,11 @@ class WikiQueryService:
             raise WikiPageNotFoundError(slug)
         return page
 
-    async def get_page_freshness(self, page: WikiPage) -> "datetime | None":
+    async def get_page_freshness(self, page: WikiPage) -> datetime | None:
         """F2 新鲜度信号：来源文档最近一次更新时间（无存活来源文档返回 None）。
 
         晚于 page.updated_at 即「页面可能过期」，展示层据此提示。
         """
-        from datetime import datetime  # noqa: F401  (类型标注用)
 
         doc_ids = [int(d) for d in page.source_document_ids() if str(d).isdigit()]
         if not doc_ids:

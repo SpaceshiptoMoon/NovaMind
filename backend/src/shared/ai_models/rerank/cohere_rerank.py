@@ -8,7 +8,6 @@ from typing import Any
 
 import httpx
 from novamind.shared.ai_models.base_model import BaseRerank, InstanceRetryStop
-from novamind.shared.ai_models.base_model import BaseRerank
 from novamind.shared.ai_models.errors import ModelProviderError, translate_provider_error
 from novamind.shared.logging import get_logger
 from tenacity import (

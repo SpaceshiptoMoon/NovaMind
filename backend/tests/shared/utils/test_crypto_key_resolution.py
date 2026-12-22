@@ -6,8 +6,6 @@
 3. 优先级：显式 configure 覆盖解析器。
 """
 import pytest
-
-from novamind.shared.utils import crypto
 from novamind.shared.utils.crypto import (
     configure_encryption_key,
     decrypt_api_key,

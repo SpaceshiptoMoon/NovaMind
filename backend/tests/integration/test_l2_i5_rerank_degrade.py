@@ -10,9 +10,9 @@ import time
 import pytest
 
 from tests.integration.guitest_common import (
+    SUFFIX,
     Api,
     StubUpstream,
-    SUFFIX,
     clear_rate_limit_keys,
     common_marks,
     create_kb,

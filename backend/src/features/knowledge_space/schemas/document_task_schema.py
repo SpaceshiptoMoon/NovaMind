@@ -4,8 +4,8 @@ Document task schemas.
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
 from novamind.features.knowledge_space.schemas.serializers import serialize_status_int
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
 
 class DocumentTaskItemResponse(BaseModel):

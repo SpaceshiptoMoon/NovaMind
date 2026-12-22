@@ -10,10 +10,10 @@ from __future__ import annotations
 import pytest
 
 from tests.integration.guitest_common import (
-    Api,
     MINIMAL_MP4,
-    StubUpstream,
     SUFFIX,
+    Api,
+    StubUpstream,
     clear_rate_limit_keys,
     common_marks,
     create_kb,

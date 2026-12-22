@@ -10,7 +10,6 @@ import pytest
 from novamind.shared.ai_models.llm.ollama_llm import OllamaLLM
 from novamind.shared.ai_models.llm.quirks import resolve_quirks
 
-
 # ========== quirks 层：extra_config.think 解析 ==========
 
 def test_extra_config_think_false_resolves():

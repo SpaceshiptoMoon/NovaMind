@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 BACKEND_ROOT = Path(__file__).resolve().parents[3]
@@ -23,12 +23,11 @@ pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 @pytest_asyncio.fixture
 async def db():
     """SQLite 内存库，role/user/实例/配置四表（user.role 关系懒加载需要 roles）。"""
-    from sqlalchemy import event as sa_event
-
     from novamind.core.database.base import Base
     from novamind.features.user.models.role import Role
     from novamind.features.user.models.user import User
     from novamind.features.user.models.user_model_config import UserModelConfig
+    from sqlalchemy import event as sa_event
 
     tables = [
         Role.__table__,

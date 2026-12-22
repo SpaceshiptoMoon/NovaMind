@@ -6,7 +6,6 @@
 失败方向安全（宁可无结果，不给错误结果）。
 """
 import pytest
-
 from novamind.engines.rag.retrieval_engine import RetrievalEngine
 
 pytestmark = pytest.mark.unit

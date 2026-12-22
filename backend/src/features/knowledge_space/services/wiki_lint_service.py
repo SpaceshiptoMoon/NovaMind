@@ -11,7 +11,8 @@ stale_issue / hot_stale。KB 级问题挂 index 页（无 index 则空 slug）�
 """
 import re
 from collections import defaultdict
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from novamind.core.middleware.structured_logging import get_logger
 from novamind.features.knowledge_space.repository.wiki_repository import WikiPageRepository
@@ -551,7 +552,7 @@ class WikiLintService:
         return [WikiLintIssue(
             LINT_STALE_ISSUE, "warning", kb_slug,
             f"台账积压：{len(aged)} 条问题登记超过 {STALE_ISSUE_SLA_DAYS} 天未处理（最早 "
-            f"{min((i.created_at for i in aged)).strftime('%Y-%m-%d')}），问题闭环失效风险",
+            f"{min(i.created_at for i in aged).strftime('%Y-%m-%d')}），问题闭环失效风险",
         )]
 
     async def _check_hot_stale(self, pages: list[Any], stale_slugs: set[str]) -> list[WikiLintIssue]:

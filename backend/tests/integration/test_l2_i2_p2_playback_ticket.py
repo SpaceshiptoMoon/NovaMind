@@ -11,10 +11,10 @@ import pytest
 
 from tests.integration.guitest_common import (
     API,
-    Api,
     MINIMAL_MP4,
-    StubUpstream,
     SUFFIX,
+    Api,
+    StubUpstream,
     clear_rate_limit_keys,
     common_marks,
     create_kb,
@@ -138,7 +138,6 @@ def test_i2_token_query_fallback(video_env):
 def test_p2_concurrent_ticket_issuance_isolated(video_env):
     """P-2：50 并发签发→全 200 互异、Redis 键数=50、绑定值无串。"""
     import json
-
     from concurrent.futures import ThreadPoolExecutor
 
     env = video_env

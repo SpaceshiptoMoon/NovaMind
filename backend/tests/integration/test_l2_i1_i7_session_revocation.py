@@ -17,8 +17,8 @@ import websockets
 
 from tests.integration.guitest_common import (
     API,
-    Api,
     SUFFIX,
+    Api,
     admin_token,
     clear_rate_limit_keys,
     common_marks,
@@ -57,7 +57,7 @@ async def _ws_probe(token: str, expect_open: bool) -> tuple[bool, int | None]:
             try:
                 await asyncio.wait_for(ws.recv(), timeout=3.0)
                 return True, None  # 有推送帧也算打开
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 return True, None  # 无帧即未关闭 = 打开
             except websockets.exceptions.ConnectionClosed as e:
                 return False, e.rcvd.code if e.rcvd else None

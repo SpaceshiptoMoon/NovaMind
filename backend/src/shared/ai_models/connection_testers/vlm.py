@@ -12,9 +12,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from novamind.shared.ai_models.connection_testers.llm import probe_with_ladder
 from novamind.shared.ai_models.llm.quirks import resolve_quirks
 from novamind.shared.ai_models.vlm import create_vlm_client
-from novamind.shared.ai_models.connection_testers.llm import probe_with_ladder
 
 
 async def probe_vlm_connection(

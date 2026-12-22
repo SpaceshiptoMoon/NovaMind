@@ -17,9 +17,9 @@ import time
 import pytest
 
 from tests.integration.guitest_common import (
+    SUFFIX,
     Api,
     StubUpstream,
-    SUFFIX,
     backend_pid,
     backend_rss_mb,
     clear_rate_limit_keys,

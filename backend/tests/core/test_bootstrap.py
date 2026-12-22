@@ -7,7 +7,6 @@
 from types import SimpleNamespace
 
 import pytest
-
 from novamind.core import bootstrap
 from novamind.core.bootstrap import ensure_crypto_key
 from novamind.shared.utils.crypto import (

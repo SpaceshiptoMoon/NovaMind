@@ -13,9 +13,9 @@ import pytest
 
 from tests.integration.guitest_common import (
     EMB_DIM,
+    SUFFIX,
     Api,
     StubUpstream,
-    SUFFIX,
     clear_rate_limit_keys,
     common_marks,
     create_kb,
@@ -24,7 +24,6 @@ from tests.integration.guitest_common import (
     create_stub_embedding,
     disable_user,
     es_count,
-    es_search_hits,
     jwt_user_id,
     log_contains,
     register,

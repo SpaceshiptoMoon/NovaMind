@@ -81,7 +81,6 @@ class WikiSemanticLintService:
 
     async def _check_semantic_drift(self, sample: list[Any], pages: list[Any]) -> list[dict[str, Any]]:
         """A3：入链页的引用句 vs 目标页当前内容——句子级 LLM 相符性判定。"""
-        page_by_slug = {p.slug: p for p in pages}
         findings: list[dict[str, Any]] = []
         for target in sample:
             citations: list[tuple[str, str]] = []

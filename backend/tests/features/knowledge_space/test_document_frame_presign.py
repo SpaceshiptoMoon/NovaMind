@@ -155,8 +155,8 @@ async def test_presign_cache_routed_to_case_local_store(fake_redis):
     反例：工厂单例口即 fake，任何绕过（直连真实 Redis 或前序用例残留）都在
     本用例断言处暴露。
     """
-    from novamind.shared.storage.url_signing import PRESIGN_CACHE_MARGIN
     from novamind.shared.storage.client_factory import ClientFactory
+    from novamind.shared.storage.url_signing import PRESIGN_CACHE_MARGIN
 
     assert ClientFactory._instances.get("redis") is fake_redis
 

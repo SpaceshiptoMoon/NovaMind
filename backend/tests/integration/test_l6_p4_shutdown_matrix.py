@@ -11,16 +11,14 @@ import asyncio
 import subprocess
 import time
 
-import httpx
 import pytest
 import websockets
 
 from tests.integration.guitest_common import (
     API,
-    Api,
-    MINIMAL_MP4,
-    StubUpstream,
     SUFFIX,
+    Api,
+    StubUpstream,
     clear_rate_limit_keys,
     common_marks,
     container_status,
@@ -126,7 +124,7 @@ def test_p4_redis_down_login_failopen_ws_reject_cache_degrade(p4_env):
                 try:
                     await asyncio.wait_for(ws.recv(), timeout=3.0)
                     return True
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     return True
                 except websockets.exceptions.ConnectionClosed:
                     return False

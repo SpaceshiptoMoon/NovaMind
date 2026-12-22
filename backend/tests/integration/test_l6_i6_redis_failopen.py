@@ -17,7 +17,6 @@ import websockets
 
 from tests.integration.guitest_common import (
     API,
-    Api,
     SUFFIX,
     clear_rate_limit_keys,
     common_marks,
@@ -101,7 +100,6 @@ def test_i6_redis_down_ws_handshake_rejected():
     ws_url = API.replace("http", "ws") + "/notifications/ws"
 
     async def _probe(t: str) -> tuple[bool, int | None]:
-        import websockets
         try:
             async with websockets.connect(
                 ws_url, subprotocols=["bearer." + t], open_timeout=10
@@ -109,7 +107,7 @@ def test_i6_redis_down_ws_handshake_rejected():
                 try:
                     await asyncio.wait_for(ws.recv(), timeout=3.0)
                     return True, None
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     return True, None
                 except websockets.exceptions.ConnectionClosed as e:
                     return False, e.rcvd.code if e.rcvd else None

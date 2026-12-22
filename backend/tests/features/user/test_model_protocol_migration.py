@@ -24,11 +24,10 @@ pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 @pytest_asyncio.fixture
 async def db():
     """SQLite 内存库，只建 user + 配置表；BigInteger PK 挂 before_insert 分配 ID。"""
-    from sqlalchemy import event
-
     from novamind.core.database.base import Base
     from novamind.features.user.models.user import User
     from novamind.features.user.models.user_model_config import UserModelConfig
+    from sqlalchemy import event
 
     tables = [User.__table__, UserModelConfig.__table__]
     counters = {UserModelConfig.__tablename__: 0}

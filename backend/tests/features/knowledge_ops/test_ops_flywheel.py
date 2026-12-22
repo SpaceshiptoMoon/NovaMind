@@ -404,13 +404,13 @@ def test_health_report_retrieval_and_weekly():
 def test_health_report_integrity_penalty_only_when_failed():
     """有解析失败 → integrity 子分按占 active 比重倒扣并拉低综合分；
     无解析失败 → integrity 为 None 不参与平均（满分语义不与事故并存）。"""
+    from novamind.features.knowledge_ops.services.health_report_service import (
+        HealthReportService,
+    )
     from novamind.features.knowledge_space.models.document import Document
     from novamind.features.knowledge_space.models.document_task import (
         DocumentTask,
         TaskStatus,
-    )
-    from novamind.features.knowledge_ops.services.health_report_service import (
-        HealthReportService,
     )
 
     async def run(failed: bool):

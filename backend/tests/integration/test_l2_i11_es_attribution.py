@@ -19,9 +19,9 @@ from types import SimpleNamespace
 import pytest
 
 from tests.integration.guitest_common import (
+    SUFFIX,
     Api,
     StubUpstream,
-    SUFFIX,
     clear_rate_limit_keys,
     common_marks,
     container_status,
@@ -35,7 +35,6 @@ from tests.integration.guitest_common import (
     register,
     trigger_parse,
     upload_file,
-    wait_container_healthy,
     wait_doc_terminal,
 )
 

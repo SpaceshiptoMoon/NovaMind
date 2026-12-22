@@ -8,12 +8,12 @@ from __future__ import annotations
 import pytest
 
 from tests.integration.guitest_common import (
-    Api,
     BOMB_8MB_NUL,
     CT_XML_DOCX,
     CT_XML_XLSX,
-    StubUpstream,
     SUFFIX,
+    Api,
+    StubUpstream,
     clear_rate_limit_keys,
     common_marks,
     create_kb,

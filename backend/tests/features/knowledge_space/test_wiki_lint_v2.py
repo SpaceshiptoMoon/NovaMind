@@ -537,6 +537,7 @@ async def test_create_page_parses_links(db):
 def test_catalog_coverage_full():
     """门禁：26 项问题目录齐备，每项有防护或检测，检测引用的常量真实存在，用例不缺位。"""
     from novamind.features.knowledge_space.services import wiki_lint_service
+
     from tests.features.knowledge_space.wiki_quality_manifest import (
         CATALOG,
         LINT_TYPE_CONSTANTS,
@@ -573,8 +574,8 @@ def test_all_v2_types_registered_in_issue_whitelist():
         LINT_CONTENT_DEAD_LINK,
         LINT_COVERAGE_GAP,
         LINT_FAILED_INGEST,
-        LINT_HUB_OVERLOAD,
         LINT_HOT_STALE,
+        LINT_HUB_OVERLOAD,
         LINT_ISSUE_TYPES,
         LINT_MANUAL_EDIT_CONSUMED,
         LINT_STALE_CONTENT,

@@ -3,8 +3,8 @@ import pytest
 import pytest_asyncio
 from novamind.core.database.base import Base
 from novamind.features.knowledge_space.models.document import Document
-from novamind.features.knowledge_space.models.knowledge_base import KnowledgeBase
 from novamind.features.knowledge_space.models.document_task import DocumentTask
+from novamind.features.knowledge_space.models.knowledge_base import KnowledgeBase
 from novamind.features.knowledge_space.models.wiki import (
     WikiIngestRecord,
     WikiPage,

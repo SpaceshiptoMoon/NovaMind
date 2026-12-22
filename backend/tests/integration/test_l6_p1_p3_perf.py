@@ -17,9 +17,9 @@ import pytest
 from tests.integration.guitest_common import (
     API,
     BASE_URL,
+    SUFFIX,
     Api,
     StubUpstream,
-    SUFFIX,
     admin_token,
     clear_rate_limit_keys,
     common_marks,
