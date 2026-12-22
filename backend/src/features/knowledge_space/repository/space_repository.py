@@ -257,7 +257,7 @@ class SpaceRepository:
 
         与空间内检索闸门（validate_space_access → resolve_space_access）的
         可读性语义严格对齐：ACTIVE 成员空间 ∪ TEAM/PUBLIC 活跃空间。非成员
-        空间无文档级隐藏清单——文档级权限只作用于显式成员。
+        空间的文档级清单由 get_hidden_doc_ids_map 按访客口径（成员并集）补全。
 
         Args:
             user_id: 用户 ID。

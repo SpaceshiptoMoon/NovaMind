@@ -61,6 +61,8 @@ from novamind.features.knowledge_space.services.document_permission_filter impor
 from novamind.features.knowledge_space.services.global_search_service import (
     GlobalSearchService,
 )
+from novamind.features.user.models.role import Role
+from novamind.features.user.models.user import User
 
 pytestmark = pytest.mark.unit
 
@@ -570,13 +572,16 @@ def test_empty_scope_returns_empty():
 # ========== 3. 权限预取批量查询 ==========
 
 def test_hidden_doc_ids_map_batch():
-    """批量预取：一次 IN 查询返回逐空间清单；无成员行的空间缺键（空清单语义）。"""
+    """批量预取：一次 IN 查询返回逐空间清单；无成员行空间按访客口径补成员并集。"""
 
     async def run():
         engine = create_async_engine("sqlite+aiosqlite:///:memory:")
         async with engine.begin() as conn:
             await conn.run_sync(lambda c: Base.metadata.create_all(
-                c, tables=[KnowledgeSpace.__table__, SpaceMember.__table__]
+                c, tables=[
+                    KnowledgeSpace.__table__, SpaceMember.__table__,
+                    Role.__table__, User.__table__,
+                ]
             ))
         maker = async_sessionmaker(engine, expire_on_commit=False)
         async with maker() as session:
@@ -584,15 +589,15 @@ def test_hidden_doc_ids_map_batch():
                 _space(1, "A"), _space(2, "B"), _space(3, "C"),
                 _member(1, 1, 10, custom_permissions={"documents": {"hidden_doc_ids": [5, 7]}}),
                 _member(2, 2, 10, custom_permissions=None),
-                # 空间3 无成员行
-                _member(3, 1, 99),  # 其他用户（不干扰）
+                # 空间3：用户 10 无成员行（访客），成员 99 隐藏文档 9 → 访客并集 [9]
+                _member(3, 3, 99, custom_permissions={"documents": {"hidden_doc_ids": [9]}}),
+                # 平台管理员账号存在但不影响普通用户口径（用户 10 非 admin 角色建行省略）
             ])
             await session.commit()
             result = await get_hidden_doc_ids_map(session, 10, [1, 2, 3])
-            assert result[1] == [5, 7]
-            assert result.get(2, []) == []
-            assert 3 not in result
-            assert 99 not in result  # 其他用户成员行不进当前用户清单
+            assert result[1] == [5, 7], "有成员行空间按自身清单"
+            assert result.get(2, []) == [], "成员行存在但清单为空 → 空清单"
+            assert result[3] == [9], "访客口径：无成员行空间补全空间成员并集"
         await engine.dispose()
 
     _run(run())

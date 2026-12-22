@@ -388,8 +388,10 @@ async def test_hidden_ids_extracted_for_member(ks_db):
     assert await _in_new_request(request()) == [3, 5, 7]
 
 
-async def test_hidden_ids_empty_for_non_member(ks_db):
-    """非成员（公开空间访客）无清单 = 全可见。"""
+async def test_hidden_ids_visitor_no_restriction_without_members(ks_db):
+    """访客口径边界：空间无成员（无人设隐藏）→ 访客全可见（2026-12 访客
+    并集口径下的不误伤侧；有成员设隐藏的并集正例见
+    test_hidden_doc_ids_visitor_scope.py）。"""
     await _add_space(ks_db, visibility=SpaceVisibility.PUBLIC)
 
     async def request():
