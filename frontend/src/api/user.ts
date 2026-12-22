@@ -72,9 +72,16 @@ export const userApi = {
   getUsers(params?: { skip?: number; limit?: number }) {
     return request.get<User[]>(BASE_URL, params)
   },
-  /** 用户详情 */
-  getUser(userId: number) {
-    return request.get<User>(`${BASE_URL}/${userId}`)
+  /**
+   * 用户详情
+   *
+   * quiet=true 走静默通道：不走拦截器统一 toast 与强制改密硬跳转，
+   * 供登录后初始化等调用方自管反馈的场景（失败由调用方 catch 分支处置）
+   */
+  getUser(userId: number, options?: { quiet?: boolean }) {
+    return options?.quiet
+      ? request.getQuiet<User>(`${BASE_URL}/${userId}`)
+      : request.get<User>(`${BASE_URL}/${userId}`)
   },
   /** 管理员创建用户 */
   createUser(data: CreateUserRequest) {

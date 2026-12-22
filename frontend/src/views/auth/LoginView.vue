@@ -63,6 +63,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import { extractApiMessage } from '@/api'
 import { isSafeInternalPath } from '@/utils/internalPath'
 
 const router = useRouter()
@@ -92,6 +93,9 @@ const handleLogin = async () => {
 
     loading.value = true
     try {
+      // store.login 仅在令牌持久化（响应式镜像 + localStorage）与资料/权限
+      // 初始化完成后 resolve——此处跳转必然晚于持久化，守卫读 token 不会落空；
+      // 强制改密用户的资料拉取 403 已由 store 按非致命处理（D-11 登录弹回竞态）
       const data = await userStore.login(form.username, form.password)
       ElMessage.success('登录成功')
       if (data.must_change_password) {
@@ -103,8 +107,11 @@ const handleLogin = async () => {
         router.push(isSafeInternalPath(redirect) ? redirect : '/home/spaces')
       }
     } catch (error: unknown) {
-      const err = error as { response?: { data?: { message?: string } } }
-      ElMessage.error(err.response?.data?.message || '登录失败')
+      // 后端业务消息在信封 error.message（节流/凭证错误等），经全站唯一的
+      // 错误形状知识 extractApiMessage 提取（对齐拦截器取值口径）；
+      // 无信封消息时回落通用文案。登录端点的 401 不走拦截器统一 toast，
+      // 此处即登录失败的单一提示点
+      ElMessage.error(extractApiMessage(error) || '登录失败')
     } finally {
       loading.value = false
     }

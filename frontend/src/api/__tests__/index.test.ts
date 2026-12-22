@@ -254,6 +254,37 @@ describe('api/index', () => {
     expect(elMessageError).not.toHaveBeenCalled()
   })
 
+  it('强制改密 403 硬跳转改密页（普通请求，导航权归拦截器）', async () => {
+    await loadApiModule()
+
+    const error = {
+      config: { headers: {} },
+      response: {
+        status: 403,
+        data: { error: { code: 'PASSWORD_CHANGE_REQUIRED', message: '密码已被重置' } },
+      },
+    }
+
+    await expect(responseErrorHandler?.(error)).rejects.toBe(error)
+    expect(window.location.href).toBe('/home/change-password?forced=1')
+    expect(elMessageError).not.toHaveBeenCalled()
+  })
+
+  it('强制改密 403 对 _silent 请求不硬跳转（D-11：导航权留给调用方 SPA 跳转）', async () => {
+    await loadApiModule()
+
+    const error = {
+      config: { headers: {}, _silent: true },
+      response: {
+        status: 403,
+        data: { error: { code: 'PASSWORD_CHANGE_REQUIRED', message: '密码已被重置' } },
+      },
+    }
+
+    await expect(responseErrorHandler?.(error)).rejects.toBe(error)
+    expect(window.location.href).toBe('/home')
+  })
+
   describe('request.upload JSON.parse fallback (FakeXhr)', () => {
     /** 记录 send() 时预置的响应形态，onload 由 send 同步触发 */
     class FakeXhr {

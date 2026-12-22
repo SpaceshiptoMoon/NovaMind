@@ -168,18 +168,23 @@ instance.interceptors.response.use(
       }
     }
 
+    // 统一错误提示与强制改密跳转共用的静默标记：_silent 旁路请求自管反馈与导航
+    const isSilent = (originalRequest as (InternalAxiosRequestConfig & { _silent?: boolean }) | undefined)
+      ?._silent
+
     // 强制改密：跳转改密页（后端 PASSWORD_CHANGE_REQUIRED，403）
-    const errorCode = response?.data?.error?.code
+    const errorCode = extractApiErrorCode(error)
     if (errorCode === 'PASSWORD_CHANGE_REQUIRED') {
-      if (window.location.pathname !== '/home/change-password') {
+      // _silent 请求由调用方自管导航（登录后初始化——LoginView 按
+      // must_change_password 自己 SPA 跳转改密页），拦截器不得硬跳转抢导航权，
+      // 否则整页刷新与 SPA push 竞态、且打断登录流程的既定落地页
+      if (!isSilent && window.location.pathname !== '/home/change-password') {
         window.location.href = '/home/change-password?forced=1'
       }
       return Promise.reject(error)
     }
 
     // 统一错误提示（排除 401，上面已处理；_silent 旁路请求自管反馈，如埋点）
-    const isSilent = (originalRequest as (InternalAxiosRequestConfig & { _silent?: boolean }) | undefined)
-      ?._silent
     if (isSilent) {
       return Promise.reject(error)
     }
@@ -228,6 +233,16 @@ export function extractApiMessage(error: unknown): string | null {
         .join('；')
     : ''
   return detailsMessage || data?.error?.message || data?.message || null
+}
+
+/**
+ * 从 axios 错误提取后端业务错误码（信封 error.code），无则返回 null。
+ * 与 extractApiMessage 同源的错误形状知识：拦截器强制改密分支与
+ * 视图/store 按 code 分支（如强制改密 403 的非致命处理）共用。
+ */
+export function extractApiErrorCode(error: unknown): string | null {
+  const err = error as { response?: { data?: { error?: { code?: string } } } }
+  return err.response?.data?.error?.code ?? null
 }
 
 function getDefaultMessage(status: number): string {

@@ -571,6 +571,11 @@
   margin-bottom: var(--space-4);
 }
 
+/* 检索失败内联错误（与「无结果」空态互斥展示） */
+.search-error-alert {
+  margin-bottom: var(--space-4);
+}
+
 /* ===== 窄屏：栅格纵向堆叠（结果在上、参数卡全宽在下），命令条折行 ===== */
 @media (max-width: 1100px) {
   /* 命令条内容与结果流共享同一 inset（780 限宽 + space-5 内距），两缘各自对齐 */

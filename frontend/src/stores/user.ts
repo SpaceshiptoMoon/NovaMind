@@ -7,7 +7,7 @@
  */
 import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
-import { tokenManager, TOKEN_SYNC_EVENT } from '@/api'
+import { extractApiErrorCode, tokenManager, TOKEN_SYNC_EVENT } from '@/api'
 import { userApi } from '@/api/user'
 import type { User, RegisterRequest } from '@/api/types'
 import { usePermissionStore } from '@/stores/permission'
@@ -93,10 +93,11 @@ export const useUserStore = defineStore('user', () => {
     loading.value = true
     try {
       const data = await userApi.login({ username: uname, password })
+      // 令牌先同步持久化（响应式镜像 + localStorage），资料/权限初始化完成后
+      // 本函数才 resolve——调用方随后 router.push 进守卫时令牌必已在位，
+      // 不得在持久化完成前跳转（D-11：守卫读不到 token 即弹回 /login）
       setToken(data.access_token, data.refresh_token)
-      await fetchProfile()
-      const permStore = usePermissionStore()
-      await permStore.fetchPermissions()
+      await initPostLoginAuth()
       return data
     } finally {
       loading.value = false
@@ -109,26 +110,54 @@ export const useUserStore = defineStore('user', () => {
     try {
       const data = await userApi.register(payload)
       setToken(data.access_token, data.refresh_token)
-      await fetchProfile()
-      const permStore = usePermissionStore()
-      await permStore.fetchPermissions()
+      await initPostLoginAuth()
       return data
     } finally {
       loading.value = false
     }
   }
 
-  /** 拉取当前用户资料并缓存到 localStorage；失败（如令牌被吊销）时清除认证态并上抛 */
-  async function fetchProfile() {
+  /**
+   * 登录/注册后初始化：拉取用户资料与权限快照。
+   *
+   * 强制改密用户（管理员重置过密码）在改密前访问非豁免端点一律 403
+   * PASSWORD_CHANGE_REQUIRED（后端豁免仅 /users/me*、改密、登出），登录后的
+   * 资料拉取必然失败——会话本身有效，按非致命处理：不清认证态、不上抛，
+   * 仅跳过资料缓存。否则令牌在登录成功路径上被误清，调用方跳转改密页时
+   * 守卫读不到 token 即弹回 /login（D-11 竞态根因）。静默通道同时规避
+   * 拦截器对该 403 的整页硬跳转，把导航权留给调用方按 must_change_password 处理。
+   */
+  async function initPostLoginAuth() {
+    const permStore = usePermissionStore()
+    try {
+      await fetchProfile({ silent: true })
+    } catch (error) {
+      if (extractApiErrorCode(error) !== 'PASSWORD_CHANGE_REQUIRED') throw error
+    }
+    // 权限端点（/users/me/permissions）在强制改密豁免清单内，照常拉取
+    await permStore.fetchPermissions()
+  }
+
+  /**
+   * 拉取当前用户资料并缓存到 localStorage。
+   *
+   * silent=true 走静默通道（不走拦截器 toast/硬跳转）；失败时清除认证态并上抛，
+   * 唯独强制改密 403 例外——会话仍有效，不清认证态直接上抛，由调用方定夺。
+   */
+  async function fetchProfile(options?: { silent?: boolean }) {
     const userId = getUserIdFromToken()
     if (!userId) throw new Error('No valid token')
 
     try {
-      const data = await userApi.getUser(userId)
+      const data = options?.silent
+        ? await userApi.getUser(userId, { quiet: true })
+        : await userApi.getUser(userId)
       user.value = data
       localStorage.setItem('user', JSON.stringify(data))
       return data
     } catch (error) {
+      // 强制改密门禁 403：令牌有效，清认证态会让改密页守卫弹回登录（D-11）
+      if (extractApiErrorCode(error) === 'PASSWORD_CHANGE_REQUIRED') throw error
       clearAuth()
       throw error
     }
