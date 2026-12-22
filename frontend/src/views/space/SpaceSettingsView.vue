@@ -201,7 +201,7 @@
               <el-icon><Plus /></el-icon>
               邀请成员
             </el-button>
-            <el-button @click="showDirectAddDialog">
+            <el-button v-if="canManage" @click="showDirectAddDialog">
               <el-icon><UserFilled /></el-icon>
               直接添加
             </el-button>
@@ -235,7 +235,7 @@
                   <el-button v-if="canManage" type="primary" link size="small" @click="showPermDialog(row)">
                     细粒度权限
                   </el-button>
-                  <el-button type="danger" link size="small" @click="handleRemove(row)">
+                  <el-button v-if="canManage" type="danger" link size="small" @click="handleRemove(row)">
                     移除
                   </el-button>
                 </template>
