@@ -63,6 +63,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { User, Lock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
+import { extractApiMessage } from '@/api'
 import { isSafeInternalPath } from '@/utils/internalPath'
 
 const router = useRouter()
@@ -103,8 +104,11 @@ const handleLogin = async () => {
         router.push(isSafeInternalPath(redirect) ? redirect : '/home/spaces')
       }
     } catch (error: unknown) {
-      const err = error as { response?: { data?: { message?: string } } }
-      ElMessage.error(err.response?.data?.message || '登录失败')
+      // 后端业务消息在信封 error.message（节流/凭证错误等），经全站唯一的
+      // 错误形状知识 extractApiMessage 提取（对齐拦截器取值口径）；
+      // 无信封消息时回落通用文案。登录端点的 401 不走拦截器统一 toast，
+      // 此处即登录失败的单一提示点
+      ElMessage.error(extractApiMessage(error) || '登录失败')
     } finally {
       loading.value = false
     }
