@@ -130,6 +130,10 @@ class UserService:
         except UserAlreadyExistsError:
             # 用户已存在，直接重新抛出异常
             raise
+        except UserCreationError:
+            # 角色不存在等创建期业务拒绝已带精确语义，显式重抛避免被下方
+            # catch-all 二次包装成「创建用户失败: 角色 x 不存在」失真前缀
+            raise
         except SQLAlchemyError as e:
             # D-2：注册路径的 DB 基础设施异常不得吞成业务错误——str(exc) 含完整
             # SQL/绑定参数，包进 UserCreationError 会经 400 响应直出泄露面；
@@ -307,6 +311,12 @@ class UserService:
 
         except UserError:
             raise
+        except SQLAlchemyError as e:
+            # D-2 同型治理：查询路径的 DB 基础设施异常不得吞成 400 业务错误——
+            # str(e) 含完整 SQL/绑定参数，包进 UserOperationError 会经 400 响应
+            # 直出泄露面；完整信息入日志后原样上抛，由全局 500 脱敏分支（N-04）接管
+            self.logger.error("获取用户数据库访问失败", username=username, error=str(e), exc_info=True)
+            raise
         except Exception as e:
             self.logger.error("获取用户失败", username=username, error=str(e))
             raise UserOperationError(f"获取用户失败: {str(e)}")
@@ -329,6 +339,11 @@ class UserService:
             return users
 
         except UserError:
+            raise
+        except SQLAlchemyError as e:
+            # D-2 同型治理：列表查询的 DB 基础设施异常不得吞成 400（泄露面考量
+            # 同上）；完整信息入日志后原样上抛，由全局 500 脱敏分支接管
+            self.logger.error("获取用户列表数据库访问失败", error=str(e), exc_info=True)
             raise
         except Exception as e:
             self.logger.error("获取用户列表失败", error=str(e))
@@ -678,6 +693,12 @@ class UserService:
             return success, new_status
         except UserError:
             raise
+        except SQLAlchemyError as e:
+            # D-2 同型治理：状态切换的 DB 基础设施异常不得吞成 400 业务错误——
+            # str(e) 含完整 SQL/约束名；完整信息入日志后原样上抛，由全局 500
+            # 脱敏分支（N-04）接管
+            self.logger.error("切换用户状态数据库访问失败", user_id=user_id, error=str(e), exc_info=True)
+            raise
         except Exception as e:
             self.logger.error("切换用户状态失败", user_id=user_id, error=str(e))
             raise UserOperationError(f"切换用户状态失败: {str(e)}")
@@ -702,6 +723,11 @@ class UserService:
                 self.logger.info("用户软删除成功", user_id=user_id)
             return success
         except UserError:
+            raise
+        except SQLAlchemyError as e:
+            # D-2 同型治理：软删除的 DB 基础设施异常不得吞成 400 业务错误
+            # （泄露面考量同上）；完整信息入日志后原样上抛，由全局 500 脱敏分支接管
+            self.logger.error("软删除用户数据库访问失败", user_id=user_id, error=str(e), exc_info=True)
             raise
         except Exception as e:
             self.logger.error("软删除用户失败", user_id=user_id, error=str(e))
