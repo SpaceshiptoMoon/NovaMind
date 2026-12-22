@@ -86,6 +86,11 @@ class AuthService:
     # 黑名单默认过期时间（7天，与 Refresh Token 一致；值来自 core/auth/blacklist）
     BLACKLIST_DEFAULT_TTL = _CORE_BLACKLIST_DEFAULT_TTL
 
+    # 全量吊销分批大小：单批 pipeline 命令数与内存驻留上界。500 取「单批命令
+    # 体积远小于 Redis pipeline 缓冲风险线、且每千级会话只需 2-3 次往返」的量级，
+    # 与 shared/cache 侧 delete_by_pattern 的百级批处理同一量纲
+    LOGOUT_ALL_BATCH_SIZE = 500
+
     @classmethod
     def _get_redis_client(cls):
         """
@@ -541,7 +546,9 @@ class AuthService:
         """
         撤销用户所有会话（通过撤销所有关联的 token）
 
-        使用 Redis Pipeline 批量操作，避免 N+1 调用。
+        分批处理（每批 LOGOUT_ALL_BATCH_SIZE 个 jti）：pipeline 批量拉黑后
+        立即删除该批 user_tokens 键，避免会话极多的用户（Redis 大键场景）
+        一次性收集全量键导致内存与单命令体积无界。
 
         Args:
             user_id: 用户 ID
@@ -557,31 +564,42 @@ class AuthService:
             raw_client = await get_raw_redis()
             pattern = f"{cls.USER_TOKENS_PREFIX}{user_id}:*"
 
-            # 第一步：收集所有匹配的 key（裸客户端 decode_responses=False，键为 bytes）
-            jtis = []
-            keys_to_delete = []
+            ttl = cls.BLACKLIST_DEFAULT_TTL
+            batch_size = cls.LOGOUT_ALL_BATCH_SIZE
+
+            async def _revoke_batch(jtis: list[str], keys: list) -> None:
+                """拉黑一批 jti 并删除对应 user_tokens 键（pipeline 语义不变）。"""
+                async with raw_client.pipeline(transaction=False) as pipe:
+                    for jti in jtis:
+                        blacklist_key = f"{cls.TOKEN_BLACKLIST_PREFIX}{jti}"
+                        pipe.setex(blacklist_key, ttl, "1")
+                    await pipe.execute()
+                await raw_client.delete(*keys)
+
+            # 边扫描边分批（裸客户端 decode_responses=False，键为 bytes）：
+            # 每满一批立即拉黑+删除，内存驻留与往返都有界
+            batch_jtis: list[str] = []
+            batch_keys: list = []
+            revoked_count = 0
             async for key in raw_client.scan_iter(match=pattern, count=100):
                 key_str = key.decode("utf-8") if isinstance(key, bytes) else key
-                jti = key_str.split(":")[-1]
-                jtis.append(jti)
-                keys_to_delete.append(key)
+                batch_jtis.append(key_str.split(":")[-1])
+                batch_keys.append(key)
+                if len(batch_jtis) < batch_size:
+                    continue
+                await _revoke_batch(batch_jtis, batch_keys)
+                revoked_count += len(batch_jtis)
+                batch_jtis = []
+                batch_keys = []
 
-            if not jtis:
-                return 0
+            # 不足一批的尾部余量
+            if batch_jtis:
+                await _revoke_batch(batch_jtis, batch_keys)
+                revoked_count += len(batch_jtis)
 
-            # 第二步：使用 Pipeline 批量 SET 黑名单
-            ttl = cls.BLACKLIST_DEFAULT_TTL
-            async with raw_client.pipeline(transaction=False) as pipe:
-                for jti in jtis:
-                    blacklist_key = f"{cls.TOKEN_BLACKLIST_PREFIX}{jti}"
-                    pipe.setex(blacklist_key, ttl, "1")
-                await pipe.execute()
-
-            # 第三步：批量删除匹配的 key
-            await raw_client.delete(*keys_to_delete)
-
-            cls._logger.info("已撤销用户所有会话", user_id=user_id, count=len(jtis))
-            return len(jtis)
+            if revoked_count:
+                cls._logger.info("已撤销用户所有会话", user_id=user_id, count=revoked_count)
+            return revoked_count
         except UserError:
             raise
         except Exception as e:
