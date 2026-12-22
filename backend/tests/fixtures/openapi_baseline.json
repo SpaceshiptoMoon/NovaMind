@@ -13115,7 +13115,7 @@
     },
     "/api/v1/search": {
       "post": {
-        "description": "跨空间全局检索：一次查询搜索当前用户可访问的全部空间（活跃成员空间 ∪ 公开空间）\n下的全部活跃知识库，各库结果经 RRF 融合排序。\n\n**检索范围**：无需指定空间/知识库；权限链与空间内检索一致（成员或 PUBLIC，\n成员的文档级隐藏清单逐空间生效）。\n\n**模式回退**（逐库自动，无需干预）：\n- 未启用问题生成的库：`question_*` / `all_*` 降级对应 `content_*`\n- 空间未配置 embedding（或模型不可用）的库：向量/混合模式降级 BM25\n\n**容错**：单库检索失败不炸全局，进 `skipped_kbs` 返回；参与库数量超\n`knowledge_base.retrieval.global_search_max_kbs` 上限的库截断并注明 `fan_out_limit`。\n\n**LLM 回答**：`llm.enabled=true` 时对合并后 Top5 单次生成（`answer` 字段）。",
+        "description": "跨空间全局检索：一次查询搜索当前用户可访问的全部空间（活跃成员空间 ∪ 公开空间）\n下的全部活跃知识库，各库结果经 RRF 融合排序。\n\n**检索范围**：无需指定空间/知识库；权限链与空间内检索一致（成员或 PUBLIC，\n成员的文档级隐藏清单逐空间生效）。\n\n**模式回退**（逐库自动，无需干预）：\n- 未启用问题生成的库：`question_*` / `all_*` 降级对应 `content_*`\n\n**Embedding 模型**：空间未绑定模型或绑定的模型在当前账号下不可用时，\n全局检索显式报错（400 EMBEDDING_ERROR，文案指名空间），不做 BM25 静默降级\n——模型口径问题必须暴露，静默降级会让向量召回缺失无从定位。\n\n**容错**：单库检索失败不炸全局，进 `skipped_kbs` 返回；参与库数量超\n`knowledge_base.retrieval.global_search_max_kbs` 上限的库截断并注明 `fan_out_limit`。\n\n**LLM 回答**：`llm.enabled=true` 时对合并后 Top5 单次生成（`answer` 字段）。",
         "operationId": "global_search_api_v1_search_post",
         "requestBody": {
           "content": {
@@ -22184,6 +22184,25 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "模糊匹配用户名/邮箱（大小写不敏感），空则全量",
+            "in": "query",
+            "name": "keyword",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "模糊匹配用户名/邮箱（大小写不敏感），空则全量",
+              "title": "Keyword"
             }
           }
         ],

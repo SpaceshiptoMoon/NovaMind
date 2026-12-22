@@ -373,9 +373,6 @@ class AnthropicLLM(BaseLLM):
 
         Returns:
             生成的文本
-=======
-        生成文本（带并发控制；重试由 anthropic SDK 按 max_retries 负责）
->>>>>>> feat/audit-fixes-integration
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)

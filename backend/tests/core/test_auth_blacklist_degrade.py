@@ -233,6 +233,19 @@ async def test_ws_handshake_keeps_fail_close(monkeypatch):
         return SimpleNamespace(user_id=7, jti="jti-1", iat=1000)
 
     monkeypatch.setattr(ws_mod, "decode_access_token", _decode)
-    resolver = SimpleNamespace()
+
+    # D-10 重排序后：DB 状态检查（get_auth_status）先行，桩需提供活跃用户
+    # 让执行到达黑名单检查点——Redis 故障在那里原样上抛（fail-close 不回归）
+    async def _get_auth_status(user_id):
+        return {
+            "id": user_id,
+            "username": "u",
+            "email": "u@example.com",
+            "is_admin": False,
+            "is_active": True,
+            "status": 1,
+        }
+
+    resolver = SimpleNamespace(get_auth_status=_get_auth_status)
     with pytest.raises(bl.AuthBlacklistError):
         await ws_mod.ws_authenticate(_FakeWS(), resolver)
