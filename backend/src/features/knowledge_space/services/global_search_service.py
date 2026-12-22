@@ -163,18 +163,22 @@ class GlobalSearchService(SearchService):
     ) -> dict[str, BaseEmbedding]:
         """按空间 distinct 模型预解析 embedding 客户端（fan-out 前串行完成）。
 
+        解析口径与 KB 内检索一致：模型名取空间绑定，凭证归属始终是当前请求
+        用户（user_id=触发检索者，非空间属主）；同模型多空间只解析一次。
         严格模式：空间未绑定 embedding_model 直接报错（指名空间），不再回退
         用户默认；模型解析失败同样上抛——模型口径/凭证问题必须显式暴露。
+        面向用户的 message 不携带内部模型名/端点/上游原文（L-08 同口径，
+        指名空间便于定位——空间名是用户可见数据），全量细节落 warning 日志。
 
         Args:
-            user_id: 凭证归属用户。
+            user_id: 凭证归属用户（当前请求者）。
             spaces: 可访问空间列表。
 
         Returns:
             模型名 → 客户端映射。
 
         Raises:
-            EmbeddingError: 任一空间未绑定模型或模型解析失败。
+            EmbeddingError: 任一空间未绑定模型或模型在当前请求用户上下文下解析失败。
         """
         clients: dict[str, BaseEmbedding] = {}
         for space in spaces:
@@ -183,13 +187,23 @@ class GlobalSearchService(SearchService):
                     f"空间「{space.name}」未绑定 Embedding 模型，"
                     "请在空间设置中配置后再执行全局检索"
                 )
-        models = {s.embedding_model for s in spaces}
-        for model in models:
+        for space in spaces:
+            model = space.embedding_model
+            if model in clients:
+                continue
             try:
                 clients[model] = await self._get_embedding_client(user_id, model)
             except Exception as e:
+                self.logger.warning(
+                    "全局检索 Embedding 客户端解析失败",
+                    user_id=user_id,
+                    space_id=space.id,
+                    model=model,
+                    error=str(e),
+                )
                 raise EmbeddingError(
-                    f"全局检索预解析 Embedding 客户端失败（model={model}）: {e}"
+                    f"空间「{space.name}」绑定的 Embedding 模型在当前账号下不可用，"
+                    "请在「模型配置」中添加该模型后重试，或联系空间管理员"
                 ) from e
         return clients
 

@@ -31,7 +31,10 @@ router = APIRouter(tags=["全局检索"])
 
 **模式回退**（逐库自动，无需干预）：
 - 未启用问题生成的库：`question_*` / `all_*` 降级对应 `content_*`
-- 空间未配置 embedding（或模型不可用）的库：向量/混合模式降级 BM25
+
+**Embedding 模型**：空间未绑定模型或绑定的模型在当前账号下不可用时，
+全局检索显式报错（400 EMBEDDING_ERROR，文案指名空间），不做 BM25 静默降级
+——模型口径问题必须暴露，静默降级会让向量召回缺失无从定位。
 
 **容错**：单库检索失败不炸全局，进 `skipped_kbs` 返回；参与库数量超
 `knowledge_base.retrieval.global_search_max_kbs` 上限的库截断并注明 `fan_out_limit`。
