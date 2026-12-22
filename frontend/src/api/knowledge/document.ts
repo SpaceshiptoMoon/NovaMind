@@ -148,9 +148,9 @@ export const documentApi = {
     window.URL.revokeObjectURL(url)
   },
 
-  /** 删除文档（连同其分块/向量/媒体产物） */
+  /** 删除文档（连同其分块/向量/媒体产物）；warnings 携带非阻断性清理失败（如 ES 停机残留） */
   deleteDocument(spaceId: number, kbId: number, docId: number) {
-    return request.delete<{ success: boolean; message: string }>(
+    return request.delete<{ success: boolean; message: string; warnings?: string[] }>(
       `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}`,
     )
   },

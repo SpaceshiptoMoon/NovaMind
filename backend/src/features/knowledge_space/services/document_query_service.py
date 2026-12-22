@@ -132,7 +132,7 @@ class DocumentQueryService:
         kb_id: int,
         document_id: int,
         user_id: int,
-    ) -> bool:
+    ) -> list[str]:
         """
         删除文档
 
@@ -146,12 +146,15 @@ class DocumentQueryService:
             user_id: 操作用户 ID
 
         Returns:
-            是否成功
+            非阻断性警告列表（空列表表示 DB 与外部存储清理全部成功）。DB 删除
+            成功后 ES 分块/向量清理失败不视为删除失败，但必须以 warning 形式
+            透传给调用方，避免基础设施故障被吞成纯假成功。
 
         Raises:
             DocumentNotFoundError: 文档不存在
             SpaceAccessDeniedError: 无权删除文档
         """
+        warnings: list[str] = []
         # 1. 权限检查：验证成员身份和角色
         kb = await self.kb_repo.get_by_id(kb_id)
         if not kb:
@@ -241,8 +244,10 @@ class DocumentQueryService:
                 if page:
                     await wiki_sync.delete_page(document.space_id, page.id)
         except Exception as wiki_es_err:
+            warnings.append("wiki 页 ES 向量清理失败，残留向量将由异步 retract 任务兜底收敛")
             self.logger.warning(
-                "wiki 页 ES 向量清理失败（异步 retract 兜底）",
+                "wiki_page_es_vector_cleanup_failed",
+                event_desc="wiki 页 ES 向量清理失败（异步 retract 兜底）",
                 kb_id=kb_id, document_id=document_id, error=str(wiki_es_err),
             )
 
@@ -253,8 +258,11 @@ class DocumentQueryService:
                 document_id=document_id,
             )
         except Exception as e:
+            warnings.append("ES 分块清理失败，残留索引将由下次重建索引收敛")
             self.logger.warning(
-                "删除 ES 分块数据失败（数据已从 DB 删除）", document_id=document_id, error=str(e)
+                "document_es_chunk_cleanup_failed",
+                event_desc="删除 ES 分块数据失败（数据已从 DB 删除，残留由下次重建索引收敛）",
+                document_id=document_id, error=str(e),
             )
 
         try:
@@ -319,13 +327,15 @@ class DocumentQueryService:
             )
 
         self.logger.info(
-            "文档删除成功",
+            "document_deleted",
+            event_desc="文档删除成功",
             document_id=document_id,
             kb_id=kb_id,
             user_id=user_id,
+            warnings=warnings,
         )
 
-        return True
+        return warnings
 
     async def get_document(
         self,

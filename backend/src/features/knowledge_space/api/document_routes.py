@@ -1080,14 +1080,14 @@ async def delete_document(
         request=request,
     )
 
-    # 删除文档
-    result = await document_query_service.delete_document(
+    # 删除文档（返回非阻断性警告列表：ES 等外部清理失败不阻断删除，但需透出）
+    warnings = await document_query_service.delete_document(
         kb_id=kb_id,
         document_id=document_id,
         user_id=user_id,
     )
 
-    return MemberActionResponse(success=result, message="文档已删除")
+    return MemberActionResponse(success=True, message="文档已删除", warnings=warnings)
 
 
 # ========== 拆分解析路由 ==========
