@@ -7,8 +7,8 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer
 from novamind.features.knowledge_space.schemas.serializers import serialize_status_int
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_serializer
 
 
 # 延迟导入以避免循环依赖
@@ -390,6 +390,16 @@ class DocumentTagsUpdateRequest(BaseModel):
     )
 
 
+class DocumentBatchProcessResultItem(BaseModel):
+    """批量处理逐文档结果（与 DocumentProcessResponse 的逐条提示契约对齐）"""
+    document_id: int
+    task_id: int | None = None
+    task_item_id: int | None = None
+    job_id: str | None = None
+    status: str = "processing"
+    message: str = ""
+
+
 class DocumentBatchProcessResponse(BaseModel):
     """批量处理响应"""
     task_id: int | None = None
@@ -397,6 +407,10 @@ class DocumentBatchProcessResponse(BaseModel):
     success: int
     failed: int
     skipped: int
+    results: list[DocumentBatchProcessResultItem] = Field(
+        default_factory=list,
+        description="逐文档结果（status: processing/failed/skipped）",
+    )
 
 
 # ========== 复审与生命周期（运营飞轮回补 2026-11-16） ==========

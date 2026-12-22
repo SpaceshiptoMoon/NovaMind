@@ -759,7 +759,9 @@ async function handleProcess() {
     const res = await documentApi.batchProcessDocuments(spaceId.value, kbId.value, {
       document_ids: targetIds,
     })
-    const failedMessages = res.results
+    // 契约防御（D-15）：旧后端可能不下发 results——缺失时跳过逐条失败提示，
+    // 成功 toast + 刷新 + 轮询照常走，不能让 TypeError 卡死列表
+    const failedMessages = (res.results ?? [])
       .filter((item) => item.status === 'failed')
       .map((item) => item.message)
 
@@ -974,11 +976,14 @@ async function handleProcessSingle(doc: DocType) {
   const res = await documentApi.batchProcessDocuments(spaceId.value, kbId.value, {
     document_ids: [doc.id],
   })
-  const item = res.results.find((result) => result.document_id === doc.id)
+  // 契约防御（D-15）：results 缺失时跳过逐条定位，仍按成功路径 toast + 刷新 + 轮询
+  const item = (res.results ?? []).find((result) => result.document_id === doc.id)
   if (item?.status === 'processing') {
     ElMessage.success(`文档 "${doc.filename}" 已加入任务项 #${item.task_item_id ?? '-'}`)
   } else if (item?.message) {
     ElMessage.warning(item.message)
+  } else {
+    ElMessage.success(`文档 "${doc.filename}" 已提交处理`)
   }
   await fetchDocuments()
   // 同批处理：无条件起一轮状态轮询，提交竞态由 tick 收敛（终态自动停）

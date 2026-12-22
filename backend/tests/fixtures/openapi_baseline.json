@@ -1133,6 +1133,14 @@
             "title": "Failed",
             "type": "integer"
           },
+          "results": {
+            "description": "逐文档结果（status: processing/failed/skipped）",
+            "items": {
+              "$ref": "#/components/schemas/DocumentBatchProcessResultItem"
+            },
+            "title": "Results",
+            "type": "array"
+          },
           "skipped": {
             "title": "Skipped",
             "type": "integer"
@@ -1164,6 +1172,63 @@
           "skipped"
         ],
         "title": "DocumentBatchProcessResponse",
+        "type": "object"
+      },
+      "DocumentBatchProcessResultItem": {
+        "description": "批量处理逐文档结果（与 DocumentProcessResponse 的逐条提示契约对齐）",
+        "properties": {
+          "document_id": {
+            "title": "Document Id",
+            "type": "integer"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "message": {
+            "default": "",
+            "title": "Message",
+            "type": "string"
+          },
+          "status": {
+            "default": "processing",
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "task_item_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Item Id"
+          }
+        },
+        "required": [
+          "document_id"
+        ],
+        "title": "DocumentBatchProcessResultItem",
         "type": "object"
       },
       "DocumentBatchUploadResponse": {
@@ -19270,6 +19335,7 @@
     },
     "/api/v1/spaces/{space_id}/knowledge-bases/{kb_id}/wiki/lint/semantic": {
       "get": {
+        "description": "需空间编辑者角色（EDITOR 及以上）：质检以 KB 创建者凭证调用 LLM，VIEWER/访客不得触发他人配额消耗。",
         "operationId": "lint_wiki_semantic_api_v1_spaces__space_id__knowledge_bases__kb_id__wiki_lint_semantic_get",
         "parameters": [
           {

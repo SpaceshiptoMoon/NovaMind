@@ -869,6 +869,7 @@ export interface BatchProcessResultItem {
   message: string
   task_id?: number
   task_item_id?: number
+  job_id?: string
 }
 
 export interface BatchProcessResponse {
