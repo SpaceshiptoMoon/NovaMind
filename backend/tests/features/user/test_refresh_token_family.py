@@ -338,14 +338,29 @@ async def test_password_change_blacklist_denies_refresh(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_refresh_issued_after_blacklist_passes(monkeypatch):
-    """反例：黑名单墙之后新登录签发的 refresh（iat 晚于墙）刷新不受影响。"""
+    """反例：黑名单墙之后新登录签发的 refresh（iat 晚于墙）刷新不受影响。
+
+    D-7 修复后墙 = 拉黑时刻 +1 秒（宁可多杀不可漏杀）：与拉黑同秒的重登
+    token 会被墙杀掉（「改密后当前会话整体重登」的明示取舍）。写墙时刻
+    回拨 10 秒，使墙严格早于新登录 iat（PyJWT 解码要求 iat ≤ 当前时间，
+    不能前移 iat 模拟「墙后登录」）；同秒/次秒的精确边界由
+    test_blacklist_wall_same_second.py 在原语层覆盖。
+    """
+    import time as time_mod
+    from unittest.mock import patch
+
+    import novamind.features.user.services.auth_service as auth_mod
+
     store = _install(monkeypatch)
     _install_fake_redis(monkeypatch)
-    await AuthService.blacklist_all_user_tokens(1)
+
+    # 写墙时刻回拨 10 秒 → 墙 = 真实当前秒 - 9，新登录 iat 严格晚于墙
+    with patch.object(auth_mod.time, "time", return_value=time_mod.time() - 10):
+        await AuthService.blacklist_all_user_tokens(1)
 
     access, refresh = await _login_pair()
     result = await AuthService.refresh_access_token(refresh, get_user_func=_active_user)
-    assert result is not None, "拉黑后重新登录的 refresh 不应被 iat 墙误拒"
+    assert result is not None, "拉黑后重新登录（晚于墙）签发的 refresh 不应被 iat 墙误拒"
 
 
 @pytest.mark.asyncio
