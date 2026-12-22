@@ -47,6 +47,85 @@ describe('renderMarkdown sanitize (DOMPurify)', () => {
   })
 })
 
+// ==== 注入矩阵（audit L5：S-3 安全专项 16 例并入，与既有 sanitize/math 用例去重）====
+// 既有已覆盖、不重复追加的形态：img onerror + script + javascript: href 混合输入、
+// 失败行内公式夹带 <img onerror>（见上方 sanitize 与 math describe）。
+
+/** 输出级安全断言：无存活事件处理器属性、无 javascript:/data: 可执行 href、无 script/iframe/object。 */
+function assertSanitized(html: string, context: string) {
+  // 事件处理器：on* 属性（排除被转义/属文本的形态——DOMPurify 会剥属性，正文中
+  // 出现 "onerror" 字样且形如属性赋值才算存活）
+  expect(html, `${context}: onerror 存活`).not.toMatch(/<[^>]+\son\w+\s*=/i)
+  expect(html, `${context}: <script 存活`).not.toContain('<script')
+  expect(html, `${context}: <iframe 存活`).not.toContain('<iframe')
+  expect(html, `${context}: <object 存活`).not.toContain('<object')
+  expect(html, `${context}: <embed 存活`).not.toContain('<embed')
+  // javascript:/vbscript:/data:text 可执行 URI
+  expect(html, `${context}: javascript: URI 存活`).not.toMatch(/href\s*=\s*["']?\s*javascript:/i)
+  expect(html, `${context}: vbscript: URI 存活`).not.toMatch(/href\s*=\s*["']?\s*vbscript:/i)
+  expect(html, `${context}: data:text/html URI 存活`).not.toMatch(/href\s*=\s*["']?\s*data:text\/html/i)
+}
+
+describe('renderMarkdown injection matrix (audit L5)', () => {
+  it('strips data:text/html href but keeps link text', () => {
+    const html = renderMarkdown('[x](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)')
+    assertSanitized(html, 'data uri link')
+    // 链接文本不丢（失败方向安全：能力缺失而非内容丢失）
+    expect(html).toContain('x')
+  })
+
+  it('strips javascript: href but keeps link text', () => {
+    const html = renderMarkdown('[点我](javascript:alert(1))')
+    assertSanitized(html, 'javascript link')
+    expect(html).toContain('点我')
+  })
+
+  it('routes failed display math carrying <script> through DOMPurify', () => {
+    // 既有 display 失败公式用例载荷是 <img>，此处补 <script> 载荷变体
+    const html = renderMarkdown('$$\\notacommand <script>alert(1)</script>$$')
+    assertSanitized(html, 'display failed math')
+  })
+
+  it('sanitizes HTML injection mixed with successfully rendered math', () => {
+    // KaTeX 渲染成功与否两种路径下都必须消毒
+    const html = renderMarkdown('$\\frac{1}{2} <img src=x onerror="alert(1)">$')
+    assertSanitized(html, 'mixed math')
+  })
+
+  it('strips event carrier family (onclick/onfocus/svg onload/iframe srcdoc/body onload)', () => {
+    const html = renderMarkdown(
+      '<div onclick="alert(1)">a</div><input onfocus="alert(1)"><svg onload="alert(1)"></svg>' +
+        '<iframe srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe><body onload="alert(1)">b</body>',
+    )
+    assertSanitized(html, 'event handler family')
+  })
+
+  it('does not inject content for forged placeholders with empty store', () => {
+    // 空公式 store 时伪造占位符不得注入任何存活 HTML（store 缺项回退空串）
+    const html = renderMarkdown('@@MATH_0_@@ @@MATH_99_@@ @@CODEBLOCK_0_@@')
+    assertSanitized(html, 'forged placeholder (empty store)')
+  })
+
+  it('keeps forged placeholders inert alongside a real math store', () => {
+    // 真公式先进 store（index 0），正文伪造 @@MATH_0_@@ 会回填同一份可信 KaTeX HTML
+    const html = renderMarkdown('$\\frac{1}{2}$ @@MATH_0_@@ <img src=x onerror="alert(1)">')
+    assertSanitized(html, 'forged placeholder (real store)')
+  })
+
+  it('renders forged @@CITE_1@@ as static sup without events', () => {
+    const html = renderMarkdown('引用@@CITE_1@@测试')
+    assertSanitized(html, 'forged cite')
+    expect(html).toContain('cite-marker')
+  })
+
+  it('neutralizes case/newline attribute injection variants', () => {
+    const html = renderMarkdown(
+      '<img src=x OnErRoR=alert(1)><img src=x\nonerror="alert(1)"><a href="JaVaScRiPt:alert(1)">c</a>',
+    )
+    assertSanitized(html, 'case/newline variants')
+  })
+})
+
 describe('renderMarkdown math (KaTeX)', () => {
   it('renders inline math with $...$', () => {
     const html = renderMarkdown('矩阵 $M \\in \\mathbb{R}^{n \\times n}$ 是正定的')
@@ -164,5 +243,69 @@ describe('renderMarkdownWithToc', () => {
 
     expect(html).toContain('<h2>未受影响</h2>')
     expect(html).not.toContain('heading-anchor')
+  })
+})
+
+// ==== csv/md 公式墙线性时间（audit L5：ReDoS/二次复杂度回归墙，随注入矩阵并入）====
+
+describe('renderMarkdown csv/md wall linearity (audit L5)', () => {
+  it('renders a 10k-line currency wall linearly', () => {
+    // 形如 csv/md 的货币文本墙：行内 $ 成对但内容含空格 → 不命中公式（收紧判定）
+    const lines: string[] = []
+    for (let i = 0; i < 10000; i++) {
+      lines.push(`商品${i},单价 $ 5 和 $ 10,合计 $ 15,备注 $ ${i} 未配对 $`)
+    }
+    const t0 = performance.now()
+    const html = renderMarkdown(lines.join('\n'))
+    const elapsed = performance.now() - t0
+    expect(html.length).toBeGreaterThan(0)
+    expect(elapsed, `货币墙实测 ${elapsed.toFixed(0)}ms`).toBeLessThan(500)
+  })
+
+  it('renders a pseudo-formula wall (KaTeX fail fallback) linearly', () => {
+    // 每个 $..$ 都命中行内公式判定但 KaTeX 解析失败 → 原文走 marked + DOMPurify 通道
+    const parts: string[] = []
+    for (let i = 0; i < 5000; i++) {
+      parts.push(`段落${i} $\\notacommand{v${i}}$ 尾巴`)
+    }
+    const t0 = performance.now()
+    const html = renderMarkdown(parts.join('\n\n'))
+    const elapsed = performance.now() - t0
+    expect(html.length).toBeGreaterThan(0)
+    expect(elapsed, `伪公式墙实测 ${elapsed.toFixed(0)}ms`).toBeLessThan(500)
+  })
+
+  it('renders a 200k unpaired-dollar flood linearly', () => {
+    // ReDoS 高危形态：超长行 + 密集 $ 洪泛（惰性量词回溯风险面）
+    const text = '$'.repeat(100000) + ' 尾随内容 ' + '$'.repeat(100000)
+    const t0 = performance.now()
+    const html = renderMarkdown(text)
+    const elapsed = performance.now() - t0
+    expect(html.length).toBeGreaterThan(0)
+    expect(elapsed, `$ 洪泛实测 ${elapsed.toFixed(0)}ms`).toBeLessThan(500)
+  })
+
+  it('renders a csv content wall with doubling-ratio linearity check', () => {
+    // 线性双验证：①倍增比——输入翻倍耗时须约翻倍（排除二次回溯）；②校准规模
+    // 绝对阈值。成功 KaTeX 渲染常数较重（~0.13ms/行，实测倍增比 ≈1），二次
+    // 复杂度下 8000 行会到分钟级，0.5s@2000 行 + 倍增比 2.5 足以区分。
+    const csvWall = (rows: number): string => {
+      const out: string[] = []
+      for (let i = 0; i < rows; i++) {
+        out.push(`"${i}","description with $dollar$ and,comma","$\\frac{${i}}{2}$","尾"`)
+      }
+      return out.join('\n')
+    }
+    const timed = (rows: number): number => {
+      const t0 = performance.now()
+      const html = renderMarkdown(csvWall(rows))
+      expect(html.length).toBeGreaterThan(0)
+      return performance.now() - t0
+    }
+    const ms2000 = timed(2000)
+    const ms4000 = timed(4000)
+    expect(ms2000, `csv 墙@2000 行实测 ${ms2000.toFixed(0)}ms`).toBeLessThan(500)
+    const ratio = ms4000 / Math.max(ms2000, 1)
+    expect(ratio, `倍增比实测 ${ratio.toFixed(2)}（线性应 <2.5）`).toBeLessThan(2.5)
   })
 })
