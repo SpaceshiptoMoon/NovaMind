@@ -523,11 +523,6 @@ const embeddingForm = reactive({
   normalize: true,
 })
 
-// 实际生效的 Embedding 模型（严格模式）：空间已固化 → 用空间配置；未固化 → 无生效模型
-// （后端解析/检索在空间未绑定时显式报错，不再回落用户默认）。
-const effectiveEmbeddingModel = computed(
-  () => embeddingForm.model || '',
-)
 // 维度展示：已保存值优先；未保存时实时取所选模型的探测维度
 // （模型配置保存/测试连接时自动探测写入 extra_config.dimension）
 const displayDimension = computed(() => {

@@ -404,7 +404,7 @@ import Pagination from '@/components/common/Pagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
 import { useSpaceAccess } from '@/composables/useSpaceAccess'
-import { formatDuration, formatFileSize, formatShortDate } from '@/utils/format'
+import { formatFileSize, formatShortDate } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -958,12 +958,6 @@ const DOC_STATUS = {
 function canProcess(doc: DocType): boolean {
   // 首次处理：从未入队解析的文档（仅状态 0 且无活跃任务；重试等待期点了会 409）
   return (doc.status ?? 0) === DOC_STATUS.PENDING && !doc.has_active_task
-}
-
-function canReprocess(doc: DocType): boolean {
-  // 重新处理：已跑过一次（已完成或已取消）后再次触发
-  const s = doc.status ?? 0
-  return s === DOC_STATUS.COMPLETED || s === DOC_STATUS.CANCELLED
 }
 
 function canCancel(doc: DocType): boolean {

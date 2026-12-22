@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import assert from 'node:assert/strict'
 
 import { renderMarkdown, renderMarkdownWithToc } from '../markdown'
 
@@ -51,19 +52,27 @@ describe('renderMarkdown sanitize (DOMPurify)', () => {
 // 既有已覆盖、不重复追加的形态：img onerror + script + javascript: href 混合输入、
 // 失败行内公式夹带 <img onerror>（见上方 sanitize 与 math describe）。
 
-/** 输出级安全断言：无存活事件处理器属性、无 javascript:/data: 可执行 href、无 script/iframe/object。 */
+/** 输出级安全断言：无存活事件处理器属性、无 javascript:/data:/vbscript: 可执行
+ *  href、无 script/iframe/object/embed 标签。失败以 node:assert 报出上下文与命中
+ *  片段（不使用 vitest 双参 expect——oxlint jest/valid-expect 单参约束）。 */
 function assertSanitized(html: string, context: string) {
   // 事件处理器：on* 属性（排除被转义/属文本的形态——DOMPurify 会剥属性，正文中
   // 出现 "onerror" 字样且形如属性赋值才算存活）
-  expect(html, `${context}: onerror 存活`).not.toMatch(/<[^>]+\son\w+\s*=/i)
-  expect(html, `${context}: <script 存活`).not.toContain('<script')
-  expect(html, `${context}: <iframe 存活`).not.toContain('<iframe')
-  expect(html, `${context}: <object 存活`).not.toContain('<object')
-  expect(html, `${context}: <embed 存活`).not.toContain('<embed')
-  // javascript:/vbscript:/data:text 可执行 URI
-  expect(html, `${context}: javascript: URI 存活`).not.toMatch(/href\s*=\s*["']?\s*javascript:/i)
-  expect(html, `${context}: vbscript: URI 存活`).not.toMatch(/href\s*=\s*["']?\s*vbscript:/i)
-  expect(html, `${context}: data:text/html URI 存活`).not.toMatch(/href\s*=\s*["']?\s*data:text\/html/i)
+  const forbidden: Array<[string, RegExp]> = [
+    ['on* 事件处理器属性存活', /<[^>]+\son\w+\s*=/i],
+    ['<script 存活', /<script/i],
+    ['<iframe 存活', /<iframe/i],
+    ['<object 存活', /<object/i],
+    ['<embed 存活', /<embed/i],
+    // javascript:/vbscript:/data:text 可执行 URI
+    ['javascript: URI 存活', /href\s*=\s*["']?\s*javascript:/i],
+    ['vbscript: URI 存活', /href\s*=\s*["']?\s*vbscript:/i],
+    ['data:text/html URI 存活', /href\s*=\s*["']?\s*data:text\/html/i],
+  ]
+  for (const [label, pattern] of forbidden) {
+    const hit = pattern.exec(html)
+    assert(!hit, `${context}: ${label}（命中 ${hit?.[0] ?? ''}）`)
+  }
 }
 
 describe('renderMarkdown injection matrix (audit L5)', () => {
@@ -259,7 +268,7 @@ describe('renderMarkdown csv/md wall linearity (audit L5)', () => {
     const html = renderMarkdown(lines.join('\n'))
     const elapsed = performance.now() - t0
     expect(html.length).toBeGreaterThan(0)
-    expect(elapsed, `货币墙实测 ${elapsed.toFixed(0)}ms`).toBeLessThan(500)
+    assert(elapsed < 500, `货币墙实测 实测 ${elapsed.toFixed(0)}ms，超 500ms 预算`)
   })
 
   it('renders a pseudo-formula wall (KaTeX fail fallback) linearly', () => {
@@ -272,7 +281,7 @@ describe('renderMarkdown csv/md wall linearity (audit L5)', () => {
     const html = renderMarkdown(parts.join('\n\n'))
     const elapsed = performance.now() - t0
     expect(html.length).toBeGreaterThan(0)
-    expect(elapsed, `伪公式墙实测 ${elapsed.toFixed(0)}ms`).toBeLessThan(500)
+    assert(elapsed < 500, `伪公式墙实测 实测 ${elapsed.toFixed(0)}ms，超 500ms 预算`)
   })
 
   it('renders a 200k unpaired-dollar flood linearly', () => {
@@ -282,7 +291,7 @@ describe('renderMarkdown csv/md wall linearity (audit L5)', () => {
     const html = renderMarkdown(text)
     const elapsed = performance.now() - t0
     expect(html.length).toBeGreaterThan(0)
-    expect(elapsed, `$ 洪泛实测 ${elapsed.toFixed(0)}ms`).toBeLessThan(500)
+    assert(elapsed < 500, `$ 洪泛实测 实测 ${elapsed.toFixed(0)}ms，超 500ms 预算`)
   })
 
   it('renders a csv content wall with doubling-ratio linearity check', () => {
@@ -304,8 +313,8 @@ describe('renderMarkdown csv/md wall linearity (audit L5)', () => {
     }
     const ms2000 = timed(2000)
     const ms4000 = timed(4000)
-    expect(ms2000, `csv 墙@2000 行实测 ${ms2000.toFixed(0)}ms`).toBeLessThan(500)
+    assert(ms2000 < 500, `csv 墙@2000 行实测 ${ms2000.toFixed(0)}ms 实测 ${ms2000}，限 500`)
     const ratio = ms4000 / Math.max(ms2000, 1)
-    expect(ratio, `倍增比实测 ${ratio.toFixed(2)}（线性应 <2.5）`).toBeLessThan(2.5)
+    assert(ratio < 2.5, `倍增比实测 ${ratio.toFixed(2)}（线性应 <2.5） 实测 ${ratio}，限 2.5`)
   })
 })
