@@ -192,6 +192,7 @@ def test_non_video_document_rejected_with_400():
     """非视频类型请求流式端点 → InvalidParameterError（400 语义），不读存储。"""
     with pytest.raises(InvalidParameterError):
         asyncio.run(_stream(_document(file_type="pdf", filename="a.pdf")))
+    _restore_patched()
 
 
 # ---------------------------------------------------------------------------
