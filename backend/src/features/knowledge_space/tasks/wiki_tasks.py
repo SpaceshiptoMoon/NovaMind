@@ -174,7 +174,7 @@ async def process_wiki_ingest_task(
 
             # 5. LLM 客户端（KB 配置的模型，缺省回用户默认）
             model_config_service = ModelConfigService(session)
-            llm_client = await _resolve_llm_client(model_config_service, wiki_config, kb.creator_id)
+            llm_client = await resolve_llm_client(model_config_service, wiki_config, kb.creator_id)
 
             # 6. 四阶段管道
             svc = WikiIngestService(
@@ -484,8 +484,10 @@ async def _load_parsed_text(document) -> str:
         return ""
 
 
-async def _resolve_llm_client(model_config_service, wiki_config: dict, fallback_user_id: int | None):
-    """严格模式：必须显式配置 wiki.llm.model，不回落创建者默认 LLM。
+async def resolve_llm_client(model_config_service, wiki_config: dict, fallback_user_id: int | None):
+    """解析 Wiki LLM 客户端（wiki 生成任务与语义质检路由共用的公共入口）。
+
+    严格模式：必须显式配置 wiki.llm.model，不回落创建者默认 LLM。
 
     Args:
         model_config_service: 模型配置服务。

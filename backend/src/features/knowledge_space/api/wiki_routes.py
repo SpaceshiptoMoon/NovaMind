@@ -3,6 +3,8 @@
 权限分层（可见性只管读，写永远要显式角色）：读操作走 validate_space_access（成员 ∨ 管理员 ∨ TEAM/PUBLIC）
 + validate_kb_access；写操作（建/改/删页、回滚、重建、issue 状态）走 validate_space_editor +
 validate_kb_writable（额外拒归档 KB）；autofix 属破坏性批量修复，走 validate_space_admin。
+例外：GET /lint/semantic 语义质检虽是读形态，但会以 KB 创建者凭证消耗 LLM 配额，
+同样走 validate_space_editor（VIEWER/访客不得触发他人付费调用）。
 """
 from typing import Annotated
 
@@ -43,6 +45,7 @@ from novamind.features.knowledge_space.services.wiki_query_service import (
     get_kb_or_fail,
     status_name,
 )
+from novamind.features.knowledge_space.tasks.wiki_tasks import resolve_llm_client
 from sqlalchemy.ext.asyncio import AsyncSession
 
 router = APIRouter(tags=["知识库 Wiki"])
@@ -419,26 +422,25 @@ async def auto_fix_wiki(
     return WikiAutoFixResponse(fixed=result["fixed"], details=result["details"])
 
 
-@router.get("/lint/semantic", response_model=WikiSemanticLintResponse, summary="语义质检（抽样 LLM 判定：语义漂移/接地/事实冲突/分类漂移）")
+@router.get("/lint/semantic", response_model=WikiSemanticLintResponse, summary="语义质检（抽样 LLM 判定：语义漂移/接地/事实冲突/分类漂移）", description="需空间编辑者角色（EDITOR 及以上）：质检以 KB 创建者凭证调用 LLM，VIEWER/访客不得触发他人配额消耗。")
 async def lint_wiki_semantic(
     space_id: Annotated[int, Path(gt=0)],
     kb_id: Annotated[int, Path(gt=0)],
     sample_limit: int = Query(8, ge=1, le=20, description="按互链热度抽样的页面数"),
     _user_id: int = Depends(get_current_user_id),
-    _access: tuple = Depends(validate_space_access),
+    _editor: SpaceMember = Depends(validate_space_editor),
     db: AsyncSession = Depends(get_db),
 ):
     from novamind.features.knowledge_space.schemas.wiki_schema import WikiLintIssueItem
     from novamind.features.knowledge_space.services.wiki_semantic_lint import (
         WikiSemanticLintService,
     )
-    from novamind.features.knowledge_space.tasks.wiki_tasks import _resolve_llm_client
     from novamind.features.user.services.model_config_service import ModelConfigService
 
     kb = await get_kb_or_fail(db, kb_id, space_id)
     wiki_config = (kb.get_config() or {}).get("wiki") or {}
     # 严格模式：LLM 解析失败直接报错（错误透出），不静默跳过语义检测项
-    llm_client = await _resolve_llm_client(
+    llm_client = await resolve_llm_client(
         ModelConfigService(db), wiki_config, kb.creator_id
     )
     report = await WikiSemanticLintService(
