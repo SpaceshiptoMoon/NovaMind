@@ -6,6 +6,11 @@
 - 以每个文档最新一条任务项为准（重跑成功不再计失败、重处理排队计 pending）
 - 软删除文档不计入
 - 空库返回全零且键集与 empty_stats 一致（前端类型对齐的锚点）
+
+隔离约束（audit L1）：repository 统计走 get_or_load("kbstats:*", TTL=60s) 写
+缓存，本文件用例共用 kb_id=1；全量跑中其他测试装配 ClientFactory 后若放行
+真实 Redis，首条用例会污染同名键 60s，后续用例读到上一数据集的脏统计。
+故以 autouse 夹具把缓存路由到用例级 fake_redis（每用例独立空存储）。
 """
 
 import asyncio
@@ -108,6 +113,19 @@ async def _make_session(docs: list[Document], tasks: list[DocumentTask]):
 
 def _bucket_sum(stats: dict) -> int:
     return sum(stats[k] for k in _BUCKET_KEYS)
+
+
+@pytest.fixture(autouse=True)
+def _kbstats_cache_isolation(fake_redis):
+    """把 kbstats 缓存读写路由到用例级 fake_redis，隔离真实 Redis。
+
+    所有用例共用 kb_id=1，真实缓存键同名（kbstats:1 / kbstats:batch:<sig>）；
+    不隔离时全量跑会命中上一用例写入的 60s 脏统计（audit L1 实证
+    test_soft_deleted_documents_excluded / test_empty_kb_returns_all_zero_with_full_key_set
+    顺序依赖失败）。夹具注入后 get_redis_client() 返回 fake，用例间互不串味，
+    且解除对真实 Redis 的隐性依赖。
+    """
+    yield fake_redis
 
 
 def test_six_buckets_are_exclusive_and_exhaustive():
@@ -257,3 +275,37 @@ def test_batch_stats_empty_input_returns_empty_dict():
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_kbstats_cache_routed_to_case_local_store(fake_redis):
+    """隔离护栏（audit L1 回归）：kbstats 缓存读写必须落在用例级 fake store。
+
+    正例：统计查询经 get_or_load 回源后按生产 TTL 回填 fake store；
+    反例：夹具生效时工厂单例口即 fake，任何绕过（直连真实 Redis 或前序
+    用例残留）都会在本用例断言处暴露。
+    """
+    from novamind.shared.storage.client_factory import ClientFactory
+
+    # 夹具注入后，生产代码取到的客户端就是本用例的 fake（隔离路由生效）
+    assert ClientFactory._instances.get("redis") is fake_redis
+    # 反例面：用例开始时不得有前序残留的 kbstats 键
+    residual = [k for k in fake_redis.store if k.startswith("kbstats:")]
+    assert residual == [], f"前序用例残留 kbstats 键，隔离失效: {residual}"
+
+    async def run():
+        docs = [_doc(1)]
+        tasks = [_task(10, 1, TaskStatus.COMPLETED, chunk_count=4)]
+        engine, session = await _make_session(docs, tasks)
+        try:
+            return await DocumentRepository(session).get_kb_realtime_stats(kb_id=1)
+        finally:
+            await session.close()
+            await engine.dispose()
+
+    stats = asyncio.run(run())
+
+    # 正例面：回源结果正确，且键按生产 TTL 写入 fake store（cache-aside 路径真实走到）
+    assert stats["document_count"] == 1
+    assert stats["chunk_count"] == 4
+    assert set(fake_redis.store) == {"kbstats:1"}
+    assert fake_redis.ttls["kbstats:1"] == DocumentRepository.KB_STATS_CACHE_TTL

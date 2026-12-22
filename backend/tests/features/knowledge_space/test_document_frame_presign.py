@@ -4,6 +4,11 @@
 frame_paths → frame_urls 写回、无帧分块不动、单帧失败跳过、全部失败不写键、
 上限截断、非 dict / 非列表输入容错。检索侧的委托接线见
 test_search_frame_presign.py。
+
+隔离约束（audit L1）：presigned_get_url 经 get_or_load("presign:*", TTL≈
+expires-600) 缓存签名，各用例共用桶名 novamind-dev 与相同对象名；不隔离时
+全量跑会命中真实 Redis 里上一用例/上一轮写入的签名（fail_all 用例吃到缓存
+URL、calls 断言缺调用）。以 autouse 夹具把缓存路由到用例级 fake_redis。
 """
 from types import SimpleNamespace
 
@@ -13,6 +18,18 @@ from novamind.features.knowledge_space.services.document_query_service import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.fixture(autouse=True)
+def _presign_cache_isolation(fake_redis):
+    """把 presign 签名缓存路由到用例级 fake_redis，隔离真实 Redis。
+
+    presign 键按 (bucket, object, expires) 命名且跨用例重复（a.jpg/b.jpg/
+    p_XX.jpg），TTL 长达 expires-600 秒；放行真实 Redis 时上一用例的成功签名
+    会被 fail_all 用例命中，产生顺序依赖的随机失败。夹具注入后签名缓存每用例
+    独立，同时解除对真实 Redis 的隐性依赖。
+    """
+    yield fake_redis
 
 
 def _fake_minio(fail_paths: set[str] | None = None, fail_all: bool = False):
@@ -128,3 +145,28 @@ async def test_non_dict_and_non_list_inputs_tolerated():
     # 字符串若被当序列切片会按字符逐个签名，必须整体跳过
     assert "frame_urls" not in string_frames_meta
     assert client.calls == []
+
+
+@pytest.mark.asyncio
+async def test_presign_cache_routed_to_case_local_store(fake_redis):
+    """隔离护栏（audit L1 回归）：presign 缓存读写必须落在用例级 fake store。
+
+    正例：签名按生产 TTL（expires - PRESIGN_CACHE_MARGIN）回填 fake store；
+    反例：工厂单例口即 fake，任何绕过（直连真实 Redis 或前序用例残留）都在
+    本用例断言处暴露。
+    """
+    from novamind.shared.storage.url_signing import PRESIGN_CACHE_MARGIN
+    from novamind.shared.storage.client_factory import ClientFactory
+
+    assert ClientFactory._instances.get("redis") is fake_redis
+
+    metadata = {"frame_paths": ["guard.jpg"]}
+    client = _fake_minio()
+    await DocumentQueryService.presign_frame_urls([metadata], client)
+
+    assert metadata["frame_urls"] == ["https://signed/novamind-dev/guard.jpg"]
+    assert set(fake_redis.store) == {"presign:novamind-dev:guard.jpg:3600"}
+    assert (
+        fake_redis.ttls["presign:novamind-dev:guard.jpg:3600"]
+        == 3600 - PRESIGN_CACHE_MARGIN
+    )
