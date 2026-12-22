@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from novamind.core.auth.blacklist import check_auth_blacklists
+from novamind.core.auth.blacklist import AuthBlacklistError, check_auth_blacklists
 from novamind.core.auth.exceptions import (
     AuthenticationError,
     AuthenticationRevokedError,
@@ -19,7 +19,10 @@ from novamind.core.auth.exceptions import (
 from novamind.core.auth.token import decode_access_token
 from novamind.core.database.database import get_db
 from novamind.core.middleware.manifest import API_V1_PREFIX
+from novamind.core.middleware.structured_logging import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
+
+logger = get_logger(__name__)
 
 if TYPE_CHECKING:
     from novamind.features.user.services.user_service import UserService
@@ -87,10 +90,24 @@ async def _resolve_user_from_token(
 
     # 2. token 级黑名单（登出/刷新轮换后该 jti 立即失效）
     # 3. 用户级黑名单（用户被软删除/停用时所有 Token 立即失效）
-    # 两项合并为一次 Redis 往返，语义与依次检查等价
-    token_revoked, user_blacklisted = await check_auth_blacklists(
-        claims.jti, claims.user_id, token_iat=claims.iat
-    )
+    # 两项合并为一次 Redis 往返，语义与依次检查等价。
+    # Redis 故障降级 fail-open（D-8）：黑名单是不可回查 DB 的即时撤销信号，
+    # 缓存不可用≠撤销成立，按「未能判定」放行并记 warning，把拒绝判定交给
+    # 下方第 4 步的 DB 用户状态直查（已删/停用仍被拒）——与登录节流的
+    # fail-open 同语义，绝不因缓存故障 5xx 阻断业务路径。故障窗口内撤销
+    # 时效放宽至 JWT 自然过期，恢复即复原。黑名单原语自身契约不变（仍上抛/
+    # fail-close），WS 握手沿用原语上抛拒握手（fail-close 不放宽）。
+    try:
+        token_revoked, user_blacklisted = await check_auth_blacklists(
+            claims.jti, claims.user_id, token_iat=claims.iat
+        )
+    except AuthBlacklistError as e:
+        logger.warning(
+            "认证黑名单查询失败，降级直查 DB 用户状态（fail-open）",
+            user_id=claims.user_id,
+            error=str(e),
+        )
+        token_revoked, user_blacklisted = False, False
     if token_revoked:
         raise AuthenticationRevokedError("登录凭证已撤销，请重新登录")
     if user_blacklisted:

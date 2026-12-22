@@ -126,8 +126,9 @@ def _make_service(spaces, kbs) -> GlobalSearchService:
         error=lambda *a, **k: None,
     )
     svc._retrieval_engine = SimpleNamespace()
-    # 默认解析桩：空间未绑 embedding 时按新语义解析用户默认（键 None）。
-    # 关心解析行为的用例自行覆盖此桩（如失败上抛用例）。
+    # 默认解析桩：不关心 embedding 解析行为的编排用例直接给成功映射；键 None
+    # 对应默认夹具空间（未绑模型，_search_one_kb 向量段查 embedding_clients[None]）。
+    # 关心解析行为的用例 del 掉此桩走真实编排（见 D-3 系列用例）。
     svc._resolve_embedding_clients = AsyncMock(return_value={None: SimpleNamespace()})
     return svc
 
@@ -420,25 +421,106 @@ def test_mode_fallback_per_kb():
 
 
 def test_embedding_resolution_failure_raises():
-    """embedding 客户端解析失败：直接上抛暴露真实错误，不再静默降 BM25。"""
-    spaces = [_space(1, "坏模型", embedding_model="bad-model"), _space(2, "好模型", embedding_model="good-model")]
+    """embedding 客户端解析失败：结构化业务错误上抛暴露，不静默降 BM25。
+
+    D-3 口径：面向用户的 message 不携带内部模型名/端点/上游原文（指名空间
+    便于定位，空间名是用户可见数据），全量细节落日志。
+    """
+    spaces = [_space(1, "坏模型空间", embedding_model="bad-model"), _space(2, "好模型", embedding_model="good-model")]
     kbs = [_kb(1, 1, "库1"), _kb(2, 2, "库2")]
     svc = _make_service(spaces, kbs)
+    del svc._resolve_embedding_clients  # 走真实解析编排，桩掉客户端构造
 
-    async def _fail_resolve(user_id, spaces):
-        raise EmbeddingError("全局检索预解析 Embedding 客户端失败（model=bad-model）: 凭证缺失")
+    from novamind.features.user.exceptions import ModelConfigNotFoundError
 
-    svc._resolve_embedding_clients = AsyncMock(side_effect=_fail_resolve)
+    resolve_stub = AsyncMock(
+        side_effect=ModelConfigNotFoundError(message="embedding/bad-model 不存在")
+    )
+    svc._get_embedding_client = resolve_stub
+    warnings: list[dict] = []
+    svc.logger = SimpleNamespace(
+        info=lambda *a, **k: None,
+        warning=lambda *a, **k: warnings.append(k),
+        error=lambda *a, **k: None,
+    )
 
     import contextlib
     with contextlib.ExitStack() as stack:
         mp = stack.enter_context(pytest.MonkeyPatch.context())
         _patch_env(mp)
-        with pytest.raises(EmbeddingError, match="bad-model"):
+        with pytest.raises(EmbeddingError) as ei:
             _run(svc.global_search(
                 user_id=10,
                 request=GlobalSearchRequest(query="q", search_mode="content_hybrid", top_k=5),
             ))
+    msg = ei.value.message
+    # 结构化业务错误：文案指名空间，但不泄露内部模型名与上游错误原文
+    assert "坏模型空间" in msg
+    assert "bad-model" not in msg
+    assert "不存在" not in msg  # ModelConfigNotFoundError 原文不得透传
+    # 全量细节落日志供排障
+    assert warnings and warnings[0].get("model") == "bad-model"
+
+
+def test_embedding_resolution_uses_request_user_context():
+    """D-3 解析口径：embedding 客户端按请求用户上下文解析（user_id=请求者）。
+
+    空间属主（如 admin）绑定的模型名只决定「解析哪个模型」，凭证归属始终
+    是触发检索的请求用户；多空间同模型只解析一次。
+    """
+    spaces = [
+        _space(1, "公开A", embedding_model="m1"),   # 属主是 user 1（_space 固定）
+        _space(2, "公开B", embedding_model="m1"),   # 同模型：去重后只解析一次
+        _space(3, "公开C", embedding_model="m2"),
+    ]
+    kbs = [_kb(1, 1, "库1"), _kb(2, 2, "库2"), _kb(3, 3, "库3")]
+    svc = _make_service(spaces, kbs)
+    del svc._resolve_embedding_clients
+    client_stub = SimpleNamespace()
+    resolve_stub = AsyncMock(return_value=client_stub)
+    svc._get_embedding_client = resolve_stub
+    svc.retrieve_for_kb = AsyncMock(
+        return_value=SimpleNamespace(results=[_hit("c", 1, 0.9)], cached=False)
+    )
+
+    import contextlib
+    with contextlib.ExitStack() as stack:
+        mp = stack.enter_context(pytest.MonkeyPatch.context())
+        _patch_env(mp)
+        result = _run(svc.global_search(
+            user_id=10,
+            request=GlobalSearchRequest(query="q", search_mode="content_hybrid", top_k=5),
+        ))
+    # 解析主体是请求用户 10，不是空间属主 1；同模型去重只解析一次
+    assert sorted((c.args[0], c.args[1]) for c in resolve_stub.await_args_list) == [
+        (10, "m1"), (10, "m2"),
+    ]
+    assert result["searched_kbs"] == 3
+
+
+def test_admin_with_bound_model_searches_normally():
+    """admin 路径不回归：属主账号下模型配置齐备 → 解析成功、正常检索。"""
+    spaces = [_space(1, "A", embedding_model="qwen3.7-text-embedding")]
+    kbs = [_kb(1, 1, "库A")]
+    svc = _make_service(spaces, kbs)
+    del svc._resolve_embedding_clients
+    svc._get_embedding_client = AsyncMock(return_value=SimpleNamespace())
+    svc.retrieve_for_kb = AsyncMock(
+        return_value=SimpleNamespace(results=[_hit("c1", 1, 0.9)], cached=False)
+    )
+
+    import contextlib
+    with contextlib.ExitStack() as stack:
+        mp = stack.enter_context(pytest.MonkeyPatch.context())
+        _patch_env(mp)
+        result = _run(svc.global_search(
+            user_id=1,  # 空间属主（admin）自身检索
+            request=GlobalSearchRequest(query="q", search_mode="content_hybrid", top_k=5),
+        ))
+    assert result["total"] == 1
+    assert [(c.args[0], c.args[1]) for c in svc._get_embedding_client.await_args_list] == [
+        (1, "qwen3.7-text-embedding")
+    ]
 
 
 def test_llm_answer_single_call_and_failure_propagates():
@@ -571,3 +653,40 @@ def test_route_requires_auth():
     params = inspect.signature(route.endpoint).parameters
     auth_param = params.get("user_id")
     assert auth_param is not None and auth_param.default is not None, "全局检索必须依赖 get_current_user_id"
+
+
+def test_route_resolution_failure_sanitized_envelope():
+    """D-3 路由级：解析失败经既有注册链返回 400 业务信封，message 无内部模型名。
+
+    非请求用户无该模型配置（ModelConfigNotFoundError）→ EmbeddingError
+    （400 EMBEDDING_ERROR），响应体结构化 {code, message}，文案不含模型名。
+    """
+    from novamind.features.knowledge_space.api.exception_handlers import (
+        setup_knowledge_space_exception_handlers,
+    )
+    from novamind.features.user.exceptions import ModelConfigNotFoundError
+
+    spaces = [_space(1, "项目文档", embedding_model="qwen3.7-text-embedding")]
+    kbs = [_kb(1, 1, "库A")]
+    svc = _make_service(spaces, kbs)
+    del svc._resolve_embedding_clients
+    svc._get_embedding_client = AsyncMock(
+        side_effect=ModelConfigNotFoundError(message="embedding/qwen3.7-text-embedding 不存在")
+    )
+
+    app = _make_route_app(svc)
+    setup_knowledge_space_exception_handlers(app)
+
+    import contextlib
+    with contextlib.ExitStack() as stack:
+        mp = stack.enter_context(pytest.MonkeyPatch.context())
+        _patch_env(mp)
+        with TestClient(app) as client:
+            resp = client.post("/api/v1/search", json={"query": "q", "search_mode": "content_hybrid"})
+    assert resp.status_code == 400
+    body = resp.json()
+    assert body["error"]["code"] == "EMBEDDING_ERROR"
+    message = body["error"]["message"]
+    assert "项目文档" in message           # 指名空间（用户可见数据）便于定位
+    assert "qwen3.7-text-embedding" not in message  # 内部模型名不得直出
+    assert "不存在" not in message         # 上游错误原文不得透传
