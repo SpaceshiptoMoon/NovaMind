@@ -41,8 +41,9 @@ describe('extraConfigFields 协议感知', () => {
     expect(keys('vlm_video', 'qwen_video')).toContain('prompt_cache_key')
   })
 
-  it('anthropic 协议暴露 auth_type，openai/ollama 协议不暴露', () => {
+  it('anthropic 协议暴露 auth_type 与 extra_body，openai/ollama 协议不暴露 auth_type', () => {
     expect(keys('llm', 'anthropic')).toContain('auth_type')
+    expect(keys('llm', 'anthropic')).toContain('extra_body')
     expect(keys('llm', 'openai')).not.toContain('auth_type')
     expect(keys('llm', 'ollama')).not.toContain('auth_type')
   })
@@ -77,7 +78,7 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       max_retries: 3,
       max_concurrent: 5,
       think: false,
-      options: {},
+      options: { top_k: 40, repeat_penalty: 1.1, min_p: 0.0 },
     })
   })
 
@@ -116,6 +117,7 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       max_retries: 3,
       max_concurrent: 5,
       auth_type: 'api_key',
+      extra_body: {},
     })
   })
 

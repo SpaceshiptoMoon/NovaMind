@@ -45,6 +45,7 @@ class AnthropicLLM(BaseLLM):
         max_concurrent: int = 10,
         default_max_tokens: int = 4096,
         quirks: LLMQuirks | None = None,
+        snapshot_extra_body: dict | None = None,
         **kwargs,
     ):
         """
@@ -71,6 +72,13 @@ class AnthropicLLM(BaseLLM):
         )
         self.default_max_tokens = default_max_tokens
         self.quirks = quirks or LLMQuirks()
+        # 快照透传（2026-12-23）：extra_config.extra_body 整包并入请求 kwargs，
+        # 用户可声明 anthropic 原生参数（top_k/stop_sequences/metadata…）；
+        # 调用级显式参数（model/messages/max_tokens/temperature/top_p/top_k/
+        # stop_sequences/thinking/tools/system）先行写入，快照 setdefault 不覆盖
+        self.snapshot_extra_body = (
+            snapshot_extra_body if isinstance(snapshot_extra_body, dict) else None
+        )
 
         # 延迟导入 anthropic，避免未安装时报错
         try:
@@ -100,6 +108,24 @@ class AnthropicLLM(BaseLLM):
             client_kwargs["auth_token"] = ""
             client_kwargs["default_headers"] = {"Authorization": Omit()}
         self.client = AsyncAnthropic(**client_kwargs)
+
+    def _apply_snapshot_body(self, kwargs: dict) -> None:
+        """快照透传：snapshot_extra_body 并入请求 kwargs，调用级显式参数优先。
+
+        用户快照（extra_config.extra_body）声明 anthropic 原生参数
+        （top_k/stop_sequences/metadata…）；调用级显式参数（model/messages/
+        max_tokens/temperature/top_p/top_k/stop_sequences/thinking/tools/system）
+        已先行写入本 kwargs，本方法 setdefault 只补调用方未管理的键。
+
+        Args:
+            kwargs: messages.create 调用参数，原地并入快照键。
+        """
+        # getattr 兜底与 OllamaLLM._apply_snapshot_options 同款：__new__ 式测试桩
+        snapshot = getattr(self, "snapshot_extra_body", None)
+        if not isinstance(snapshot, dict) or not snapshot:
+            return
+        for key, value in snapshot.items():
+            kwargs.setdefault(key, value)
 
     def _build_messages(self, prompt: str | list) -> tuple:
         """
@@ -398,6 +424,7 @@ class AnthropicLLM(BaseLLM):
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 
+            self._apply_snapshot_body(kwargs)
             try:
                 response = await self.client.messages.create(**kwargs)
             except Exception as e:
@@ -539,6 +566,7 @@ class AnthropicLLM(BaseLLM):
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 
+            self._apply_snapshot_body(kwargs)
             try:
                 response = await self.client.messages.create(**kwargs)
             except Exception as e:
@@ -770,6 +798,7 @@ class AnthropicLLM(BaseLLM):
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 
+            self._apply_snapshot_body(kwargs)
             try:
                 response = await self.client.messages.create(**kwargs)
             except Exception as e:

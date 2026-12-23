@@ -151,6 +151,13 @@ export function extraConfigFields(t: ModelType, protocol?: Protocol): ExtraConfi
         note: 'Anthropic 协议专属',
         enum: ['api_key', 'bearer'],
       },
+      {
+        key: 'extra_body',
+        type: 'object',
+        default: {},
+        desc: 'Anthropic 原生参数集：top_k/stop_sequences/metadata 等，整包并入每次请求',
+        note: 'model/max_tokens/temperature/top_p/top_k/stop_sequences/thinking 以调用时显式参数为准',
+      },
     ]
   }
   if (protocol === 'ollama') {
@@ -172,9 +179,9 @@ export function extraConfigFields(t: ModelType, protocol?: Protocol): ExtraConfi
       {
         key: 'options',
         type: 'object',
-        default: {},
-        desc: 'Ollama 原生参数集：top_k/repeat_penalty/min_p/seed/stop 等，整包并入每次请求',
-        note: 'temperature/top_p/num_predict 以调用时显式参数为准；不支持的服务商自动忽略',
+        default: { top_k: 40, repeat_penalty: 1.1, min_p: 0.0 },
+        desc: 'Ollama 原生参数集（默认即 Ollama 官方默认值，行为保持）：top_k/repeat_penalty/min_p/seed/stop 等，整包并入每次请求',
+        note: 'temperature/top_p/num_predict 以调用时显式参数为准；预填值可改，不认识的键会被服务端忽略',
       },
     ]
   }
