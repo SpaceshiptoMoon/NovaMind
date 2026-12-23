@@ -86,20 +86,19 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       timeout: 120,
       max_retries: 3,
       max_concurrent: 5,
+      supports_tools: false,
+      supports_thinking: false,
       thinking: false,
       top_k: 40,
       temperature: 0.7,
       max_tokens: 2048,
       top_p: 0.8,
+      stop: [],
       extra_body: { repeat_penalty: 1.1, min_p: 0.0 },
     })
-  })
 
-  it('ollama 无确定默认值键不进模板：num_ctx（服务端默认随部署变化）/能力声明键', () => {
-    const skeleton = JSON.parse(extraConfigTemplate('llm', 'ollama'))
+    // num_ctx 无安全默认值（服务端默认随部署变化），按需声明不进模板
     expect(skeleton.num_ctx).toBeUndefined()
-    expect(skeleton.supports_tools).toBeUndefined()
-    expect(skeleton.supports_thinking).toBeUndefined()
   })
 
   it('openai 模板含全部有确定默认值的键：构造参数 + 三布尔 + 缓存键空串 + 预算比例 + extra_body 空包', () => {
@@ -111,7 +110,10 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       temperature: 0.7,
       max_tokens: 2048,
       top_p: 0.8,
+      supports_tools: true,
+      supports_thinking: true,
       thinking: false,
+      stop: [],
       stream_only: false,
       force_thinking: false,
       use_max_completion_tokens: false,
@@ -122,10 +124,10 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
     })
   })
 
-  it('能力声明键不进模板：显式值会覆盖客户端类默认（如 false 关闭工具能力）', () => {
+  it('能力声明默认与类默认同值：填充不改变行为（工具/思考均 true）', () => {
     const skeleton = JSON.parse(extraConfigTemplate('llm', 'openai'))
-    expect(skeleton.supports_tools).toBeUndefined()
-    expect(skeleton.supports_thinking).toBeUndefined()
+    expect(skeleton.supports_tools).toBe(true)
+    expect(skeleton.supports_thinking).toBe(true)
   })
 
   it('anthropic 模板只含构造参数与 auth_type 默认值', () => {
@@ -137,7 +139,10 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       temperature: 0.7,
       max_tokens: 2048,
       top_p: 0.8,
+      supports_tools: true,
+      supports_thinking: true,
       thinking: false,
+      stop: [],
       auth_type: 'api_key',
       extra_body: {},
     })

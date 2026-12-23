@@ -22,7 +22,7 @@ export interface ExtraConfigField {
    * 填了不改变当前默认行为；undefined = 无确定默认值（声明类/自动探测类/
    * 物理属性类，任何具体值都会改变行为），不进模板、参考面板可见按需声明。
    */
-  default?: boolean | number | string | Record<string, unknown>
+  default?: boolean | number | string | Record<string, unknown> | unknown[]
   desc: string
   /** 适用范围标注（如仅某协议） */
   note?: string
@@ -98,9 +98,10 @@ function capabilityFields(): ExtraConfigField[] {
     },
     {
       key: 'stop',
-      type: 'string',
-      desc: '停机序列：字符串或 JSON 字符串数组（如 ["END"]）',
-      note: 'anthropic 线翻译为 stop_sequences；调用显式参数优先',
+      type: 'object',
+      default: [] as string[],
+      desc: '停机序列：字符串或字符串数组（如 ["END"]），整包翻译到协议线（anthropic→stop_sequences）',
+      note: '空数组=不声明；调用显式参数优先',
     },
     {
       key: 'seed',
@@ -160,6 +161,27 @@ function openAiFamilyFields(): ExtraConfigField[] {
       default: {},
       desc: 'OpenAI SDK 构造参数集（JSON 对象）：organization/project/default_headers/default_query/websocket_base_url 等，整包透传 AsyncOpenAI',
       note: 'SDK 对未知参数构造期报错（fail fast）；api_key/base_url/timeout/max_retries 由一等列与托管逻辑接管，此处声明无效',
+    },
+    {
+      key: 'supports_tools',
+      type: 'boolean',
+      default: true,
+      desc: '工具调用能力声明（类默认 true，此处为行为保持默认）',
+      note: '实际模型不支持时显式改 false，网关不再协商工具',
+    },
+    {
+      key: 'supports_thinking',
+      type: 'boolean',
+      default: true,
+      desc: '思考能力声明（类默认 true，行为保持默认）',
+      note: '实际模型不支持时显式改 false',
+    },
+    {
+      key: 'stop',
+      type: 'object',
+      default: [] as string[],
+      desc: '停机序列：字符串或字符串数组（如 ["END"]）',
+      note: '空数组=不声明',
     },
   ]
 }
@@ -222,6 +244,27 @@ function extraConfigFieldsRaw(t: ModelType, protocol?: Protocol): ExtraConfigFie
         desc: 'Anthropic 原生参数集：top_k/stop_sequences/metadata 等，整包并入每次请求',
         note: 'model/max_tokens/temperature/top_p/top_k/stop_sequences/thinking 以调用时显式参数为准',
       },
+      {
+        key: 'supports_tools',
+        type: 'boolean',
+        default: true,
+        desc: '工具调用能力声明（类默认 true，行为保持默认）',
+        note: '实际模型不支持时显式改 false，网关不再协商工具',
+      },
+      {
+        key: 'supports_thinking',
+        type: 'boolean',
+        default: true,
+        desc: '思考能力声明（类默认 true，行为保持默认；anthropic 思考本身默认关，省略字段即不开）',
+        note: '仅在类默认与实际模型不符时填写',
+      },
+      {
+        key: 'stop',
+        type: 'object',
+        default: [],
+        desc: '停机序列：字符串或字符串数组（如 ["END"]）→ 请求 stop_sequences',
+        note: '空数组=不声明',
+      },
     ]
   }
   if (protocol === 'ollama') {
@@ -233,6 +276,20 @@ function extraConfigFieldsRaw(t: ModelType, protocol?: Protocol): ExtraConfigFie
         default: 40,
         desc: '采样候选数（跨协议统一键）：ollama→options.top_k',
         note: '默认 40 即 Ollama 官方默认值，行为保持',
+      },
+      {
+        key: 'supports_tools',
+        type: 'boolean',
+        default: false,
+        desc: '工具调用能力声明（ollama 类默认 false，行为保持默认）',
+        note: '实际模型支持工具时显式改 true，网关才协商工具',
+      },
+      {
+        key: 'supports_thinking',
+        type: 'boolean',
+        default: false,
+        desc: '思考能力声明（ollama 类默认 false，行为保持默认；false 收敛为 thinking=false 关思考）',
+        note: '思考型模型（qwen3.5 等）推荐 false——服务端默认开会失控吃满预算',
       },
       {
         key: 'num_ctx',
@@ -272,7 +329,7 @@ export function supportsExtraConfig(t: ModelType): boolean {
  *     protocol: 协议名；未选时按协议中立子集生成。
  */
 export function extraConfigTemplate(t: ModelType, protocol?: Protocol): string {
-  const skeleton: Record<string, boolean | number | string | Record<string, unknown>> = {}
+  const skeleton: Record<string, boolean | number | string | Record<string, unknown> | unknown[]> = {}
   for (const f of extraConfigFields(t, protocol)) {
     if (f.default !== undefined) skeleton[f.key] = f.default
   }
