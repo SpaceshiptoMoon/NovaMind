@@ -151,3 +151,54 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
     expect(skeleton).toEqual({ timeout: 60, max_retries: 3, max_concurrent: 5 })
   })
 })
+
+
+// ========== 快照对齐门禁：前端键全集 == 后端消费键全集 ==========
+// 后端消费集（代码证据，2026-12-24 机器提取）：
+// - 构造参数：model_config_service 各 create_from_credentials（timeout/max_retries/
+//   max_concurrent/dimension/prompt_cache_key/client_options→client/gen_defaults→生成键）
+// - quirks 白名单：llm/quirks.py _OVERRIDE_KEYS+_OVERRIDE_ENUM_KEYS+_OVERRIDE_INT_KEYS
+//   （stream_only/force_thinking/supports_tools/supports_thinking/use_max_completion_tokens/
+//    thinking/top_k/auth_type/num_ctx/thinking_budget_ratio）
+// - 协议口袋：extra_body（三线）/options（已退役→extra_body）/model_options→extra_body
+// 本测试断言前端声明的键集合与该集合完全一致——漂移即红。
+
+const BACKEND_CONSUMED = new Set([
+  'timeout', 'max_retries', 'max_concurrent',
+  'temperature', 'max_tokens', 'top_p', 'top_k', 'thinking', 'stop', 'seed',
+  'stream_only', 'force_thinking', 'supports_tools', 'supports_thinking',
+  'use_max_completion_tokens', 'prompt_cache_key', 'thinking_budget_ratio',
+  'auth_type', 'num_ctx', 'dimension', 'client', 'extra_body',
+])
+
+describe('快照对齐门禁：前端键集 == 后端消费键集', () => {
+  it('前端全部类型×协议组合声明的键都在后端消费集内（无幽灵键）', () => {
+    const combos: [string, string | undefined][] = []
+    for (const t of ['llm', 'vlm_image', 'vlm_video', 'embedding', 'rerank', 'asr'] as const) {
+      for (const p of [undefined, 'openai', 'qwen_video', 'anthropic', 'ollama', 'cohere']) {
+        combos.push([t, p])
+      }
+    }
+    const declared = new Set<string>()
+    for (const [t, p] of combos) {
+      for (const f of extraConfigFields(t, p)) declared.add(f.key)
+    }
+    const ghost = [...declared].filter((k) => !BACKEND_CONSUMED.has(k))
+    expect(ghost).toEqual([])
+  })
+
+  it('后端消费集的每个键至少在一个组合中声明（无漏列）', () => {
+    const combos: [string, string | undefined][] = []
+    for (const t of ['llm', 'vlm_image', 'vlm_video', 'embedding', 'rerank', 'asr'] as const) {
+      for (const p of [undefined, 'openai', 'qwen_video', 'anthropic', 'ollama', 'cohere']) {
+        combos.push([t, p])
+      }
+    }
+    const declared = new Set<string>()
+    for (const [t, p] of combos) {
+      for (const f of extraConfigFields(t, p)) declared.add(f.key)
+    }
+    const missing = [...BACKEND_CONSUMED].filter((k) => !declared.has(k))
+    expect(missing).toEqual([])
+  })
+})
