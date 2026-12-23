@@ -56,7 +56,6 @@ class LLMQuirks:
     supports_tools: bool | None = None
     supports_thinking: bool | None = None
     use_max_completion_tokens: bool = False
-    think: bool | None = None
     num_ctx: int | None = None
     thinking: bool | None = None
     top_k: int | None = None
@@ -113,7 +112,6 @@ _OVERRIDE_KEYS = {
     "supports_tools",
     "supports_thinking",
     "use_max_completion_tokens",
-    "think",
     "thinking",
 }
 # 字符串枚举类覆盖键：值必须落在合法集合内才生效。
@@ -233,8 +231,6 @@ def resolve_quirks(
     if st is False:
         if quirks_kwargs.get("thinking") is None:
             quirks_kwargs["thinking"] = False
-        if quirks_kwargs.get("think") is None:
-            quirks_kwargs["think"] = False
 
     return LLMQuirks(**quirks_kwargs)
 

@@ -315,7 +315,6 @@ class AnthropicLLM(BaseLLM):
     def _resolve_thinking_value(
         self,
         thinking: bool | str | None,
-        enable_thinking: bool,
         max_tokens: int,
     ) -> dict[str, Any] | None:
         """统一思考参数 → anthropic thinking 请求对象；None=省略字段（规则 R2）。
@@ -329,7 +328,7 @@ class AnthropicLLM(BaseLLM):
         时两约束不可能同时成立，此时省略 thinking（失败方向安全——能力缺失
         优于违约 400）。
         """
-        value = thinking if thinking is not None else (True if enable_thinking else None)
+        value = thinking if thinking is not None else None
         if not value:
             return None
         ratio = {True: 0.5, "low": 0.25, "medium": 0.5, "high": 0.75}.get(value, 0.5)
@@ -376,8 +375,6 @@ class AnthropicLLM(BaseLLM):
         top_p: float = 0.8,
         response_format: dict[str, Any] | None = None,
         top_k: int | None = None,
-        stop_sequences: list[str] | None = None,
-        enable_thinking: bool = False,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -393,13 +390,11 @@ class AnthropicLLM(BaseLLM):
             response_format: 接口对齐参数，Anthropic 无对应能力，静默忽略
                 （JSON 约束退化为纯提示词，调用方须配提取容错）。
             top_k: 采样候选数上限。
-            stop_sequences: 停机序列（本线原生参数）；与 stop 同时传入时 stop 优先。
             thinking: 统一思考控制（规则 R2）：None/False=省略 thinking 字段；
                 True=enabled + 预算 max(1024, max_tokens//2)（既有行为保持）；
                 档位映射预算 low→1/4、medium→1/2、high→3/4。
-            stop: 停机序列（str 或 list[str]），与 stop_sequences 同义。
+            stop: 停机序列（str 或 list[str]）→ 请求 stop_sequences。
             seed: 接口对齐参数，Anthropic 无对应能力，静默忽略。
-            enable_thinking: 旧布尔参数，视作 thinking 的布尔别名。
 
         Returns:
             生成的文本
@@ -419,12 +414,11 @@ class AnthropicLLM(BaseLLM):
                 kwargs["top_p"] = top_p
             if top_k is not None:
                 kwargs["top_k"] = top_k
-            effective_stop = stop if stop is not None else stop_sequences
-            if effective_stop:
+            if stop:
                 kwargs["stop_sequences"] = (
-                    [effective_stop] if isinstance(effective_stop, str) else list(effective_stop)
+                    [stop] if isinstance(stop, str) else list(stop)
                 )
-            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            thinking_obj = self._resolve_thinking_value(thinking, max_tokens)
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 
@@ -471,8 +465,6 @@ class AnthropicLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         top_k: int | None = None,
-        stop_sequences: list[str] | None = None,
-        enable_thinking: bool = False,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -495,12 +487,11 @@ class AnthropicLLM(BaseLLM):
                 kwargs["top_p"] = top_p
             if top_k is not None:
                 kwargs["top_k"] = top_k
-            effective_stop = stop if stop is not None else stop_sequences
-            if effective_stop:
+            if stop:
                 kwargs["stop_sequences"] = (
-                    [effective_stop] if isinstance(effective_stop, str) else list(effective_stop)
+                    [stop] if isinstance(stop, str) else list(stop)
                 )
-            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            thinking_obj = self._resolve_thinking_value(thinking, max_tokens)
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 
@@ -521,7 +512,6 @@ class AnthropicLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         tool_choice: str = "auto",
-        enable_thinking: bool = False,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -537,7 +527,6 @@ class AnthropicLLM(BaseLLM):
             tool_choice: 工具选择策略（auto/none/required/指定函数名），
                 经 _convert_tool_choice 映射为 Anthropic 原生格式。
             thinking/stop/seed: 语义同 generate_text。
-            enable_thinking: 旧布尔参数，视作 thinking 的布尔别名。
 
         Returns:
             LLMResponseWithTools，reasoning 字段承载 thinking 块文本。
@@ -554,7 +543,7 @@ class AnthropicLLM(BaseLLM):
             # 统一思考开关（跨协议同名）：显式声明开 → thinking enabled +
             # 预算（anthropic 思考本身默认关，省略字段即不开）
             _q_think = getattr(getattr(self, "quirks", None), "thinking", None)
-            if _q_think is True and thinking is None and not enable_thinking:
+            if _q_think is True and thinking is None:
                 thinking = True
             kwargs: dict[str, Any] = {
                 "model": self.model,
@@ -571,7 +560,7 @@ class AnthropicLLM(BaseLLM):
                 converted_choice = self._convert_tool_choice(tool_choice)
                 if converted_choice:
                     kwargs["tool_choice"] = converted_choice
-            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            thinking_obj = self._resolve_thinking_value(thinking, max_tokens)
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 
@@ -728,7 +717,6 @@ class AnthropicLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         tool_choice: str = "auto",
-        enable_thinking: bool = False,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -749,7 +737,7 @@ class AnthropicLLM(BaseLLM):
             # 统一思考开关（跨协议同名）：显式声明开 → thinking enabled +
             # 预算（anthropic 思考本身默认关，省略字段即不开）
             _q_think = getattr(getattr(self, "quirks", None), "thinking", None)
-            if _q_think is True and thinking is None and not enable_thinking:
+            if _q_think is True and thinking is None:
                 thinking = True
             kwargs: dict[str, Any] = {
                 "model": self.model,
@@ -766,7 +754,7 @@ class AnthropicLLM(BaseLLM):
                 converted_choice = self._convert_tool_choice(tool_choice)
                 if converted_choice:
                     kwargs["tool_choice"] = converted_choice
-            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            thinking_obj = self._resolve_thinking_value(thinking, max_tokens)
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 
@@ -785,7 +773,6 @@ class AnthropicLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         response_format: dict[str, Any] | None = None,
-        enable_thinking: bool = False,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -799,7 +786,7 @@ class AnthropicLLM(BaseLLM):
             # 统一思考开关（跨协议同名）：显式声明开 → thinking enabled +
             # 预算（anthropic 思考本身默认关，省略字段即不开）
             _q_think = getattr(getattr(self, "quirks", None), "thinking", None)
-            if _q_think is True and thinking is None and not enable_thinking:
+            if _q_think is True and thinking is None:
                 thinking = True
             kwargs: dict[str, Any] = {
                 "model": self.model,
@@ -813,7 +800,7 @@ class AnthropicLLM(BaseLLM):
                 kwargs["top_p"] = top_p
             if stop:
                 kwargs["stop_sequences"] = [stop] if isinstance(stop, str) else list(stop)
-            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            thinking_obj = self._resolve_thinking_value(thinking, max_tokens)
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 
@@ -851,7 +838,6 @@ class AnthropicLLM(BaseLLM):
         max_tokens: int = 2048,
         temperature: float = 0.7,
         top_p: float = 0.8,
-        enable_thinking: bool = False,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -865,7 +851,7 @@ class AnthropicLLM(BaseLLM):
             # 统一思考开关（跨协议同名）：显式声明开 → thinking enabled +
             # 预算（anthropic 思考本身默认关，省略字段即不开）
             _q_think = getattr(getattr(self, "quirks", None), "thinking", None)
-            if _q_think is True and thinking is None and not enable_thinking:
+            if _q_think is True and thinking is None:
                 thinking = True
             kwargs: dict[str, Any] = {
                 "model": self.model,
@@ -879,7 +865,7 @@ class AnthropicLLM(BaseLLM):
                 kwargs["top_p"] = top_p
             if stop:
                 kwargs["stop_sequences"] = [stop] if isinstance(stop, str) else list(stop)
-            thinking_obj = self._resolve_thinking_value(thinking, enable_thinking, max_tokens)
+            thinking_obj = self._resolve_thinking_value(thinking, max_tokens)
             if thinking_obj:
                 kwargs["thinking"] = thinking_obj
 

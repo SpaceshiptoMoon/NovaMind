@@ -97,10 +97,7 @@ class OllamaLLM(BaseLLM):
         未声明或非 ollama 工厂直构时返回 None，payload 不携带 think 字段。
         """
         quirks = getattr(self, "quirks", None)
-        unified = getattr(quirks, "thinking", None)
-        if unified is not None:
-            return unified
-        return getattr(quirks, "think", None)
+        return getattr(quirks, "thinking", None)
 
     def _declared_num_ctx(self) -> int | None:
         """取 quirks 显式声明的 num_ctx（上下文窗口，部署物理属性）。
@@ -165,7 +162,7 @@ class OllamaLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         response_format: dict | None = None,
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -183,9 +180,6 @@ class OllamaLLM(BaseLLM):
                 优先级高于 quirks 声明。
             stop: 停机序列 → options.stop。
             seed: 随机种子 → options.seed。
-            enable_thinking: 旧布尔参数，ollama 线忽略（布尔无法区分显式 False，
-                且误传 True 会对非思考模型 400）；思考开关用 thinking 或
-                extra_config.think。
 
         Returns:
             生成的文本
@@ -218,6 +212,11 @@ class OllamaLLM(BaseLLM):
             if seed is not None:
                 payload["options"]["seed"] = seed
             self._apply_snapshot_options(payload)
+            # 统一采样候选数：调用显式 > 快照声明
+            if top_k is None:
+                top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is not None:
+                payload["options"]["top_k"] = top_k
 
             response = await client.post(f"{self.base_url}/api/chat", json=payload)
             try:
@@ -248,7 +247,7 @@ class OllamaLLM(BaseLLM):
         max_tokens: int = 2048,
         temperature: float = 0.7,
         top_p: float = 0.8,
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -263,7 +262,6 @@ class OllamaLLM(BaseLLM):
             max_tokens: 最大生成 token 数
             temperature: 温度参数
             top_p: top_p 参数
-            thinking/stop/seed: 语义同 generate_text；enable_thinking 旧参忽略。
 
         Yields:
             str: 生成的文本片段
@@ -296,6 +294,11 @@ class OllamaLLM(BaseLLM):
             if seed is not None:
                 payload["options"]["seed"] = seed
             self._apply_snapshot_options(payload)
+            # 统一采样候选数：调用显式 > 快照声明
+            if top_k is None:
+                top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is not None:
+                payload["options"]["top_k"] = top_k
 
             async with client.stream(
                 "POST", f"{self.base_url}/api/chat", json=payload
@@ -323,7 +326,7 @@ class OllamaLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         tool_choice: str = "auto",
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -341,7 +344,6 @@ class OllamaLLM(BaseLLM):
             top_p: 核采样概率上限。
             tool_choice: Ollama 无此参数，忽略。
             thinking/stop/seed: 语义同 generate_text（规则 R2/R3）。
-            enable_thinking: 旧布尔参数，ollama 线忽略；思考开关用 thinking
                 或模型行 extra_config.think（经 quirks 下发）。
 
         Returns:
@@ -378,6 +380,11 @@ class OllamaLLM(BaseLLM):
             if seed is not None:
                 payload["options"]["seed"] = seed
             self._apply_snapshot_options(payload)
+            # 统一采样候选数：调用显式 > 快照声明
+            if top_k is None:
+                top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is not None:
+                payload["options"]["top_k"] = top_k
             if tools:
                 payload["tools"] = [
                     (tool.get("function") or tool) for tool in tools

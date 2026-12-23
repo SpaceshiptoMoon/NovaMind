@@ -169,7 +169,7 @@ async def test_openai_managed_keys_beat_snapshot():
     client._prompt_cache_key = "caller-key"
     client.client.chat.completions.create = AsyncMock(side_effect=fake_create)
 
-    await client.generate_text("hi", max_tokens=2048, enable_thinking=True)
+    await client.generate_text("hi", max_tokens=2048, thinking=True)
     extra = captured["extra_body"]
     assert extra["prompt_cache_key"] == "caller-key"
     assert extra["thinking_budget"] == max(int(2048 * client.quirks.thinking_budget_ratio), 16)
@@ -323,5 +323,4 @@ def test_supports_thinking_false_converges_to_unified_thinking():
     from novamind.shared.ai_models.llm.quirks import resolve_quirks
 
     quirks = resolve_quirks(None, "", {"supports_thinking": False})
-    assert quirks.thinking is False
-    assert quirks.think is False  # ollama 旧键同步收敛
+    assert quirks.thinking is False  # ollama 旧键 think 已随统一键退役

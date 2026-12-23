@@ -189,7 +189,7 @@ async def test_force_thinking_direct_probe_uses_thinking_budget_tokens():
     assert result == "ok"
     assert len(_ForceThinkingRecorder.calls) == 1
     assert _ForceThinkingRecorder.calls[0]["max_tokens"] == 2048
-    assert _ForceThinkingRecorder.calls[0]["enable_thinking"] is True
+    assert _ForceThinkingRecorder.calls[0]["thinking"] is True
 
 
 @pytest.mark.asyncio

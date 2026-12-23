@@ -271,7 +271,7 @@ class BaseLLM(ABC):
         temperature: float = 0.7,
         top_p: float = 0.8,
         response_format: dict[str, Any] | None = None,
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -294,13 +294,12 @@ class BaseLLM(ABC):
                 "low"/"medium"/"high"=档位，各线按模型能力静默降级，永不报错。
                 各线映射：ollama→payload.think；openai 兼容→extra_body.enable_thinking
                 （官方端点改发 reasoning_effort）；anthropic→thinking{type,budget}。
-                优先级高于 enable_thinking 旧参数。
             stop: 停机序列（str 或 list[str]）。openai→stop、ollama→options.stop、
                 anthropic→stop_sequences。
             seed: 随机种子。openai/ollama 生效；anthropic 无对应参数，静默忽略。
-            enable_thinking: 旧布尔参数，保留兼容：openai/anthropic 线视作 thinking
-                的布尔别名；ollama 线忽略（布尔无法区分显式 False），思考开关
-                用 thinking 或 extra_config.think。
+            top_k: 采样候选数（跨协议统一参数）。openai→extra_body.top_k、
+                anthropic→原生 top_k、ollama→options.top_k。
+                None=不声明，跟随服务端默认。
 
         Returns:
             生成的文本
@@ -314,7 +313,7 @@ class BaseLLM(ABC):
         max_tokens: int = 2048,
         temperature: float = 0.7,
         top_p: float = 0.8,
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -327,7 +326,8 @@ class BaseLLM(ABC):
             max_tokens: 最大生成 token 数
             temperature: 温度参数
             top_p: top_p 参数
-            thinking/stop/seed/enable_thinking: 语义同 generate_text。
+            top_k: 采样候选数（跨协议统一参数），语义同 generate_text。
+            thinking/stop/seed: 语义同 generate_text。
 
         Yields:
             str: 生成的文本片段
@@ -350,7 +350,7 @@ class BaseLLM(ABC):
         temperature: float = 0.7,
         top_p: float = 0.8,
         tool_choice: str = "auto",
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -364,7 +364,7 @@ class BaseLLM(ABC):
             temperature: 温度参数
             top_p: top_p 参数
             tool_choice: 工具选择策略，"auto"/"none"/"required"
-            thinking/stop/seed/enable_thinking: 语义同 generate_text。
+            thinking/stop/seed/top_k: 语义同 generate_text。
 
         Returns:
             LLMResponseWithTools: 包含 content、tool_calls、finish_reason
@@ -381,7 +381,7 @@ class BaseLLM(ABC):
                 max_tokens=max_tokens,
                 temperature=temperature,
                 top_p=top_p,
-                enable_thinking=enable_thinking,
+                top_k=top_k,
                 thinking=thinking,
                 stop=stop,
                 seed=seed,
@@ -397,7 +397,7 @@ class BaseLLM(ABC):
         temperature: float = 0.7,
         top_p: float = 0.8,
         tool_choice: str = "auto",
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -408,7 +408,7 @@ class BaseLLM(ABC):
         有工具时默认不支持（抛 NotImplementedError），支持原生流式工具调用的
         后端（如 OpenAICompatibleLLM）覆盖此方法。上层（AgentLLM）捕获
         NotImplementedError 后降级为非流式。
-        thinking/stop/seed/enable_thinking: 语义同 generate_text。
+        thinking/stop/seed/top_k: 语义同 generate_text。
         """
         if not tools:
             async for chunk in self.generate_text_stream(
@@ -416,7 +416,7 @@ class BaseLLM(ABC):
                 max_tokens=max_tokens,
                 temperature=temperature,
                 top_p=top_p,
-                enable_thinking=enable_thinking,
+                top_k=top_k,
                 thinking=thinking,
                 stop=stop,
                 seed=seed,
@@ -435,7 +435,7 @@ class BaseLLM(ABC):
         temperature: float = 0.7,
         top_p: float = 0.8,
         response_format: dict[str, Any] | None = None,
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -443,7 +443,7 @@ class BaseLLM(ABC):
         """非流式结构化生成——默认委托给 generate_text()
 
         子类（如 OpenAICompatibleLLM）可覆盖以提取 reasoning_content。
-        thinking/stop/seed/enable_thinking: 语义同 generate_text。
+        thinking/stop/seed/top_k: 语义同 generate_text。
         """
         content = await self.generate_text(
             prompt=prompt,
@@ -451,7 +451,7 @@ class BaseLLM(ABC):
             temperature=temperature,
             top_p=top_p,
             response_format=response_format,
-            enable_thinking=enable_thinking,
+            top_k=top_k,
             thinking=thinking,
             stop=stop,
             seed=seed,
@@ -464,7 +464,7 @@ class BaseLLM(ABC):
         max_tokens: int = 2048,
         temperature: float = 0.7,
         top_p: float = 0.8,
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -473,14 +473,14 @@ class BaseLLM(ABC):
 
         将纯文本块封装为 StreamChunk(type="content")，
         子类（如 OpenAICompatibleLLM）可覆盖以分离 reasoning/content。
-        thinking/stop/seed/enable_thinking: 语义同 generate_text。
+        thinking/stop/seed/top_k: 语义同 generate_text。
         """
         async for chunk in self.generate_text_stream(
             prompt=prompt,
             max_tokens=max_tokens,
             temperature=temperature,
             top_p=top_p,
-            enable_thinking=enable_thinking,
+            top_k=top_k,
             thinking=thinking,
             stop=stop,
             seed=seed,

@@ -105,15 +105,14 @@ async def test_ollama_request_thinking_beats_quirks_declaration():
 
 
 @pytest.mark.asyncio
-async def test_ollama_legacy_enable_thinking_still_ignored():
-    """反例：旧 enable_thinking=True 不透传（防对非思考模型 400），无请求级
-    thinking 时跟随 quirks 声明（此处未声明 → 不发字段）。"""
-    llm = _make_ollama()
-    post = _ollama_post_mock(llm)
-    await llm.generate_text(prompt="hi", enable_thinking=True)
-    assert "think" not in post.call_args.kwargs["json"]
+async def test_ollama_legacy_enable_thinking_param_removed():
+    """统一签名：enable_thinking 参数已从方法移除（思考开关=thinking）。"""
+    from novamind.shared.ai_models.llm.ollama_llm import OllamaLLM
 
-
+    llm = OllamaLLM.__new__(OllamaLLM)
+    llm.quirks = None
+    with pytest.raises(TypeError, match="enable_thinking"):
+        await llm.generate_text(prompt="hi", enable_thinking=True)
 @pytest.mark.asyncio
 async def test_ollama_stop_seed_num_ctx_into_options():
     """stop/seed/num_ctx → options（stop 字符串归一为单元素列表）。"""

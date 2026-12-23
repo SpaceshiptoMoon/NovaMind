@@ -60,7 +60,7 @@ class TestThinkingBudgetInjection:
 
         client.client.chat.completions.create = AsyncMock(side_effect=fake_create)
 
-        await client.generate_text("hi", max_tokens=2048, enable_thinking=False)
+        await client.generate_text("hi", max_tokens=2048, thinking=False)
 
         extra = captured["extra_body"]
         assert extra.get("enable_thinking") is False
@@ -78,7 +78,7 @@ class TestThinkingBudgetInjection:
 
         client.client.chat.completions.create = AsyncMock(side_effect=fake_create)
 
-        await client.generate_text("hi", max_tokens=2048, enable_thinking=True)
+        await client.generate_text("hi", max_tokens=2048, thinking=True)
 
         extra = captured["extra_body"]
         assert extra.get("enable_thinking") is True
@@ -105,7 +105,7 @@ class TestThinkingBudgetInjection:
 
         patched.client.chat.completions.create = AsyncMock(side_effect=fake_create)
 
-        await patched.generate_text("hi", max_tokens=2048, enable_thinking=True)
+        await patched.generate_text("hi", max_tokens=2048, thinking=True)
 
         assert captured["extra_body"]["thinking_budget"] == 999
 
@@ -147,6 +147,6 @@ class TestThinkingBudgetInjection:
 
         client.client.chat.completions.create = AsyncMock(side_effect=fake_create)
 
-        chunks = [c async for c in client.generate_text_stream("hi", max_tokens=2048, enable_thinking=True)]
+        chunks = [c async for c in client.generate_text_stream("hi", max_tokens=2048, thinking=True)]
         assert chunks == []
         assert captured["extra_body"]["thinking_budget"] == 1024

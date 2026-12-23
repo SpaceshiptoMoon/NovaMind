@@ -1,4 +1,4 @@
-"""Ollama think 开关注入测试：extra_config.think 经 quirks 下发到 /api/chat payload。
+"""Ollama 思考开关注入测试：extra_config.thinking 经 quirks 下发到 /api/chat payload。
 
 正反两用例：显式声明（True/False）时 payload 携带 think 字段；未声明时
 payload 不携带（现有非思考模型行为不变，不被误伤）。
@@ -10,30 +10,30 @@ import pytest
 from novamind.shared.ai_models.llm.ollama_llm import OllamaLLM
 from novamind.shared.ai_models.llm.quirks import resolve_quirks
 
-# ========== quirks 层：extra_config.think 解析 ==========
+# ========== quirks 层：extra_config.thinking 解析 ==========
 
 def test_extra_config_think_false_resolves():
-    """ollama 思考型模型声明 think=False → quirks.think 为显式 False。"""
-    quirks = resolve_quirks("http://localhost:11435", "qwen3.5:0.8b", {"think": False})
-    assert quirks.think is False
+    """ollama 思考型模型声明 thinking=False → quirks.thinking 为显式 False。"""
+    quirks = resolve_quirks("http://localhost:11435", "qwen3.5:0.8b", {"thinking": False})
+    assert quirks.thinking is False
 
 
 def test_extra_config_think_true_resolves():
-    """think=True 显式开（如需保留思考链的场景）。"""
-    quirks = resolve_quirks("http://localhost:11435", "qwen3.5:0.8b", {"think": True})
-    assert quirks.think is True
+    """thinking=True 显式开（如需保留思考链的场景）。"""
+    quirks = resolve_quirks("http://localhost:11435", "qwen3.5:0.8b", {"thinking": True})
+    assert quirks.thinking is True
 
 
 def test_no_think_declaration_stays_none():
-    """未声明 think → None（不发送字段，跟随 Ollama 服务端默认）。"""
+    """未声明 thinking → None（不发送字段，跟随 Ollama 服务端默认）。"""
     quirks = resolve_quirks("http://localhost:11435", "qwen3.5:0.8b", None)
-    assert quirks.think is None
+    assert quirks.thinking is None
 
 
 def test_non_bool_think_silently_ignored():
     """非布尔声明（字符串/数字）静默忽略落 None，不抛错。"""
-    quirks = resolve_quirks("http://localhost:11435", "qwen3.5:0.8b", {"think": "false"})
-    assert quirks.think is None
+    quirks = resolve_quirks("http://localhost:11435", "qwen3.5:0.8b", {"thinking": "false"})
+    assert quirks.thinking is None
 
 
 # ========== OllamaLLM payload 层：think 字段条件携带 ==========
@@ -51,7 +51,7 @@ def _make_llm(quirks_think: bool | None) -> OllamaLLM:
     llm._http_client = None
     llm._http_client_lock = None
     if quirks_think is not None:
-        llm.quirks = resolve_quirks(None, "", {"think": quirks_think})
+        llm.quirks = resolve_quirks(None, "", {"thinking": quirks_think})
     return llm
 
 
@@ -76,7 +76,7 @@ async def test_generate_text_payload_carries_think_false():
 
     await llm.generate_text(prompt="hi")
     payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
-    assert payload["think"] is False
+    assert payload.get("think") is False
 
 
 @pytest.mark.asyncio
@@ -91,7 +91,7 @@ async def test_generate_with_tools_payload_carries_think():
 
     await llm.generate_with_tools(prompt="hi", tools=None)
     payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
-    assert payload["think"] is True
+    assert payload.get("think") is True
 
 
 @pytest.mark.asyncio
@@ -121,7 +121,7 @@ async def test_stream_payload_carries_think_false():
     chunks = [chunk async for chunk in llm.generate_text_stream(prompt="hi")]
     assert "".join(chunks) == "你好"
     payload = client.stream.call_args.kwargs["json"]
-    assert payload["think"] is False
+    assert payload.get("think") is False
 
 
 @pytest.mark.asyncio
@@ -157,4 +157,4 @@ async def test_generate_text_payload_think_false_from_supports_thinking():
 
     await llm.generate_text(prompt="hi")
     payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
-    assert payload["think"] is False
+    assert payload.get("think") is False

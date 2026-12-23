@@ -207,7 +207,7 @@ class OpenAICompatibleLLM(BaseLLM):
                 extra_body.setdefault(key, value)
 
     def _resolve_thinking(
-        self, thinking: bool | str | None, enable_thinking: bool
+        self, thinking: bool | str | None
     ) -> tuple[bool | None, str | None]:
         """统一思考参数 → (enable_thinking 布尔或 None, reasoning_effort 或 None)。
 
@@ -223,7 +223,7 @@ class OpenAICompatibleLLM(BaseLLM):
             (enable_thinking 或 None, reasoning_effort 或 None)；None 表示该线
             不发送该字段。
         """
-        value: bool | str = thinking if thinking is not None else bool(enable_thinking)
+        value: bool | str = thinking if thinking is not None else False
         official = self.quirks.use_max_completion_tokens
         if isinstance(value, str):
             lowered = value.strip().lower()
@@ -254,7 +254,7 @@ class OpenAICompatibleLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         response_format: dict | None = None,
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -264,7 +264,7 @@ class OpenAICompatibleLLM(BaseLLM):
 
         stream-only 模型（quirks.stream_only，如 DashScope glm-4.5）在方法内部
         改走流式聚合（LiteLLM should_fake_stream 先例）：返回契约不变，调用方无感。
-        thinking/stop/seed/enable_thinking: 语义同基类接口（规则 R2/R3）。
+        thinking/stop/seed/top_k: 语义同基类接口（规则 R2/R3）。
         """
         if self.quirks.stream_only:
             chunks: list[str] = []
@@ -273,7 +273,7 @@ class OpenAICompatibleLLM(BaseLLM):
                 max_tokens=max_tokens,
                 temperature=temperature,
                 top_p=top_p,
-                enable_thinking=enable_thinking,
+                top_k=top_k,
                 thinking=thinking,
                 stop=stop,
                 seed=seed,
@@ -287,7 +287,7 @@ class OpenAICompatibleLLM(BaseLLM):
             temperature=temperature,
             top_p=top_p,
             response_format=response_format,
-            enable_thinking=enable_thinking,
+            top_k=top_k,
             thinking=thinking,
             stop=stop,
             seed=seed,
@@ -309,7 +309,7 @@ class OpenAICompatibleLLM(BaseLLM):
         temperature: float,
         top_p: float,
         response_format: dict | None,
-        enable_thinking: bool,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -337,22 +337,27 @@ class OpenAICompatibleLLM(BaseLLM):
             # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
             quirks = getattr(self, "quirks", None)
             declared_thinking = getattr(quirks, "thinking", None)
-            if thinking is None and not enable_thinking:
-                if declared_thinking is not None:
-                    # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
-                    enable_thinking = declared_thinking
-                elif getattr(quirks, "force_thinking", False):
-                    enable_thinking = True
-            thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+            if thinking is None and declared_thinking is not None:
+                # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                thinking = declared_thinking
+            elif thinking is None and getattr(quirks, "force_thinking", False):
+                thinking = True
+            thinking_bool, reasoning_effort = self._resolve_thinking(thinking)
             extra_body: dict[str, Any] = {}
             if thinking_bool is not None:
                 extra_body["enable_thinking"] = thinking_bool
+            # 统一采样候选数：参数显式 > 快照声明
+            top_k = top_k if top_k is not None else getattr(quirks, "top_k", None)
+            if top_k is not None:
+                extra_body["top_k"] = top_k
             if reasoning_effort:
                 kwargs["reasoning_effort"] = reasoning_effort
             kwargs["extra_body"] = extra_body
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
-            # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+            # 统一采样候选数（跨协议同名）：参数显式 > 快照声明 > 服务端默认
             top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is None:
+                top_k = getattr(quirks, "top_k", None)
             if top_k is not None:
                 kwargs["extra_body"]["top_k"] = top_k
 
@@ -423,7 +428,7 @@ class OpenAICompatibleLLM(BaseLLM):
         max_tokens: int = 2048,
         temperature: float = 0.7,
         top_p: float | None = 0.8,
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -464,21 +469,22 @@ class OpenAICompatibleLLM(BaseLLM):
                 # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
                 quirks = getattr(self, "quirks", None)
                 declared_thinking = getattr(quirks, "thinking", None)
-                if thinking is None and not enable_thinking:
-                    if declared_thinking is not None:
-                        # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
-                        enable_thinking = declared_thinking
-                    elif getattr(quirks, "force_thinking", False):
-                        enable_thinking = True
-                thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+                if thinking is None and declared_thinking is not None:
+                    # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                    thinking = declared_thinking
+                elif thinking is None and getattr(quirks, "force_thinking", False):
+                    thinking = True
+                thinking_bool, reasoning_effort = self._resolve_thinking(thinking)
                 create_kwargs["extra_body"] = {}
                 if thinking_bool is not None:
                     create_kwargs["extra_body"]["enable_thinking"] = thinking_bool
                 if reasoning_effort:
                     create_kwargs["reasoning_effort"] = reasoning_effort
                 self._prepare_extra_body(create_kwargs["extra_body"], max_tokens)
-                # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+                # 统一采样候选数（跨协议同名）：参数显式 > 快照声明 > 服务端默认
                 top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+                if top_k is None:
+                    top_k = getattr(quirks, "top_k", None)
                 if top_k is not None:
                     create_kwargs["extra_body"]["top_k"] = top_k
                 stream = await self.client.chat.completions.create(**create_kwargs)
@@ -516,7 +522,7 @@ class OpenAICompatibleLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         response_format: dict | None = None,
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -529,7 +535,6 @@ class OpenAICompatibleLLM(BaseLLM):
             temperature: 采样温度。
             top_p: 核采样概率上限。
             response_format: 响应格式约束（如 JSON mode 声明）；None 表示不约束。
-            enable_thinking: 旧布尔参数（thinking 的别名，见基类接口 R2）。
             thinking/stop/seed: 语义同基类接口。
 
         Returns:
@@ -556,21 +561,22 @@ class OpenAICompatibleLLM(BaseLLM):
             # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
             quirks = getattr(self, "quirks", None)
             declared_thinking = getattr(quirks, "thinking", None)
-            if thinking is None and not enable_thinking:
-                if declared_thinking is not None:
-                    # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
-                    enable_thinking = declared_thinking
-                elif getattr(quirks, "force_thinking", False):
-                    enable_thinking = True
-            thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+            if thinking is None and declared_thinking is not None:
+                # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                thinking = declared_thinking
+            elif thinking is None and getattr(quirks, "force_thinking", False):
+                thinking = True
+            thinking_bool, reasoning_effort = self._resolve_thinking(thinking)
             kwargs["extra_body"] = {}
             if thinking_bool is not None:
                 kwargs["extra_body"]["enable_thinking"] = thinking_bool
             if reasoning_effort:
                 kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
-            # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+            # 统一采样候选数（跨协议同名）：参数显式 > 快照声明 > 服务端默认
             top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is None:
+                top_k = getattr(quirks, "top_k", None)
             if top_k is not None:
                 kwargs["extra_body"]["top_k"] = top_k
 
@@ -618,7 +624,7 @@ class OpenAICompatibleLLM(BaseLLM):
         max_tokens: int = 2048,
         temperature: float = 0.7,
         top_p: float = 0.8,
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -630,7 +636,6 @@ class OpenAICompatibleLLM(BaseLLM):
             max_tokens: 最大生成 token 数。
             temperature: 采样温度。
             top_p: 核采样概率上限。
-            enable_thinking: 旧布尔参数（thinking 的别名，见基类接口 R2）。
             thinking/stop/seed: 语义同基类接口。
 
         Returns:
@@ -643,7 +648,6 @@ class OpenAICompatibleLLM(BaseLLM):
                 "LLM 流式请求开始（structured）",
                 model=self.model,
                 max_tokens=max_tokens,
-                enable_thinking=enable_thinking,
             )
 
             create_kwargs = {
@@ -663,21 +667,22 @@ class OpenAICompatibleLLM(BaseLLM):
             # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
             quirks = getattr(self, "quirks", None)
             declared_thinking = getattr(quirks, "thinking", None)
-            if thinking is None and not enable_thinking:
-                if declared_thinking is not None:
-                    # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
-                    enable_thinking = declared_thinking
-                elif getattr(quirks, "force_thinking", False):
-                    enable_thinking = True
-            thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+            if thinking is None and declared_thinking is not None:
+                # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                thinking = declared_thinking
+            elif thinking is None and getattr(quirks, "force_thinking", False):
+                thinking = True
+            thinking_bool, reasoning_effort = self._resolve_thinking(thinking)
             create_kwargs["extra_body"] = {}
             if thinking_bool is not None:
                 create_kwargs["extra_body"]["enable_thinking"] = thinking_bool
             if reasoning_effort:
                 create_kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(create_kwargs["extra_body"], max_tokens)
-            # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+            # 统一采样候选数（跨协议同名）：参数显式 > 快照声明 > 服务端默认
             top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is None:
+                top_k = getattr(quirks, "top_k", None)
             if top_k is not None:
                 create_kwargs["extra_body"]["top_k"] = top_k
 
@@ -726,7 +731,7 @@ class OpenAICompatibleLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         tool_choice: str = "auto",
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -740,7 +745,6 @@ class OpenAICompatibleLLM(BaseLLM):
             temperature: 采样温度。
             top_p: 核采样概率上限。
             tool_choice: 工具选择策略（auto/none/指定函数名），默认 auto。
-            enable_thinking: 旧布尔参数（thinking 的别名，见基类接口 R2）。
             thinking/stop/seed: 语义同基类接口。
 
         Returns:
@@ -768,21 +772,22 @@ class OpenAICompatibleLLM(BaseLLM):
             # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
             quirks = getattr(self, "quirks", None)
             declared_thinking = getattr(quirks, "thinking", None)
-            if thinking is None and not enable_thinking:
-                if declared_thinking is not None:
-                    # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
-                    enable_thinking = declared_thinking
-                elif getattr(quirks, "force_thinking", False):
-                    enable_thinking = True
-            thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+            if thinking is None and declared_thinking is not None:
+                # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                thinking = declared_thinking
+            elif thinking is None and getattr(quirks, "force_thinking", False):
+                thinking = True
+            thinking_bool, reasoning_effort = self._resolve_thinking(thinking)
             kwargs["extra_body"] = {}
             if thinking_bool is not None:
                 kwargs["extra_body"]["enable_thinking"] = thinking_bool
             if reasoning_effort:
                 kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
-            # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+            # 统一采样候选数（跨协议同名）：参数显式 > 快照声明 > 服务端默认
             top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is None:
+                top_k = getattr(quirks, "top_k", None)
             if top_k is not None:
                 kwargs["extra_body"]["top_k"] = top_k
 
@@ -844,7 +849,7 @@ class OpenAICompatibleLLM(BaseLLM):
         temperature: float = 0.7,
         top_p: float = 0.8,
         tool_choice: str = "auto",
-        enable_thinking: bool = False,
+        top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -878,21 +883,22 @@ class OpenAICompatibleLLM(BaseLLM):
             # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
             quirks = getattr(self, "quirks", None)
             declared_thinking = getattr(quirks, "thinking", None)
-            if thinking is None and not enable_thinking:
-                if declared_thinking is not None:
-                    # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
-                    enable_thinking = declared_thinking
-                elif getattr(quirks, "force_thinking", False):
-                    enable_thinking = True
-            thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
+            if thinking is None and declared_thinking is not None:
+                # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                thinking = declared_thinking
+            elif thinking is None and getattr(quirks, "force_thinking", False):
+                thinking = True
+            thinking_bool, reasoning_effort = self._resolve_thinking(thinking)
             kwargs["extra_body"] = {}
             if thinking_bool is not None:
                 kwargs["extra_body"]["enable_thinking"] = thinking_bool
             if reasoning_effort:
                 kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
-            # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+            # 统一采样候选数（跨协议同名）：参数显式 > 快照声明 > 服务端默认
             top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is None:
+                top_k = getattr(quirks, "top_k", None)
             if top_k is not None:
                 kwargs["extra_body"]["top_k"] = top_k
 

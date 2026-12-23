@@ -13,13 +13,13 @@ class _TextOnlyLLM(BaseLLM):
     """只实现纯文本两方法的协议桩（模拟无工具调用能力的后端现状）。"""
 
     async def generate_text(self, prompt, max_tokens=2048, temperature=0.7,
-                            top_p=0.8, response_format=None, enable_thinking=False,
+                            top_p=0.8, response_format=None, top_k=None,
                             thinking=None, stop=None, seed=None) -> str:
         return "纯文本回答"
 
     async def generate_text_stream(self, prompt, max_tokens=2048, temperature=0.7,
-                                   top_p=0.8, enable_thinking=False,
-                                   thinking=None, stop=None, seed=None) -> AsyncGenerator[str, None]:
+                                   top_p=0.8, top_k=None, thinking=None,
+                                   stop=None, seed=None) -> AsyncGenerator[str, None]:
         yield "纯文本"
         yield "流式回答"
 

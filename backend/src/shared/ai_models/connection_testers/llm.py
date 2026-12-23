@@ -127,7 +127,7 @@ async def probe_with_ladder(client: BaseLLM, quirks: LLMQuirks) -> str:
         if quirks.force_thinking:
             return await client.generate_text(
                 prompt="Hello", max_tokens=_PROBE_THINKING_MAX_TOKENS, temperature=0.1,
-                enable_thinking=True,
+                thinking=True,
             )
         return await client.generate_text(
             prompt="Hello", max_tokens=_PROBE_MAX_TOKENS, temperature=0.1

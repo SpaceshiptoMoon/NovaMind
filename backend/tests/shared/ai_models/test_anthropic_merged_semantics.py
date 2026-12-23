@@ -50,25 +50,25 @@ class TestU1ThinkingTierBudgetMatrix:
 
     def test_high_tier_2048_maps_to_budget_1536(self):
         """正例：high 档 3/4 预算——2048×0.75=1536（档位映射在合并体生效）。"""
-        assert self.llm._resolve_thinking_value("high", False, 2048) == {
+        assert self.llm._resolve_thinking_value("high", 2048) == {
             "type": "enabled",
             "budget_tokens": 1536,
         }
 
     def test_low_tier_512_clamped_to_none(self):
         """反例：low 档 + max_tokens=512——钳制覆盖档位路径，省略 thinking。"""
-        assert self.llm._resolve_thinking_value("low", False, 512) is None
+        assert self.llm._resolve_thinking_value("low", 512) is None
 
     def test_bool_true_1025_budget_floor_1024(self):
         """边界正例：True 布尔 + 1025——int(1025×0.5)=512 抬到下限 1024。"""
-        assert self.llm._resolve_thinking_value(True, False, 1025) == {
+        assert self.llm._resolve_thinking_value(True, 1025) == {
             "type": "enabled",
             "budget_tokens": 1024,
         }
 
     def test_medium_tier_boundary_1024_omitted(self):
         """边界反例：medium 档 + max_tokens=1024 恰在钳制线上——None。"""
-        assert self.llm._resolve_thinking_value("medium", False, 1024) is None
+        assert self.llm._resolve_thinking_value("medium", 1024) is None
 
     def test_unknown_tier_debug_fallback_to_medium_budget(self, monkeypatch):
         """未知档位：debug 告知降级中档，预算按 0.5 映射（4096→2048）。"""
@@ -89,7 +89,7 @@ class TestU1ThinkingTierBudgetMatrix:
 
         monkeypatch.setattr(anthropic_llm_module, "logger", _RecordingLogger())
 
-        assert self.llm._resolve_thinking_value("ultra", False, 4096) == {
+        assert self.llm._resolve_thinking_value("ultra", 4096) == {
             "type": "enabled",
             "budget_tokens": 2048,
         }
@@ -116,7 +116,7 @@ class TestU1ThinkingTierBudgetMatrix:
 
         monkeypatch.setattr(anthropic_llm_module, "logger", _RecordingLogger())
 
-        assert self.llm._resolve_thinking_value("high", False, 4096) == {
+        assert self.llm._resolve_thinking_value("high", 4096) == {
             "type": "enabled",
             "budget_tokens": 3072,
         }
@@ -154,15 +154,15 @@ class TestU2GenerateTextStitching:
         assert "seed" not in kwargs
 
     @pytest.mark.asyncio
-    async def test_stop_priority_over_stop_sequences(self):
-        """stop 与 stop_sequences 同时传入时 stop 优先；stop=None 时回落原生参数。"""
+    async def test_stop_wired_to_native_stop_sequences(self):
+        """统一参数 stop → 请求原生 stop_sequences。"""
         llm = _make_llm()
         llm.client.messages.create = AsyncMock(return_value=self._stub_text_response())
 
-        await llm.generate_text("hi", stop=["n1"], stop_sequences=["s1"])
+        await llm.generate_text("hi", stop=["n1"])
         assert llm.client.messages.create.call_args.kwargs["stop_sequences"] == ["n1"]
 
-        await llm.generate_text("hi", stop=None, stop_sequences=["s1", "s2"])
+        await llm.generate_text("hi", stop=["s1", "s2"])
         assert llm.client.messages.create.call_args.kwargs["stop_sequences"] == ["s1", "s2"]
 
     @pytest.mark.asyncio
