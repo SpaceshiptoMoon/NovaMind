@@ -41,6 +41,14 @@ jobs:
         working-directory: backend
         run: uv run ruff check .
 
+      - name: Prepare runtime config (example -> default.yaml)
+        working-directory: backend
+        # 与部署脚本同款：CI 无 gitignored 的 default.yaml，用 example 复制出
+        # 同结构配置，${VAR} 占位符经进程环境解析（conftest 模块级引导注入强
+        # 随机密钥）。缺此步则 config 空壳：启动门拒绝 create_app、依赖真实
+        # DB URL 的测试 quote_plus(None) 级联误炸
+        run: cp src/setting/yaml_config/yaml/default.example src/setting/yaml_config/yaml/default.yaml
+
       - name: Run backend unit tests
         working-directory: backend
         # FAILED 行转 ::error annotation：无需日志权限即可从 check annotations
@@ -53,20 +61,21 @@ jobs:
           grep -E "^FAILED" pytest_unit.log | while read -r line; do
             echo "::error ::$line"
           done
-          if [ $code -ne 0 ] && ! grep -qE "^FAILED" pytest_unit.log; then
-            echo "::error ::unit 非测试失败退出（无 FAILED 行），详见 job summary 与日志尾部"
+          if [ $code -ne 0 ]; then
+            echo "::error ::unit 退出码 $code（FAILED 逐条注解 + 完整日志尾部见 job summary 与 artifact）"
             # 行号前缀防 GitHub 同文注解去重抹掉 traceback；同步写入 step
             # summary——check-run output.summary 经公开 API 可读（无日志权限时
-            # 唯一可靠的 traceback 通道）
+            # 唯一可靠的 traceback 通道）。无条件写：注解 10 条/步上限会截断
+            # 失败清单，summary 不受限
             {
-              echo "## unit 非测试失败退出（exit=$code）"
+              echo "## unit 测试失败（exit=$code）"
               echo '<details><summary>pytest_unit.log 尾部 80 行</summary>'
               echo -e '```'
               tail -80 pytest_unit.log | nl -ba
               echo -e '```'
               echo '</details>'
             } >> "$GITHUB_STEP_SUMMARY"
-            tail -60 pytest_unit.log | nl -ba | while IFS= read -r line; do
+            tail -20 pytest_unit.log | nl -ba | while IFS= read -r line; do
               echo "::error ::$line"
             done
           fi

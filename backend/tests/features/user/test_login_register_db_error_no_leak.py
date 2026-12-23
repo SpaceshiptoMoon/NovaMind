@@ -29,6 +29,23 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
+
+@pytest.fixture(autouse=True)
+def _no_login_throttle(monkeypatch):
+    """登录节流桩：本文件聚焦 401/400/500 响应语义，不含节流行为。
+
+    节流计数走真 Redis（get_raw_redis），键带 TTL 跨 pytest 运行残留——本机
+    有 Redis 栈时，先前用例/运行累积的失败计数会把「凭证错误 401」毒化成
+    节流拒绝（CI 无 Redis 走 fail-open 恒绿，本地全量跑才随机炸）。桩成
+    Redis 不可达即节流 fail-open，与 CI 环境同语义；节流行为由其专项测试覆盖。
+    """
+    from novamind.core.auth import login_throttle
+
+    async def _no_redis():
+        return None
+
+    monkeypatch.setattr(login_throttle, "get_raw_redis", _no_redis)
+
 # 模拟泄露载荷：真实 SQLAlchemyError str() 会携带 [SQL: ...] 与绑定参数
 _LEAK_STATEMENT = (
     "SELECT users.id, users.username, users.password_hash, users.role_id "
