@@ -77,7 +77,7 @@ async function copyKey(key: string) {
 
 <template>
   <el-collapse v-if="supported" class="extra-config-reference">
-    <el-collapse-item :title="`支持的参数（${fields.length} 项）`" name="reference">
+    <el-collapse-item :title="`参数说明（${fields.length} 项 · 点键名可复制）`" name="reference">
       <template v-for="group in groups" :key="group.key">
         <div class="ref-group-title">{{ group.label }}</div>
         <div v-for="f in group.fields" :key="f.key" class="ref-row">

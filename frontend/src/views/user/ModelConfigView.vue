@@ -77,7 +77,7 @@
             <span v-if="editingModel && !supportsExtraConfig(editingModel.model_type)" class="form-tip">
               该类型不支持扩展配置
             </span>
-            <span class="form-tip">可选项；合法键见下方「支持的参数」</span>
+            <span class="form-tip">选填；不填则全部使用服务端默认值</span>
           </div>
           <ExtraConfigReference
             v-if="editingModel"
