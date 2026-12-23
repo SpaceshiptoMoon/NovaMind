@@ -131,11 +131,13 @@ def test_windowed_extraction_forwards_per_window(monkeypatch):
     assert page_numbers == [0, 1, 2]
 
 
-def test_windowed_parse_full_keeps_book_wide_position_tags(monkeypatch):
+def test_windowed_parse_full_keeps_book_wide_position_tags(monkeypatch, deepdoc_vision_models):
     """完整 full 流水线在分窗下：position_tag 页码全书 1-based、reading_order 完整。
 
     锁死「分窗不得把页号缩成窗内局部页号」——引用溯源链路按页码定位原文，
-    窗内页号漂移会让引用指错页。"""
+    窗内页号漂移会让引用指错页。
+    （deepdoc_vision_models 守卫：本用例 mock 模型路径但走真实 full 流水线，
+    模型缓存在位才代表金样语义，缺失环境 SKIP 而非混入降级行为。）"""
     parser = RAGFlowPdfParser()
 
     class FakeLayout(LayoutRecognizer4YOLOv10):
