@@ -120,6 +120,15 @@ def _make_app(
     global _ORIGINAL_HIDDEN_STRICT
     _ORIGINAL_HIDDEN_STRICT = document_routes.get_hidden_doc_ids_strict
     document_routes.get_hidden_doc_ids_strict = _AsyncMock(return_value=[])
+    # 权限合并后路由链带 db 依赖（hidden 清单直查）——hidden 桩已 mock 不消费
+    # db，但依赖解析仍走真实 get_db → 配置 DB URL；无配置环境（CI）下
+    # quote_plus(None) TypeError，须像 parsed_text 测试一样覆盖掉
+    from novamind.core.database.database import get_db
+
+    async def _fake_db():
+        yield None
+
+    app.dependency_overrides[get_db] = _fake_db
     return app, {
         "review": review_service,
         "lifecycle": lifecycle_service,

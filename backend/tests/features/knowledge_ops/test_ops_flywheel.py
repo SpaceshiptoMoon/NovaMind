@@ -150,6 +150,14 @@ def _trend_app(repo_rows=None, stats_rows=None):
     app.include_router(ops_router, prefix="/api/v1/kb-ops")
     app.dependency_overrides[get_current_user] = lambda: {"id": 1}
     app.dependency_overrides[validate_space_member] = lambda: SimpleNamespace(role=2)
+    # 路由链带 db 依赖（隐藏链/权限合并后）——不覆盖则解析真实配置的 DB URL，
+    # 无配置环境（CI）下 quote_plus(None) TypeError；repo 均已 mock，db 不消费
+    from novamind.core.database.database import get_db
+
+    async def _fake_db():
+        yield None
+
+    app.dependency_overrides[get_db] = _fake_db
     return app
 
 

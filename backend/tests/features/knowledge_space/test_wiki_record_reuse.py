@@ -162,6 +162,9 @@ async def test_lock_busy_defer_writes_nothing_to_db(db, monkeypatch):
             enqueue_job=AsyncMock(return_value=AsyncMock(job_id="job-defer")),
         )),
     )
+    # defer 路径同样经 get_db_session 开会话——不 patch 则解析真实配置的
+    # DB URL，在无配置环境（CI）下 quote_plus(None) 直接 TypeError
+    _patch_db_session(monkeypatch, db)
     # _mark_defer_wait 内部 get_redis_client 失败会被吞（best-effort），无需 mock
     result = await wiki_tasks.process_wiki_ingest_task(ctx={}, kb_id=11, space_id=6, document_id=705)
     assert result == {"deferred": True, "defer_seconds": 60}
