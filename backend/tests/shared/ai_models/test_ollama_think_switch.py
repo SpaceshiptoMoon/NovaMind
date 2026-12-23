@@ -138,3 +138,23 @@ async def test_no_declaration_omits_think_field():
     await llm.generate_text(prompt="hi")
     payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
     assert "think" not in payload
+
+
+@pytest.mark.asyncio
+async def test_generate_text_payload_think_false_from_supports_thinking():
+    """快照语义：extra_config.supports_thinking=False（未声明 think）→ payload 显式 think:false。
+
+    用户快照声明「模型不支持思考」必须传导到调用行为——仅省略 think 字段时
+    服务端默认开思考，声明与行为相悖（qwen3.5:0.8b 空正文实测）。
+    """
+    llm = _make_llm(quirks_think=None)
+    llm.quirks = resolve_quirks(None, "", {"supports_thinking": False})
+    llm._get_http_client = AsyncMock(return_value=MagicMock(
+        post=AsyncMock(return_value=_mock_ok(
+            {"message": {"content": "你好"}, "eval_count": 2},
+        ))
+    ))
+
+    await llm.generate_text(prompt="hi")
+    payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
+    assert payload["think"] is False

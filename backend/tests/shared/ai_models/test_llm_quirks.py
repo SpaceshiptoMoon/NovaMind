@@ -164,3 +164,35 @@ def test_max_tokens_kwarg_follows_quirks():
     official = OpenAICompatibleLLM.__new__(OpenAICompatibleLLM)
     official.quirks = LLMQuirks(use_max_completion_tokens=True)
     assert official._max_tokens_kwarg(512) == {"max_completion_tokens": 512}
+
+
+# ========== 快照语义收敛：supports_thinking=False → think=False ==========
+
+
+def test_supports_thinking_false_infers_think_false():
+    """快照语义：声明不支持思考且未显式声明 think → 收敛为 think=False。
+
+    实测依据：qwen3.5:0.8b @ ollama 0.40.22 思考失控吃满输出预算、正文为空；
+    仅省略 think 字段时服务端默认开思考，快照声明与调用行为相悖。
+    """
+    quirks = resolve_quirks("http://localhost:11434", "qwen3.5:0.8b", {"supports_thinking": False})
+    assert quirks.think is False
+    assert quirks.supports_thinking is False
+
+
+def test_explicit_think_overrides_supports_thinking_inference():
+    """显式 think 声明优先：supports_thinking=False + think=True → 不被推断覆盖。"""
+    quirks = resolve_quirks(None, "", {"supports_thinking": False, "think": True})
+    assert quirks.think is True
+
+
+def test_supports_thinking_true_does_not_infer_think():
+    """声明支持思考（True）不做推断：think 保持 None（跟随服务端默认本就开）。"""
+    quirks = resolve_quirks(None, "", {"supports_thinking": True})
+    assert quirks.think is None
+
+
+def test_no_declarations_think_stays_none():
+    """全默认：未声明任何键 → think=None（既有非思考模型行为不变）。"""
+    quirks = resolve_quirks(None, "", None)
+    assert quirks.think is None

@@ -26,7 +26,8 @@ class LLMQuirks:
         supports_tools: 用户显式声明的工具调用能力（True/False），None=未声明。
             声明后覆盖客户端类默认能力（base_model.resolve_capabilities）。
         supports_thinking: 用户显式声明的思考模式能力（True/False），None=未声明。
-            语义同 supports_tools。
+            语义同 supports_tools。声明 False 时 Ollama 调用收敛为 think=False
+            （快照语义：模型不支持思考，调用不得开启；显式 think 声明优先）。
         use_max_completion_tokens: 输出上限参数名用 OpenAI 新参数
             max_completion_tokens（True）还是通用的 max_tokens（False，默认）。
             OpenAI 官方 reasoning 系新模型已弃用 max_tokens（请求会被 400 拒绝），
@@ -193,6 +194,15 @@ def resolve_quirks(
 
     if not quirks_kwargs:
         return LLMQuirks()
+
+    # 快照语义收敛（2026-12-23）：用户声明「不支持思考」（supports_thinking=False）
+    # 而未显式声明 think 时，收敛为 think=False——Ollama 服务端对思考型模型
+    # 默认开思考，仅省略 think 字段会让快照声明与实际调用行为相悖（实测
+    # qwen3.5:0.8b 思考失控吃满输出预算、正文为空）。显式 think 声明优先，
+    # 声明支持思考（True）不做推断（服务端默认本就开）。
+    if quirks_kwargs.get("think") is None and quirks_kwargs.get("supports_thinking") is False:
+        quirks_kwargs["think"] = False
+
     return LLMQuirks(**quirks_kwargs)
 
 
