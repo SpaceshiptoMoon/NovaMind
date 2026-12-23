@@ -672,6 +672,11 @@ class ModelConfigService:
                 snapshot_extra_body=(c.extra_config or {}).get("extra_body"),
                 # OpenAI SDK 构造参数快照透传（仅 openai 兼容家族消费）
                 client_options=(c.extra_config or {}).get("client"),
+                gen_defaults={
+                    k: v
+                    for k, v in (c.extra_config or {}).items()
+                    if k in ("temperature", "max_tokens", "top_p", "stop", "seed")
+                },
             ),
         )
 
@@ -760,6 +765,11 @@ class ModelConfigService:
                     model_options=(c.extra_config or {}).get("extra_body"),
                     snapshot_extra_body=(c.extra_config or {}).get("extra_body"),
                     client_options=(c.extra_config or {}).get("client"),
+                    gen_defaults={
+                        k: v
+                        for k, v in (c.extra_config or {}).items()
+                        if k in ("temperature", "max_tokens", "top_p", "stop", "seed")
+                    },
                 ),
             )
         except ModelConfigNotFoundError:
@@ -782,6 +792,11 @@ class ModelConfigService:
                     model_options=(c.extra_config or {}).get("extra_body"),
                     snapshot_extra_body=(c.extra_config or {}).get("extra_body"),
                     client_options=(c.extra_config or {}).get("client"),
+                    gen_defaults={
+                        k: v
+                        for k, v in (c.extra_config or {}).items()
+                        if k in ("temperature", "max_tokens", "top_p", "stop", "seed")
+                    },
                 ),
             )
 

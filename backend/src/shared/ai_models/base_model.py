@@ -215,6 +215,12 @@ class BaseLLM(ABC):
     # 支持的子类覆写——新能力上线前保持保守声明，避免运行时炸 NotImplementedError。
     capabilities: LLMCapabilities = LLMCapabilities(tools=False, thinking=False)
 
+    # 生成参数快照默认键（跨协议统一命名，与调用签名同名）
+    # top_k/thinking 由 quirks 层负责（extra_config 同键直达），此处不含
+    GEN_DEFAULT_KEYS = ("temperature", "max_tokens", "top_p", "stop", "seed")
+    # 生成参数快照默认层：类级空兜底（__new__ 式测试桩/未转发构造链安全）
+    _gen_defaults: dict[str, Any] = {}
+
     def __init__(
         self,
         api_key: str,
@@ -223,9 +229,16 @@ class BaseLLM(ABC):
         timeout: int = 60,
         max_retries: int = 3,
         max_concurrent: int = 10,
+        gen_defaults: dict[str, Any] | None = None,
         **kwargs,
     ):
-        """初始化公共客户端字段与并发上限（Semaphore 延迟到事件循环内创建）。"""
+        """初始化公共客户端字段与并发上限（Semaphore 延迟到事件循环内创建）。
+
+        Args:
+            gen_defaults: 生成参数快照默认层（extra_config 声明，跨协议统一键：
+                temperature/max_tokens/top_p/top_k/stop/seed）。调用显式参数 >
+                快照默认 > 类默认；仅键名与调用签名一致。
+        """
         self.api_key = api_key
         self.base_url = base_url
         self.model = model_name
@@ -235,6 +248,23 @@ class BaseLLM(ABC):
         self._max_concurrent = _sanitize_max_concurrent(max_concurrent)
         # 影响输出分布的构造级配置（子类按需追加，如归一化开关），进结果缓存签名
         self._cache_sig_extra: dict[str, Any] = {}
+        self._gen_defaults = (
+            {k: v for k, v in gen_defaults.items() if k in self.GEN_DEFAULT_KEYS}
+            if isinstance(gen_defaults, dict)
+            else {}
+        )
+
+    def _g(self, key: str, call_value: Any) -> Any:
+        """生成参数解析：调用显式（非 None）> 快照默认 > None（由类默认兜底）。
+
+        方法签名统一用 None 作「未指定」哨兵——因此签名的字面默认值（如
+        temperature=0.7）迁移为 None，由本方法回落到类默认，保证快照默认
+        层在「调用方省略参数」时生效。
+        """
+        if call_value is not None:
+            return call_value
+        snapshot = getattr(self, "_gen_defaults", None) or {}
+        return snapshot.get(key)
 
     def cache_signature(self) -> str:
         """结果缓存键用的配置指纹（提供商/模型/子类追加的输出配置）。

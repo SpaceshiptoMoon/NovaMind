@@ -67,6 +67,7 @@ class OpenAICompatibleLLM(BaseLLM):
         quirks: LLMQuirks | None = None,
         snapshot_extra_body: dict | None = None,
         client_options: dict | None = None,
+        gen_defaults: dict | None = None,
         **kwargs,
     ):
         """
@@ -96,6 +97,7 @@ class OpenAICompatibleLLM(BaseLLM):
             timeout=timeout,
             max_retries=max_retries,
             max_concurrent=max_concurrent,
+            gen_defaults=gen_defaults,
         )
         self.default_system_prompt = default_system_prompt
         self._prompt_cache_key = prompt_cache_key
@@ -250,9 +252,9 @@ class OpenAICompatibleLLM(BaseLLM):
     async def generate_text(
         self,
         prompt: str | list,
-        max_tokens: int = 16384,
-        temperature: float = 0.7,
-        top_p: float = 0.8,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
         response_format: dict | None = None,
         top_k: int | None = None,
         thinking: bool | str | None = None,
@@ -266,6 +268,17 @@ class OpenAICompatibleLLM(BaseLLM):
         改走流式聚合（LiteLLM should_fake_stream 先例）：返回契约不变，调用方无感。
         thinking/stop/seed/top_k: 语义同基类接口（规则 R2/R3）。
         """
+        temperature = self._g("temperature", temperature)
+        if temperature is None:
+            temperature = 0.7
+        top_p = self._g("top_p", top_p)
+        if top_p is None:
+            top_p = 0.8
+        max_tokens = self._g("max_tokens", max_tokens)
+        if max_tokens is None:
+            max_tokens = 16384
+        stop = self._g("stop", stop)
+        seed = self._g("seed", seed)
         if self.quirks.stream_only:
             chunks: list[str] = []
             async for chunk in self.generate_text_stream(
@@ -317,6 +330,17 @@ class OpenAICompatibleLLM(BaseLLM):
         """非流式文本生成主体（tenacity 重试挂在此层，fake-stream 路径不经过）。"""
         async with self._get_semaphore():
             messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            max_tokens = self._g("max_tokens", max_tokens)
+            if max_tokens is None:
+                max_tokens = 2048
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
             prompt_len = len(str(prompt)[:500])
 
             kwargs = {
@@ -425,8 +449,8 @@ class OpenAICompatibleLLM(BaseLLM):
     async def generate_text_stream(
         self,
         prompt: str | list,
-        max_tokens: int = 2048,
-        temperature: float = 0.7,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
         top_p: float | None = 0.8,
         top_k: int | None = None,
         thinking: bool | str | None = None,
@@ -440,6 +464,17 @@ class OpenAICompatibleLLM(BaseLLM):
         """
         async with self._get_semaphore():
             messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            max_tokens = self._g("max_tokens", max_tokens)
+            if max_tokens is None:
+                max_tokens = 2048
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
             prompt_len = len(str(prompt)[:500])
 
             logger.info(
@@ -518,9 +553,9 @@ class OpenAICompatibleLLM(BaseLLM):
     async def generate_text_structured(
         self,
         prompt: str | list,
-        max_tokens: int = 2048,
-        temperature: float = 0.7,
-        top_p: float = 0.8,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
         response_format: dict | None = None,
         top_k: int | None = None,
         thinking: bool | str | None = None,
@@ -542,6 +577,17 @@ class OpenAICompatibleLLM(BaseLLM):
         """
         async with self._get_semaphore():
             messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            max_tokens = self._g("max_tokens", max_tokens)
+            if max_tokens is None:
+                max_tokens = 2048
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
 
             kwargs = {
                 "model": self.model,
@@ -621,9 +667,9 @@ class OpenAICompatibleLLM(BaseLLM):
     async def generate_text_stream_structured(
         self,
         prompt: str | list,
-        max_tokens: int = 2048,
-        temperature: float = 0.7,
-        top_p: float = 0.8,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
         top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
@@ -643,6 +689,17 @@ class OpenAICompatibleLLM(BaseLLM):
         """
         async with self._get_semaphore():
             messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            max_tokens = self._g("max_tokens", max_tokens)
+            if max_tokens is None:
+                max_tokens = 2048
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
 
             logger.info(
                 "LLM 流式请求开始（structured）",
@@ -728,8 +785,8 @@ class OpenAICompatibleLLM(BaseLLM):
         prompt: str | list,
         tools: list[dict] | None = None,
         max_tokens: int = 4096,
-        temperature: float = 0.7,
-        top_p: float = 0.8,
+        temperature: float | None = None,
+        top_p: float | None = None,
         tool_choice: str = "auto",
         top_k: int | None = None,
         thinking: bool | str | None = None,
@@ -752,6 +809,17 @@ class OpenAICompatibleLLM(BaseLLM):
         """
         async with self._get_semaphore():
             messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            max_tokens = self._g("max_tokens", max_tokens)
+            if max_tokens is None:
+                max_tokens = 2048
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
 
             kwargs = {
                 "model": self.model,
@@ -846,8 +914,8 @@ class OpenAICompatibleLLM(BaseLLM):
         prompt: str | list,
         tools: list[dict] | None = None,
         max_tokens: int = 4096,
-        temperature: float = 0.7,
-        top_p: float = 0.8,
+        temperature: float | None = None,
+        top_p: float | None = None,
         tool_choice: str = "auto",
         top_k: int | None = None,
         thinking: bool | str | None = None,
@@ -862,6 +930,17 @@ class OpenAICompatibleLLM(BaseLLM):
         """
         async with self._get_semaphore():
             messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            max_tokens = self._g("max_tokens", max_tokens)
+            if max_tokens is None:
+                max_tokens = 2048
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
             kwargs: dict[str, Any] = {
                 "model": self.model,
                 "messages": messages,

@@ -89,6 +89,11 @@ async def probe_llm_connection(
         model_options=(extra_config or {}).get("options"),
         snapshot_extra_body=(extra_config or {}).get("extra_body"),
         client_options=(extra_config or {}).get("client"),
+        gen_defaults={
+            k: v
+            for k, v in (extra_config or {}).items()
+            if k in ("temperature", "max_tokens", "top_p", "stop", "seed")
+        },
     )
     content = await probe_with_ladder(client, quirks)
     # 空 content 视为失败：thinking 强制模型可能把 max_tokens 全部耗在思考上

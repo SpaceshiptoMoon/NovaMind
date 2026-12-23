@@ -46,6 +46,7 @@ class AnthropicLLM(BaseLLM):
         default_max_tokens: int = 4096,
         quirks: LLMQuirks | None = None,
         snapshot_extra_body: dict | None = None,
+        gen_defaults: dict | None = None,
         **kwargs,
     ):
         """
@@ -69,6 +70,7 @@ class AnthropicLLM(BaseLLM):
             timeout=timeout,
             max_retries=max_retries,
             max_concurrent=max_concurrent,
+            gen_defaults=gen_defaults,
         )
         self.default_max_tokens = default_max_tokens
         self.quirks = quirks or LLMQuirks()
@@ -370,9 +372,9 @@ class AnthropicLLM(BaseLLM):
     async def generate_text(
         self,
         prompt: str | list,
-        max_tokens: int = 2048,
-        temperature: float = 0.7,
-        top_p: float = 0.8,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
         response_format: dict[str, Any] | None = None,
         top_k: int | None = None,
         thinking: bool | str | None = None,
@@ -401,6 +403,14 @@ class AnthropicLLM(BaseLLM):
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
 
             kwargs = {
                 "model": self.model,
@@ -461,9 +471,9 @@ class AnthropicLLM(BaseLLM):
     async def generate_text_stream(
         self,
         prompt: str | list,
-        max_tokens: int = 2048,
-        temperature: float = 0.7,
-        top_p: float = 0.8,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
         top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
@@ -474,6 +484,14 @@ class AnthropicLLM(BaseLLM):
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
 
             kwargs = {
                 "model": self.model,
@@ -510,7 +528,7 @@ class AnthropicLLM(BaseLLM):
         tools: list[dict] | None = None,
         max_tokens: int = 4096,
         temperature: float = 0.7,
-        top_p: float = 0.8,
+        top_p: float | None = None,
         tool_choice: str = "auto",
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
@@ -536,6 +554,14 @@ class AnthropicLLM(BaseLLM):
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
             converted_tools = self._convert_tools(tools) if tools else None
             system_kwarg, converted_tools, converted_messages = self._apply_cache_breakpoints(
                 system_prompt, converted_tools, self._convert_messages(messages)
@@ -715,7 +741,7 @@ class AnthropicLLM(BaseLLM):
         tools: list[dict] | None = None,
         max_tokens: int = 4096,
         temperature: float = 0.7,
-        top_p: float = 0.8,
+        top_p: float | None = None,
         tool_choice: str = "auto",
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
@@ -730,6 +756,14 @@ class AnthropicLLM(BaseLLM):
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
             converted_tools = self._convert_tools(tools) if tools else None
             system_kwarg, converted_tools, converted_messages = self._apply_cache_breakpoints(
                 system_prompt, converted_tools, self._convert_messages(messages)
@@ -769,9 +803,9 @@ class AnthropicLLM(BaseLLM):
     async def generate_text_structured(
         self,
         prompt: str | list,
-        max_tokens: int = 2048,
-        temperature: float = 0.7,
-        top_p: float = 0.8,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
         response_format: dict[str, Any] | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
@@ -783,6 +817,14 @@ class AnthropicLLM(BaseLLM):
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
             # 统一思考开关（跨协议同名）：显式声明开 → thinking enabled +
             # 预算（anthropic 思考本身默认关，省略字段即不开）
             _q_think = getattr(getattr(self, "quirks", None), "thinking", None)
@@ -835,9 +877,9 @@ class AnthropicLLM(BaseLLM):
     async def generate_text_stream_structured(
         self,
         prompt: str | list,
-        max_tokens: int = 2048,
-        temperature: float = 0.7,
-        top_p: float = 0.8,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
         seed: int | None = None,
@@ -848,6 +890,14 @@ class AnthropicLLM(BaseLLM):
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
             # 统一思考开关（跨协议同名）：显式声明开 → thinking enabled +
             # 预算（anthropic 思考本身默认关，省略字段即不开）
             _q_think = getattr(getattr(self, "quirks", None), "thinking", None)

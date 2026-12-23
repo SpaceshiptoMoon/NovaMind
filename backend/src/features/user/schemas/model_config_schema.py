@@ -45,6 +45,16 @@ _EXTRA_CONFIG_RANGES: dict[str, tuple[int, int]] = {
     "max_concurrent": (1, 100),
 }
 
+# 生成参数快照默认（跨协议统一键，2026-12-23）：调用显式参数 > 快照默认 > 类默认。
+# 浮点键合法区间外显式报错（与数值键同哲学）；stop 为 list[str] 或 str。
+_GEN_FLOAT_RANGES: dict[str, tuple[float, float]] = {
+    "temperature": (0.0, 2.0),
+    "top_p": (0.0, 1.0),
+}
+_GEN_INT_RANGES: dict[str, tuple[int, int]] = {
+    "max_tokens": (1, 65536),
+    "seed": (-2**31, 2**31 - 1),
+}
 # 快照透传键（2026-12-23）：值必须是 JSON 对象（dict）。
 # 运行时整包并入调用（options → ollama options；extra_body/default_headers/
 # default_query → openai 兼容家族请求/SDK 构造）；写错形态（字符串/数字/数组）
@@ -147,6 +157,24 @@ class _CredentialGuards(BaseModel):
                     f"扩展配置 {key} 须为 JSON 对象（如 {{\"top_k\": 20}}），"
                     f"收到 {v[key]!r}"
                 )
+        for key, (lo, hi) in _GEN_FLOAT_RANGES.items():
+            if key in v:
+                fv = v[key]
+                if isinstance(fv, bool) or not isinstance(fv, (int, float)) or not (lo <= fv <= hi):
+                    raise ValueError(
+                        f"扩展配置 {key} 须为 [{lo}, {hi}] 内数字，收到 {fv!r}"
+                    )
+        for key, (lo, hi) in _GEN_INT_RANGES.items():
+            if key in v:
+                iv = v[key]
+                if isinstance(iv, bool) or not isinstance(iv, int) or not (lo <= iv <= hi):
+                    raise ValueError(
+                        f"扩展配置 {key} 须为 [{lo}, {hi}] 内整数，收到 {iv!r}"
+                    )
+        if "stop" in v and not isinstance(v["stop"], (str, list)):
+            raise ValueError(
+                f"扩展配置 stop 须为字符串或字符串数组，收到 {v['stop']!r}"
+            )
         return v
 
 

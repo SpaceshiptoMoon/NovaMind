@@ -324,3 +324,108 @@ def test_supports_thinking_false_converges_to_unified_thinking():
 
     quirks = resolve_quirks(None, "", {"supports_thinking": False})
     assert quirks.thinking is False  # ollama 旧键 think 已随统一键退役
+
+
+# ========== 生成参数快照默认层：调用显式 > 快照默认 > 类默认 ==========
+
+
+@pytest.mark.asyncio
+async def test_gen_defaults_apply_when_param_omitted():
+    """调用省略参数 → 快照默认生效（openai 线 temperature/max_tokens）。"""
+    with patch("novamind.shared.ai_models.llm.openai_compatible.AsyncOpenAI"):
+        from novamind.shared.ai_models.llm import create_llm_client
+
+        client = create_llm_client(
+            protocol="openai", base_url="http://test", model_name="m",
+            gen_defaults={"temperature": 0.3, "max_tokens": 512},
+        )
+    captured = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _openai_ok()
+
+    client.client.chat.completions.create = AsyncMock(side_effect=fake_create)
+
+    await client.generate_text("hi")  # 全部省略
+    assert captured["temperature"] == 0.3
+    assert captured["max_tokens"] == 512
+
+
+@pytest.mark.asyncio
+async def test_gen_defaults_param_explicit_wins():
+    """调用显式参数优先于快照默认（openai 线）。"""
+    with patch("novamind.shared.ai_models.llm.openai_compatible.AsyncOpenAI"):
+        from novamind.shared.ai_models.llm import create_llm_client
+
+        client = create_llm_client(
+            protocol="openai", base_url="http://test", model_name="m",
+            gen_defaults={"temperature": 0.3},
+        )
+    captured = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _openai_ok()
+
+    client.client.chat.completions.create = AsyncMock(side_effect=fake_create)
+
+    await client.generate_text("hi", temperature=0.9)
+    assert captured["temperature"] == 0.9
+
+
+@pytest.mark.asyncio
+async def test_gen_defaults_ollama_temperature():
+    """ollama 线：省略 → 快照默认进 options；无快照 → 类默认 0.7。"""
+    with patch("novamind.shared.ai_models.llm.openai_compatible.AsyncOpenAI"):
+        pass
+    from novamind.shared.ai_models.llm import create_llm_client
+
+    client = create_llm_client(
+        protocol="ollama", base_url="http://localhost:11434", model_name="m",
+        gen_defaults={"temperature": 0.3},
+    )
+    llm = _make_ollama(None)
+    llm._gen_defaults = client._gen_defaults
+    llm._get_http_client = AsyncMock(return_value=MagicMock(
+        post=AsyncMock(return_value=_ollama_ok(
+            {"message": {"content": "你好"}, "eval_count": 2},
+        ))
+    ))
+
+    await llm.generate_text(prompt="hi")
+    payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
+    assert payload["options"]["temperature"] == 0.3
+
+
+def _anthropic_ok(content: str = "ok") -> MagicMock:
+    resp = MagicMock()
+    resp.content = [MagicMock(type="text", text=content)]
+    resp.stop_reason = "end_turn"
+    resp.usage = MagicMock(input_tokens=10, output_tokens=5)
+    return resp
+
+
+@pytest.mark.asyncio
+async def test_gen_defaults_anthropic_temperature():
+    """anthropic 线：省略 → 快照默认进 kwargs temperature。"""
+    from novamind.shared.ai_models.llm.anthropic_llm import AnthropicLLM
+
+    llm = AnthropicLLM.__new__(AnthropicLLM)
+    llm.api_key = "k"
+    llm.base_url = "https://api.anthropic.com"
+    llm.model = "claude-test"
+    llm.timeout = 30
+    llm.max_retries = 1
+    llm._semaphore = None
+    llm._max_concurrent = 5
+    llm.default_max_tokens = 1024
+    llm.quirks = None
+    llm.snapshot_extra_body = None
+    llm._gen_defaults = {"temperature": 0.3}
+    llm.client = MagicMock()
+    llm.client.messages.create = AsyncMock(return_value=_anthropic_ok("ok"))
+
+    await llm.generate_text(prompt="hi")
+    kwargs = llm.client.messages.create.call_args.kwargs
+    assert kwargs["temperature"] == 0.3

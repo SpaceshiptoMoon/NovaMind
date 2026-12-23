@@ -54,6 +54,7 @@ class OllamaLLM(BaseLLM):
         max_concurrent: int = 10,
         default_system_prompt: str = "You are a helpful assistant.",
         model_options: dict | None = None,
+        gen_defaults: dict | None = None,
         **kwargs,
     ):
         """
@@ -75,6 +76,7 @@ class OllamaLLM(BaseLLM):
             timeout=timeout,
             max_retries=max_retries,
             max_concurrent=max_concurrent,
+            gen_defaults=gen_defaults,
         )
         self.default_system_prompt = default_system_prompt
         # 快照透传（2026-12-23）：extra_config.options 整包并入请求 options，
@@ -158,9 +160,9 @@ class OllamaLLM(BaseLLM):
     async def generate_text(
         self,
         prompt: str | list,
-        max_tokens: int = 2048,
-        temperature: float = 0.7,
-        top_p: float = 0.8,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
         response_format: dict | None = None,
         top_k: int | None = None,
         thinking: bool | str | None = None,
@@ -187,6 +189,17 @@ class OllamaLLM(BaseLLM):
         async with self._get_semaphore():
             client = await self._get_http_client()
             messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            max_tokens = self._g("max_tokens", max_tokens)
+            if max_tokens is None:
+                max_tokens = 2048
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
 
             payload: dict[str, Any] = {
                 "model": self.model,
@@ -244,9 +257,9 @@ class OllamaLLM(BaseLLM):
     async def generate_text_stream(
         self,
         prompt: str | list,
-        max_tokens: int = 2048,
-        temperature: float = 0.7,
-        top_p: float = 0.8,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
         top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
@@ -269,6 +282,17 @@ class OllamaLLM(BaseLLM):
         async with self._get_semaphore():
             client = await self._get_http_client()
             messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            max_tokens = self._g("max_tokens", max_tokens)
+            if max_tokens is None:
+                max_tokens = 2048
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
 
             payload: dict[str, Any] = {
                 "model": self.model,
@@ -323,7 +347,7 @@ class OllamaLLM(BaseLLM):
         prompt: str | list,
         tools: list[dict] | None = None,
         max_tokens: int = 4096,
-        temperature: float = 0.7,
+        temperature: float | None = None,
         top_p: float = 0.8,
         tool_choice: str = "auto",
         top_k: int | None = None,
@@ -355,6 +379,17 @@ class OllamaLLM(BaseLLM):
         async with self._get_semaphore():
             client = await self._get_http_client()
             messages = self._build_messages(prompt)
+            temperature = self._g("temperature", temperature)
+            if temperature is None:
+                temperature = 0.7
+            top_p = self._g("top_p", top_p)
+            if top_p is None:
+                top_p = 0.8
+            max_tokens = self._g("max_tokens", max_tokens)
+            if max_tokens is None:
+                max_tokens = 2048
+            stop = self._g("stop", stop)
+            seed = self._g("seed", seed)
 
             payload: dict[str, Any] = {
                 "model": self.model,

@@ -37,6 +37,7 @@ def create_llm_client(
     model_options: dict | None = None,
     snapshot_extra_body: dict | None = None,
     client_options: dict | None = None,
+    gen_defaults: dict | None = None,
     **kwargs,
 ) -> BaseLLM:
     """
@@ -78,6 +79,8 @@ def create_llm_client(
         common_kwargs["model_options"] = model_options
     if snapshot_extra_body is not None:
         common_kwargs["snapshot_extra_body"] = snapshot_extra_body
+    if gen_defaults is not None:
+        common_kwargs["gen_defaults"] = gen_defaults
     # OpenAI SDK 构造参数快照透传：仅 openai 兼容家族消费，
     # 其他协议类 **kwargs 吸收（无副作用）
     if client_options is not None:
