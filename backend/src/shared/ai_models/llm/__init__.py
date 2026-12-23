@@ -36,11 +36,7 @@ def create_llm_client(
     quirks: LLMQuirks | None = None,
     model_options: dict | None = None,
     snapshot_extra_body: dict | None = None,
-    organization: str | None = None,
-    project: str | None = None,
-    websocket_base_url: str | None = None,
-    default_headers: dict | None = None,
-    default_query: dict | None = None,
+    client_options: dict | None = None,
     **kwargs,
 ) -> BaseLLM:
     """
@@ -82,18 +78,10 @@ def create_llm_client(
         common_kwargs["model_options"] = model_options
     if snapshot_extra_body is not None:
         common_kwargs["snapshot_extra_body"] = snapshot_extra_body
-    # OpenAI SDK 客户端构造参数快照透传：仅 openai 兼容家族消费，
+    # OpenAI SDK 构造参数快照透传：仅 openai 兼容家族消费，
     # 其他协议类 **kwargs 吸收（无副作用）
-    if organization:
-        common_kwargs["organization"] = organization
-    if project:
-        common_kwargs["project"] = project
-    if websocket_base_url:
-        common_kwargs["websocket_base_url"] = websocket_base_url
-    if default_headers is not None:
-        common_kwargs["default_headers"] = default_headers
-    if default_query is not None:
-        common_kwargs["default_query"] = default_query
+    if client_options is not None:
+        common_kwargs["client_options"] = client_options
 
     cls = _LLM_REGISTRY.get(protocol or "")
     if cls is None:

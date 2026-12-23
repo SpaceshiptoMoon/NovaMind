@@ -675,12 +675,8 @@ class ModelConfigService:
                 # 快照透传（2026-12-23）：模型原生参数整包直达调用
                 model_options=(c.extra_config or {}).get("options"),
                 snapshot_extra_body=(c.extra_config or {}).get("extra_body"),
-                # OpenAI SDK 客户端构造参数快照透传（仅 openai 兼容家族消费）
-                organization=(c.extra_config or {}).get("organization"),
-                project=(c.extra_config or {}).get("project"),
-                websocket_base_url=(c.extra_config or {}).get("websocket_base_url"),
-                default_headers=(c.extra_config or {}).get("default_headers"),
-                default_query=(c.extra_config or {}).get("default_query"),
+                # OpenAI SDK 构造参数快照透传（仅 openai 兼容家族消费）
+                client_options=(c.extra_config or {}).get("client"),
             ),
         )
 
@@ -768,11 +764,7 @@ class ModelConfigService:
                     # 快照透传：模型原生参数整包直达调用（20 缩进 VLM 版）
                     model_options=(c.extra_config or {}).get("options"),
                     snapshot_extra_body=(c.extra_config or {}).get("extra_body"),
-                    organization=(c.extra_config or {}).get("organization"),
-                    project=(c.extra_config or {}).get("project"),
-                    websocket_base_url=(c.extra_config or {}).get("websocket_base_url"),
-                    default_headers=(c.extra_config or {}).get("default_headers"),
-                    default_query=(c.extra_config or {}).get("default_query"),
+                    client_options=(c.extra_config or {}).get("client"),
                 ),
             )
         except ModelConfigNotFoundError:
@@ -794,11 +786,7 @@ class ModelConfigService:
                     # 快照透传：模型原生参数整包直达调用（20 缩进 VLM 版）
                     model_options=(c.extra_config or {}).get("options"),
                     snapshot_extra_body=(c.extra_config or {}).get("extra_body"),
-                    organization=(c.extra_config or {}).get("organization"),
-                    project=(c.extra_config or {}).get("project"),
-                    websocket_base_url=(c.extra_config or {}).get("websocket_base_url"),
-                    default_headers=(c.extra_config or {}).get("default_headers"),
-                    default_query=(c.extra_config or {}).get("default_query"),
+                    client_options=(c.extra_config or {}).get("client"),
                 ),
             )
 

@@ -53,8 +53,7 @@ _EXTRA_CONFIG_RANGES: dict[str, tuple[int, int]] = {
 _SNAPSHOT_OBJECT_KEYS: tuple[str, ...] = (
     "options",
     "extra_body",
-    "default_headers",
-    "default_query",
+    "client",
 )
 
 

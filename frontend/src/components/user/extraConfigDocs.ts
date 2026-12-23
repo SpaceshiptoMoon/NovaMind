@@ -109,36 +109,11 @@ function openAiFamilyFields(): ExtraConfigField[] {
       note: 'prompt_cache_key/thinking_budget 以调用侧管理为准；不支持该字段的服务商自动忽略',
     },
     {
-      key: 'organization',
-      type: 'string',
-      desc: 'OpenAI 组织 ID（官方端点多组织部署）；仅 openai 官方端点消费，第三方网关忽略',
-      note: '不填跟随 SDK 默认（环境变量 OPENAI_ORG_ID）',
-    },
-    {
-      key: 'project',
-      type: 'string',
-      desc: 'OpenAI 项目 ID；仅官方端点消费',
-      note: '不填跟随 SDK 默认（环境变量 OPENAI_PROJECT_ID）',
-    },
-    {
-      key: 'websocket_base_url',
-      type: 'string',
-      desc: 'Realtime API 的 WebSocket 地址',
-      note: '项目当前未使用 Realtime，声明无害；仅官方端点消费',
-    },
-    {
-      key: 'default_headers',
+      key: 'client',
       type: 'object',
       default: {},
-      desc: '每次请求默认携带的请求头（网关鉴权/路由头等），整包透传 SDK',
-      note: '示例 {"X-Gateway-Token": "xxx"}；空对象=不携带',
-    },
-    {
-      key: 'default_query',
-      type: 'object',
-      default: {},
-      desc: '每次请求默认携带的查询参数，整包透传 SDK',
-      note: '空对象=不携带',
+      desc: 'OpenAI SDK 构造参数集（JSON 对象）：organization/project/default_headers/default_query/websocket_base_url 等，整包透传 AsyncOpenAI',
+      note: 'SDK 对未知参数构造期报错（fail fast）；api_key/base_url/timeout/max_retries 由一等列与托管逻辑接管，此处声明无效',
     },
   ]
 }

@@ -35,13 +35,9 @@ describe('extraConfigFields 协议感知', () => {
     expect(openaiKeys).toContain('thinking_budget_ratio')
     expect(openaiKeys).toContain('extra_body')
     expect(openaiKeys).not.toContain('options')
-    expect(openaiKeys).toContain('organization')
-    expect(openaiKeys).toContain('project')
-    expect(openaiKeys).toContain('websocket_base_url')
-    expect(openaiKeys).toContain('default_headers')
-    expect(openaiKeys).toContain('default_query')
-    expect(keys('llm', 'ollama')).not.toContain('organization')
-    expect(keys('llm', 'anthropic')).not.toContain('default_headers')
+    expect(openaiKeys).toContain('client')
+    expect(keys('llm', 'ollama')).not.toContain('client')
+    expect(keys('llm', 'anthropic')).not.toContain('client')
   })
 
   it('qwen_video 与 openai 同族：继承 prompt_cache_key（VideoLLM 子类事实）', () => {
@@ -108,8 +104,7 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       prompt_cache_key: '',
       thinking_budget_ratio: 0.5,
       extra_body: {},
-      default_headers: {},
-      default_query: {},
+      client: {},
     })
   })
 

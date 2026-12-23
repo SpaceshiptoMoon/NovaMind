@@ -107,11 +107,7 @@ class OpenAICompatibleLLM(BaseLLM):
         prompt_cache_key: str | None = None,
         quirks: LLMQuirks | None = None,
         snapshot_extra_body: dict | None = None,
-        organization: str | None = None,
-        project: str | None = None,
-        websocket_base_url: str | None = None,
-        default_headers: dict | None = None,
-        default_query: dict | None = None,
+        client_options: dict | None = None,
         **kwargs,
     ):
         """
@@ -151,13 +147,11 @@ class OpenAICompatibleLLM(BaseLLM):
             snapshot_extra_body if isinstance(snapshot_extra_body, dict) else None
         )
         self.quirks = quirks if quirks is not None else resolve_quirks(base_url, model_name)
-        # OpenAI SDK 客户端构造参数快照透传（2026-12-23）：组织/项目/默认头/默认查询/
-        # Realtime WS 地址——仅非空声明才透传（SDK 对空串与缺省语义不同，空值不改变行为）
-        self.organization = organization or None
-        self.project = project or None
-        self.websocket_base_url = websocket_base_url or None
-        self.default_headers = default_headers if isinstance(default_headers, dict) else None
-        self.default_query = default_query if isinstance(default_query, dict) else None
+        # 快照透传（2026-12-23）：extra_config.client 整包透传 AsyncOpenAI 构造
+        # （organization/project/default_headers/default_query/websocket_base_url
+        #  等 SDK 支持的参数全集）。SDK 自身就是校验器：未知参数构造期抛
+        # TypeError，fail fast 无需白名单。一等列与托管键不可被快照劫持。
+        self.client_options = client_options if isinstance(client_options, dict) else None
 
         # OpenAI 客户端：禁用 SDK 内置重试，由 tenacity 统一管理重试。
         # 连接槽必须用兜底后的实例字段而非原始参数：max_concurrent=0 时
@@ -169,24 +163,19 @@ class OpenAICompatibleLLM(BaseLLM):
             timeout=timeout,
             max_connections=max_connections,
         )
-        client_kwargs: dict = {
-            "api_key": self.api_key,
-            "base_url": self.base_url,
-            "http_client": http_client,
-            "timeout": httpx.Timeout(timeout, connect=10.0),
-            "max_retries": 0,
+        # 托管键：凭据/端点/限流走一等列与 tenacity 契约，快照不可劫持
+        managed = {"api_key", "base_url", "timeout", "max_retries", "http_client"}
+        snapshot_client = {
+            k: v for k, v in (self.client_options or {}).items() if k not in managed
         }
-        if self.organization:
-            client_kwargs["organization"] = self.organization
-        if self.project:
-            client_kwargs["project"] = self.project
-        if self.websocket_base_url:
-            client_kwargs["websocket_base_url"] = self.websocket_base_url
-        if self.default_headers:
-            client_kwargs["default_headers"] = self.default_headers
-        if self.default_query:
-            client_kwargs["default_query"] = self.default_query
-        self.client = AsyncOpenAI(**client_kwargs)
+        self.client = AsyncOpenAI(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            http_client=http_client,
+            timeout=httpx.Timeout(timeout, connect=10.0),
+            max_retries=0,
+            **snapshot_client,
+        )
 
     def _build_messages(self, prompt: str | list) -> list:
         """构建消息列表"""

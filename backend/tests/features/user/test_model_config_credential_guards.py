@@ -175,9 +175,8 @@ class TestSnapshotObjectKeys:
             ("options", ["top_k"], "须为 JSON 对象"),
             ("extra_body", '{"top_k": 40}', "须为 JSON 对象"),
             ("extra_body", None, "须为 JSON 对象"),
-            ("default_headers", '{"X": "1"}', "须为 JSON 对象"),
-            ("default_headers", ["X-Gateway-Token"], "须为 JSON 对象"),  # 数组形态
-            ("default_query", "api-version=2024", "须为 JSON 对象"),
+            ("client", '{"organization": "org"}', "须为 JSON 对象"),
+            ("client", ["organization"], "须为 JSON 对象"),
         ],
     )
     def test_wrong_shape_rejected(self, key, value, match):
@@ -187,6 +186,14 @@ class TestSnapshotObjectKeys:
                 model_type="llm", protocol="openai", model="m",
                 extra_config={key: value},
             )
+
+    def test_valid_client_dict_allowed(self):
+        """正例：client 对象（SDK 构造参数集）原样放行，SDK 自身是校验器。"""
+        cfg = {"client": {"organization": "org-1", "default_headers": {"X": "1"}}}
+        assert ModelConfigCreate(
+            model_type="llm", protocol="openai", model="m",
+            extra_config=cfg,
+        ).extra_config == cfg
 
     @pytest.mark.parametrize("schema", SCHEMAS)
     def test_three_schemas_same_guard(self, schema):

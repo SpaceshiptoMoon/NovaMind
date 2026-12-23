@@ -194,37 +194,51 @@ async def test_openai_non_dict_extra_body_silently_ignored():
 
 
 @pytest.mark.asyncio
-async def test_openai_client_constructor_params_forwarded():
-    """OpenAI SDK 客户端构造参数（组织/项目/默认头/默认查询）透传 AsyncOpenAI。"""
+async def test_openai_client_options_passthrough():
+    """快照 client 键（SDK 构造参数集）整包透传 AsyncOpenAI。"""
     with patch("novamind.shared.ai_models.llm.openai_compatible.AsyncOpenAI") as mock_ctor:
         from novamind.shared.ai_models.llm import create_llm_client
 
         client = create_llm_client(
             protocol="openai", base_url="http://test", model_name="m",
-            organization="org-1", project="proj-1",
-            websocket_base_url="wss://rt.example.com",
-            default_headers={"X-Gateway-Token": "t"},
-            default_query={"api-version": "2024"},
+            client_options={
+                "organization": "org-1",
+                "default_headers": {"X-Gateway-Token": "t"},
+                "websocket_base_url": "wss://rt.example.com",
+            },
         )
         ctor_kwargs = mock_ctor.call_args.kwargs
         assert ctor_kwargs["organization"] == "org-1"
-        assert ctor_kwargs["project"] == "proj-1"
-        assert ctor_kwargs["websocket_base_url"] == "wss://rt.example.com"
         assert ctor_kwargs["default_headers"] == {"X-Gateway-Token": "t"}
-        assert ctor_kwargs["default_query"] == {"api-version": "2024"}
-        # 未声明（None）不透传：SDK 空串与缺省语义不同，空值不改变行为
+        assert ctor_kwargs["websocket_base_url"] == "wss://rt.example.com"
 
 
 @pytest.mark.asyncio
-async def test_openai_client_constructor_params_absent_not_sent():
-    """未声明时不透传构造参数：SDK 空串/缺省语义不同，None 才是行为保持。"""
+async def test_openai_managed_keys_not_hijackable():
+    """托管键不可被快照劫持：api_key/timeout 恒取一等列与 tenacity 契约。"""
+    with patch("novamind.shared.ai_models.llm.openai_compatible.AsyncOpenAI") as mock_ctor:
+        from novamind.shared.ai_models.llm import create_llm_client
+
+        import httpx
+
+        client = create_llm_client(
+            protocol="openai", base_url="http://test", model_name="m",
+            api_key="test-key", timeout=77,
+            client_options={"api_key": "hijack", "timeout": 999, "max_retries": 99},
+        )
+        ctor_kwargs = mock_ctor.call_args.kwargs
+        assert ctor_kwargs["api_key"] == "test-key"  # 一等列凭据不可被劫持
+        assert ctor_kwargs["timeout"] == httpx.Timeout(77, connect=10.0)  # 快照 999 被剥除
+        assert ctor_kwargs["max_retries"] == 0  # tenacity 契约：SDK 内置重试恒禁用
+
+
+@pytest.mark.asyncio
+async def test_openai_client_options_absent_not_sent():
+    """未声明时不透传：SDK 对未知参数构造期 TypeError（fail fast），None=零侵入。"""
     with patch("novamind.shared.ai_models.llm.openai_compatible.AsyncOpenAI") as mock_ctor:
         from novamind.shared.ai_models.llm import create_llm_client
 
         client = create_llm_client(protocol="openai", base_url="http://test", model_name="m")
         ctor_kwargs = mock_ctor.call_args.kwargs
         assert "organization" not in ctor_kwargs
-        assert "project" not in ctor_kwargs
-        assert "websocket_base_url" not in ctor_kwargs
         assert "default_headers" not in ctor_kwargs
-        assert "default_query" not in ctor_kwargs
