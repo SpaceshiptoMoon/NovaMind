@@ -22,7 +22,7 @@ export interface ExtraConfigField {
    * 填了不改变当前默认行为；undefined = 无确定默认值（声明类/自动探测类/
    * 物理属性类，任何具体值都会改变行为），不进模板、参考面板可见按需声明。
    */
-  default?: boolean | number | string | Record<string, unknown> | unknown[]
+  default?: boolean | number | string | Record<string, unknown> | unknown[] | null
   desc: string
   /** 适用范围标注（如仅某协议） */
   note?: string
@@ -110,11 +110,6 @@ function capabilityFields(): ExtraConfigField[] {
       type: 'boolean',
       desc: '工具调用能力声明（覆盖客户端类默认，仅在类默认与实际模型不符时填写；与类默认同值时声明是冗余的）',
     },
-    {
-      key: 'supports_thinking',
-      type: 'boolean',
-      desc: '思考能力声明（覆盖类默认；false 收敛为 thinking=false 关思考，仅在类默认与实际模型不符时填写）',
-    },
   ]
 }
 
@@ -174,20 +169,6 @@ function openAiFamilyFields(): ExtraConfigField[] {
       default: {},
       desc: 'OpenAI SDK 构造参数集（JSON 对象）：organization/project/default_headers/default_query/websocket_base_url 等，整包透传 AsyncOpenAI',
       note: 'SDK 对未知参数构造期报错（fail fast）；api_key/base_url/timeout/max_retries 由一等列与托管逻辑接管，此处声明无效',
-    },
-    {
-      key: 'supports_tools',
-      type: 'boolean',
-      default: true,
-      desc: '工具调用能力声明（类默认 true，此处为行为保持默认）',
-      note: '实际模型不支持时显式改 false，网关不再协商工具',
-    },
-    {
-      key: 'supports_thinking',
-      type: 'boolean',
-      default: true,
-      desc: '思考能力声明（类默认 true，行为保持默认）',
-      note: '实际模型不支持时显式改 false',
     },
     {
       key: 'stop',
@@ -342,7 +323,7 @@ export function supportsExtraConfig(t: ModelType): boolean {
  *     protocol: 协议名；未选时按协议中立子集生成。
  */
 export function extraConfigTemplate(t: ModelType, protocol?: Protocol): string {
-  const skeleton: Record<string, boolean | number | string | Record<string, unknown> | unknown[]> = {}
+  const skeleton: Record<string, boolean | number | string | Record<string, unknown> | unknown[] | null> = {}
   for (const f of extraConfigFields(t, protocol)) {
     if (f.default !== undefined) skeleton[f.key] = f.default
   }

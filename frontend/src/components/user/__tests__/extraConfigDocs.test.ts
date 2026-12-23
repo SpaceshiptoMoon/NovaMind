@@ -15,7 +15,9 @@ import {
 } from '../extraConfigDocs'
 
 function keys(t: Parameters<typeof extraConfigFields>[0], protocol?: string): string[] {
-  return extraConfigFields(t, protocol).map((f) => f.key)
+  return extraConfigFields(t, protocol as Parameters<typeof extraConfigFields>[1]).map(
+    (f) => f.key,
+  )
 }
 
 describe('extraConfigFields 协议感知', () => {
@@ -175,7 +177,7 @@ const BACKEND_CONSUMED = new Set([
 
 describe('快照对齐门禁：前端键集 == 后端消费键集', () => {
   it('前端全部类型×协议组合声明的键都在后端消费集内（无幽灵键）', () => {
-    const combos: [string, string | undefined][] = []
+    const combos: [Parameters<typeof extraConfigFields>[0], string | undefined][] = []
     for (const t of ['llm', 'vlm_image', 'vlm_video', 'embedding', 'rerank', 'asr'] as const) {
       for (const p of [undefined, 'openai', 'qwen_video', 'anthropic', 'ollama', 'cohere']) {
         combos.push([t, p])
@@ -190,7 +192,7 @@ describe('快照对齐门禁：前端键集 == 后端消费键集', () => {
   })
 
   it('后端消费集的每个键至少在一个组合中声明（无漏列）', () => {
-    const combos: [string, string | undefined][] = []
+    const combos: [Parameters<typeof extraConfigFields>[0], string | undefined][] = []
     for (const t of ['llm', 'vlm_image', 'vlm_video', 'embedding', 'rerank', 'asr'] as const) {
       for (const p of [undefined, 'openai', 'qwen_video', 'anthropic', 'ollama', 'cohere']) {
         combos.push([t, p])
