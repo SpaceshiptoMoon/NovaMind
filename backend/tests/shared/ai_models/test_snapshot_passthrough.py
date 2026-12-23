@@ -241,3 +241,87 @@ async def test_openai_client_options_absent_not_sent():
         ctor_kwargs = mock_ctor.call_args.kwargs
         assert "organization" not in ctor_kwargs
         assert "default_headers" not in ctor_kwargs
+
+
+# ========== 统一键跨协议翻译：thinking / top_k ==========
+
+
+@pytest.mark.asyncio
+async def test_ollama_unified_thinking_and_top_k_translate_to_native():
+    """统一键 thinking/top_k → ollama 线 think 字段与 options.top_k。"""
+    llm = _make_ollama({"repeat_penalty": 1.1})  # 口袋原生键
+    from novamind.shared.ai_models.llm.quirks import resolve_quirks
+
+    llm.quirks = resolve_quirks(
+        None, "", {"thinking": True, "top_k": 20},  # 统一键
+    )
+    llm._get_http_client = AsyncMock(return_value=MagicMock(
+        post=AsyncMock(return_value=_ollama_ok(
+            {"message": {"content": "你好"}, "eval_count": 2},
+        ))
+    ))
+
+    await llm.generate_text(prompt="hi")
+    payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
+    assert payload["think"] is True          # 统一 thinking → 原生 think
+    assert payload["options"]["top_k"] == 20  # 统一 top_k → options.top_k
+    assert payload["options"]["repeat_penalty"] == 1.1  # 口袋原生键并存
+
+
+@pytest.mark.asyncio
+async def test_openai_unified_thinking_and_top_k_translate_to_native():
+    """统一键 thinking/top_k → openai 线 enable_thinking 与 extra_body.top_k。"""
+    with patch("novamind.shared.ai_models.llm.openai_compatible.AsyncOpenAI"):
+        from novamind.shared.ai_models.llm import create_llm_client
+
+        client = create_llm_client(
+            protocol="openai", base_url="http://test", model_name="m",
+            snapshot_extra_body={"frequency_penalty": 0.2},
+        )
+    from novamind.shared.ai_models.llm.quirks import resolve_quirks
+
+    client.quirks = resolve_quirks(
+        None, "", {"thinking": True, "top_k": 40},
+    )
+    captured = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _openai_ok()
+
+    client.client.chat.completions.create = AsyncMock(side_effect=fake_create)
+
+    await client.generate_text("hi", max_tokens=2048)  # 不传 thinking：声明驱动
+    extra = captured["extra_body"]
+    assert extra["enable_thinking"] is True   # 统一 thinking → enable_thinking
+    assert extra["top_k"] == 40               # 统一 top_k → extra_body.top_k
+    assert extra["frequency_penalty"] == 0.2  # 口袋原生键并存
+    assert "thinking_budget" in extra         # 预算随思考开启注入
+
+
+@pytest.mark.asyncio
+async def test_unified_thinking_false_beats_force_thinking_inference():
+    """优先级：显式统一键 > 厂商推断——thinking=false 压过 force_thinking 注册表。"""
+    from novamind.shared.ai_models.llm.quirks import LLMQuirks
+
+    llm = _make_ollama(None)
+    # 注册表推断 force_thinking=True 的同时，用户显式声明 thinking=false
+    llm.quirks = LLMQuirks(force_thinking=True, thinking=False)
+    llm._get_http_client = AsyncMock(return_value=MagicMock(
+        post=AsyncMock(return_value=_ollama_ok(
+            {"message": {"content": "你好"}, "eval_count": 2},
+        ))
+    ))
+
+    await llm.generate_text(prompt="hi")
+    payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
+    assert payload["think"] is False  # 显式统一键胜出
+
+
+def test_supports_thinking_false_converges_to_unified_thinking():
+    """快照收敛升级：supports_thinking=false → 统一 thinking=false（跨协议）。"""
+    from novamind.shared.ai_models.llm.quirks import resolve_quirks
+
+    quirks = resolve_quirks(None, "", {"supports_thinking": False})
+    assert quirks.thinking is False
+    assert quirks.think is False  # ollama 旧键同步收敛

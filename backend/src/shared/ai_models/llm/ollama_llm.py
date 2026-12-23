@@ -91,12 +91,15 @@ class OllamaLLM(BaseLLM):
         return self._http_client_lock
 
     def _declared_think(self) -> bool | None:
-        """取 quirks 显式声明的 think 开关。
+        """取思考开关声明：统一键 thinking 优先，ollama 旧键 think 向后兼容。
 
         quirks 由工厂在构造后补设为实例属性（构造器 **kwargs 不透传）；
         未声明或非 ollama 工厂直构时返回 None，payload 不携带 think 字段。
         """
         quirks = getattr(self, "quirks", None)
+        unified = getattr(quirks, "thinking", None)
+        if unified is not None:
+            return unified
         return getattr(quirks, "think", None)
 
     def _declared_num_ctx(self) -> int | None:
@@ -138,10 +141,14 @@ class OllamaLLM(BaseLLM):
             payload: 请求 payload，原地并入快照 options。
         """
         # getattr 兜底与 _declared_think 同款：__new__ 式测试桩/旧构造链无此属性
+        options = payload.setdefault("options", {})
+        # 统一采样候选数（跨协议同名）：声明层级高于口袋原生同名键
+        top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+        if top_k is not None:
+            options["top_k"] = top_k
         snapshot = getattr(self, "model_options", None)
         if not isinstance(snapshot, dict) or not snapshot:
             return
-        options = payload.setdefault("options", {})
         for key, value in snapshot.items():
             options.setdefault(key, value)
 

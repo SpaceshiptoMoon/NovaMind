@@ -22,10 +22,12 @@ describe('extraConfigFields 协议感知', () => {
   it('ollama 协议暴露 think/num_ctx/options；openai 协议不暴露 think', () => {
     const ollamaKeys = keys('llm', 'ollama')
     expect(ollamaKeys).toContain('think')
+    expect(ollamaKeys).toContain('thinking')
+    expect(ollamaKeys).toContain('top_k')
     expect(ollamaKeys).toContain('num_ctx')
-    expect(ollamaKeys).toContain('options')
+    expect(ollamaKeys).toContain('extra_body')
     expect(ollamaKeys).not.toContain('prompt_cache_key')
-    expect(ollamaKeys).not.toContain('extra_body')
+    expect(ollamaKeys).not.toContain('options')
 
     const openaiKeys = keys('llm', 'openai')
     expect(openaiKeys).not.toContain('think')
@@ -34,6 +36,8 @@ describe('extraConfigFields 协议感知', () => {
     expect(openaiKeys).toContain('use_max_completion_tokens')
     expect(openaiKeys).toContain('thinking_budget_ratio')
     expect(openaiKeys).toContain('extra_body')
+    expect(openaiKeys).toContain('thinking')
+    expect(openaiKeys).toContain('top_k')
     expect(openaiKeys).not.toContain('options')
     expect(openaiKeys).toContain('client')
     expect(keys('llm', 'ollama')).not.toContain('client')
@@ -55,6 +59,8 @@ describe('extraConfigFields 协议感知', () => {
     const neutral = keys('llm')
     expect(neutral).toContain('timeout')
     expect(neutral).toContain('supports_tools')
+    expect(neutral).toContain('thinking')
+    expect(neutral).toContain('top_k')
     expect(neutral).not.toContain('think')
     expect(neutral).not.toContain('auth_type')
     expect(neutral).not.toContain('prompt_cache_key')
@@ -81,7 +87,7 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       max_retries: 3,
       max_concurrent: 5,
       think: false,
-      options: { top_k: 40, repeat_penalty: 1.1, min_p: 0.0 },
+      extra_body: { top_k: 40, repeat_penalty: 1.1, min_p: 0.0 },
     })
   })
 

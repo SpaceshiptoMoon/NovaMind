@@ -42,6 +42,11 @@ class LLMQuirks:
         num_ctx: Ollama 上下文窗口 token 数（options.num_ctx，仅 ollama 协议消费）。
             部署物理属性：不声明时跟随服务端默认（常见 2048/4096），超长提示
             会被静默截断——RAG 长上下文场景应显式声明。
+        thinking: 统一思考开关（跨协议同名同义，2026-12-23）：ollama→payload
+            think；openai 兼容→extra_body.enable_thinking；anthropic→thinking
+            enabled + 预算。显式声明优先于 force_thinking 推断与旧键 think。
+        top_k: 统一采样候选数（跨协议同名）：ollama→options.top_k；openai 兼容
+            →extra_body.top_k；anthropic→kwargs.top_k。
     """
 
     stream_only: bool = False
@@ -53,6 +58,8 @@ class LLMQuirks:
     use_max_completion_tokens: bool = False
     think: bool | None = None
     num_ctx: int | None = None
+    thinking: bool | None = None
+    top_k: int | None = None
 
 
 @dataclass(frozen=True)
@@ -98,7 +105,8 @@ _QUIRK_RULES: tuple[_QuirkRule, ...] = (
     ),
 )
 
-# extra_config → LLMQuirks 字段的白名单（布尔字段），防任意键注入
+# extra_config → LLMQuirks 字段的白名单（布尔字段），防任意键注入。
+# think 为 ollama 旧键（deprecated，向后兼容保留）；跨协议统一键为 thinking。
 _OVERRIDE_KEYS = {
     "stream_only",
     "force_thinking",
@@ -106,13 +114,14 @@ _OVERRIDE_KEYS = {
     "supports_thinking",
     "use_max_completion_tokens",
     "think",
+    "thinking",
 }
 # 字符串枚举类覆盖键：值必须落在合法集合内才生效。
 # auth_type 是凭据签发方声明的语义（API Key vs Bearer token），代码无从推断，
 # 只能由用户经 extra_config.auth_type 声明——不做 URL 猜测，不内置特定厂商规则。
 _OVERRIDE_ENUM_KEYS: dict[str, frozenset[str]] = {"auth_type": frozenset({"api_key", "bearer"})}
 # 整型覆盖键：值必须是 int（bool 除外）才生效，其余静默忽略。
-_OVERRIDE_INT_KEYS = {"num_ctx"}
+_OVERRIDE_INT_KEYS = {"num_ctx", "top_k"}
 # 浮点覆盖键：合法区间外静默忽略（不抛错，声明解析永不失败）。
 # thinking_budget_ratio 后端运行时真实消费（openai_compatible._apply_thinking_budget
 # 的思考预算封顶），纳入白名单使快照声明可直达调用（2026-12-23，此前静默忽略）。
@@ -215,12 +224,17 @@ def resolve_quirks(
         return LLMQuirks()
 
     # 快照语义收敛（2026-12-23）：用户声明「不支持思考」（supports_thinking=False）
-    # 而未显式声明 think 时，收敛为 think=False——Ollama 服务端对思考型模型
-    # 默认开思考，仅省略 think 字段会让快照声明与实际调用行为相悖（实测
-    # qwen3.5:0.8b 思考失控吃满输出预算、正文为空）。显式 think 声明优先，
-    # 声明支持思考（True）不做推断（服务端默认本就开）。
-    if quirks_kwargs.get("think") is None and quirks_kwargs.get("supports_thinking") is False:
-        quirks_kwargs["think"] = False
+    # 而未显式声明思考开关时，收敛为统一键 thinking=False——三协议运行时
+    # （ollama think / openai enable_thinking / anthropic thinking）一致关闭，
+    # 快照声明与实际调用行为不再相悖（实测 qwen3.5:0.8b 思考失控吃满输出
+    # 预算、正文为空）。ollama 旧键 think 同步收敛（向后兼容存量读取）；
+    # 显式 thinking/think 声明优先，声明支持思考（True）不做推断。
+    st = quirks_kwargs.get("supports_thinking")
+    if st is False:
+        if quirks_kwargs.get("thinking") is None:
+            quirks_kwargs["thinking"] = False
+        if quirks_kwargs.get("think") is None:
+            quirks_kwargs["think"] = False
 
     return LLMQuirks(**quirks_kwargs)
 

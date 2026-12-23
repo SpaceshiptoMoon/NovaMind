@@ -170,13 +170,12 @@ class TestSnapshotObjectKeys:
     @pytest.mark.parametrize(
         ("key", "value", "match"),
         [
-            ("options", '{"top_k": 20}', "须为 JSON 对象"),
-            ("options", 20, "须为 JSON 对象"),
-            ("options", ["top_k"], "须为 JSON 对象"),
             ("extra_body", '{"top_k": 40}', "须为 JSON 对象"),
             ("extra_body", None, "须为 JSON 对象"),
+            ("extra_body", ["top_k"], "须为 JSON 对象"),
             ("client", '{"organization": "org"}', "须为 JSON 对象"),
             ("client", ["organization"], "须为 JSON 对象"),
+            ("client", "org", "须为 JSON 对象"),
         ],
     )
     def test_wrong_shape_rejected(self, key, value, match):
@@ -199,7 +198,7 @@ class TestSnapshotObjectKeys:
     def test_three_schemas_same_guard(self, schema):
         """三个请求 schema（Create/Update/Test）守卫一致生效。"""
         with pytest.raises(ValidationError, match="须为 JSON 对象"):
-            schema(**_kwargs(schema, api_key="k", extra_config={"options": "top_k=20"}))
+            schema(**_kwargs(schema, api_key="k", extra_config={"extra_body": "top_k=40"}))
 
 
 class TestServiceBoundedKnob:

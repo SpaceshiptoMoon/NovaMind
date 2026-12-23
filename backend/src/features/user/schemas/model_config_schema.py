@@ -51,7 +51,6 @@ _EXTRA_CONFIG_RANGES: dict[str, tuple[int, int]] = {
 # 会被运行时静默忽略——声明即意图，边界层显式报错而非静默失效
 # （与 _guard_declared_enum_values 同哲学）。
 _SNAPSHOT_OBJECT_KEYS: tuple[str, ...] = (
-    "options",
     "extra_body",
     "client",
 )

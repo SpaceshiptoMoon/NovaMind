@@ -336,8 +336,13 @@ class OpenAICompatibleLLM(BaseLLM):
             #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
             # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
             quirks = getattr(self, "quirks", None)
-            if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
-                enable_thinking = True
+            declared_thinking = getattr(quirks, "thinking", None)
+            if thinking is None and not enable_thinking:
+                if declared_thinking is not None:
+                    # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                    enable_thinking = declared_thinking
+                elif getattr(quirks, "force_thinking", False):
+                    enable_thinking = True
             thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
             extra_body: dict[str, Any] = {}
             if thinking_bool is not None:
@@ -346,6 +351,10 @@ class OpenAICompatibleLLM(BaseLLM):
                 kwargs["reasoning_effort"] = reasoning_effort
             kwargs["extra_body"] = extra_body
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
+            # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+            top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is not None:
+                kwargs["extra_body"]["top_k"] = top_k
 
             logger.info(
                 "LLM 请求开始",
@@ -454,8 +463,13 @@ class OpenAICompatibleLLM(BaseLLM):
                 #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
                 # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
                 quirks = getattr(self, "quirks", None)
-                if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
-                    enable_thinking = True
+                declared_thinking = getattr(quirks, "thinking", None)
+                if thinking is None and not enable_thinking:
+                    if declared_thinking is not None:
+                        # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                        enable_thinking = declared_thinking
+                    elif getattr(quirks, "force_thinking", False):
+                        enable_thinking = True
                 thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
                 create_kwargs["extra_body"] = {}
                 if thinking_bool is not None:
@@ -463,6 +477,10 @@ class OpenAICompatibleLLM(BaseLLM):
                 if reasoning_effort:
                     create_kwargs["reasoning_effort"] = reasoning_effort
                 self._prepare_extra_body(create_kwargs["extra_body"], max_tokens)
+                # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+                top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+                if top_k is not None:
+                    create_kwargs["extra_body"]["top_k"] = top_k
                 stream = await self.client.chat.completions.create(**create_kwargs)
             except Exception as e:
                 elapsed = time.monotonic() - start_time
@@ -537,8 +555,13 @@ class OpenAICompatibleLLM(BaseLLM):
             #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
             # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
             quirks = getattr(self, "quirks", None)
-            if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
-                enable_thinking = True
+            declared_thinking = getattr(quirks, "thinking", None)
+            if thinking is None and not enable_thinking:
+                if declared_thinking is not None:
+                    # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                    enable_thinking = declared_thinking
+                elif getattr(quirks, "force_thinking", False):
+                    enable_thinking = True
             thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
             kwargs["extra_body"] = {}
             if thinking_bool is not None:
@@ -546,6 +569,10 @@ class OpenAICompatibleLLM(BaseLLM):
             if reasoning_effort:
                 kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
+            # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+            top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is not None:
+                kwargs["extra_body"]["top_k"] = top_k
 
             start_time = time.monotonic()
             try:
@@ -635,8 +662,13 @@ class OpenAICompatibleLLM(BaseLLM):
             #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
             # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
             quirks = getattr(self, "quirks", None)
-            if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
-                enable_thinking = True
+            declared_thinking = getattr(quirks, "thinking", None)
+            if thinking is None and not enable_thinking:
+                if declared_thinking is not None:
+                    # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                    enable_thinking = declared_thinking
+                elif getattr(quirks, "force_thinking", False):
+                    enable_thinking = True
             thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
             create_kwargs["extra_body"] = {}
             if thinking_bool is not None:
@@ -644,6 +676,10 @@ class OpenAICompatibleLLM(BaseLLM):
             if reasoning_effort:
                 create_kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(create_kwargs["extra_body"], max_tokens)
+            # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+            top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is not None:
+                create_kwargs["extra_body"]["top_k"] = top_k
 
             try:
                 stream = await self.client.chat.completions.create(**create_kwargs)
@@ -731,8 +767,13 @@ class OpenAICompatibleLLM(BaseLLM):
             #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
             # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
             quirks = getattr(self, "quirks", None)
-            if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
-                enable_thinking = True
+            declared_thinking = getattr(quirks, "thinking", None)
+            if thinking is None and not enable_thinking:
+                if declared_thinking is not None:
+                    # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                    enable_thinking = declared_thinking
+                elif getattr(quirks, "force_thinking", False):
+                    enable_thinking = True
             thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
             kwargs["extra_body"] = {}
             if thinking_bool is not None:
@@ -740,6 +781,10 @@ class OpenAICompatibleLLM(BaseLLM):
             if reasoning_effort:
                 kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
+            # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+            top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is not None:
+                kwargs["extra_body"]["top_k"] = top_k
 
             try:
                 response = await self.client.chat.completions.create(**kwargs)
@@ -832,8 +877,13 @@ class OpenAICompatibleLLM(BaseLLM):
             #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
             # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
             quirks = getattr(self, "quirks", None)
-            if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
-                enable_thinking = True
+            declared_thinking = getattr(quirks, "thinking", None)
+            if thinking is None and not enable_thinking:
+                if declared_thinking is not None:
+                    # 统一思考开关（跨协议同名）：显式声明优先于厂商推断
+                    enable_thinking = declared_thinking
+                elif getattr(quirks, "force_thinking", False):
+                    enable_thinking = True
             thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
             kwargs["extra_body"] = {}
             if thinking_bool is not None:
@@ -841,6 +891,10 @@ class OpenAICompatibleLLM(BaseLLM):
             if reasoning_effort:
                 kwargs["reasoning_effort"] = reasoning_effort
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
+            # 统一采样候选数（跨协议同名）：声明层级高于口袋同名键
+            top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is not None:
+                kwargs["extra_body"]["top_k"] = top_k
 
             try:
                 stream = await self.client.chat.completions.create(**kwargs)

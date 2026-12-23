@@ -126,6 +126,10 @@ class AnthropicLLM(BaseLLM):
             return
         for key, value in snapshot.items():
             kwargs.setdefault(key, value)
+        # 统一采样候选数（跨协议同名）：调用显式 top_k 优先，其次声明值
+        _top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+        if _top_k is not None and "top_k" not in kwargs:
+            kwargs["top_k"] = _top_k
 
     def _build_messages(self, prompt: str | list) -> tuple:
         """
@@ -547,6 +551,11 @@ class AnthropicLLM(BaseLLM):
             system_kwarg, converted_tools, converted_messages = self._apply_cache_breakpoints(
                 system_prompt, converted_tools, self._convert_messages(messages)
             )
+            # 统一思考开关（跨协议同名）：显式声明开 → thinking enabled +
+            # 预算（anthropic 思考本身默认关，省略字段即不开）
+            _q_think = getattr(getattr(self, "quirks", None), "thinking", None)
+            if _q_think is True and thinking is None and not enable_thinking:
+                thinking = True
             kwargs: dict[str, Any] = {
                 "model": self.model,
                 "messages": converted_messages,
@@ -737,6 +746,11 @@ class AnthropicLLM(BaseLLM):
             system_kwarg, converted_tools, converted_messages = self._apply_cache_breakpoints(
                 system_prompt, converted_tools, self._convert_messages(messages)
             )
+            # 统一思考开关（跨协议同名）：显式声明开 → thinking enabled +
+            # 预算（anthropic 思考本身默认关，省略字段即不开）
+            _q_think = getattr(getattr(self, "quirks", None), "thinking", None)
+            if _q_think is True and thinking is None and not enable_thinking:
+                thinking = True
             kwargs: dict[str, Any] = {
                 "model": self.model,
                 "messages": converted_messages,
@@ -782,6 +796,11 @@ class AnthropicLLM(BaseLLM):
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
+            # 统一思考开关（跨协议同名）：显式声明开 → thinking enabled +
+            # 预算（anthropic 思考本身默认关，省略字段即不开）
+            _q_think = getattr(getattr(self, "quirks", None), "thinking", None)
+            if _q_think is True and thinking is None and not enable_thinking:
+                thinking = True
             kwargs: dict[str, Any] = {
                 "model": self.model,
                 "messages": self._convert_messages(messages),
@@ -843,6 +862,11 @@ class AnthropicLLM(BaseLLM):
         """
         async with self._get_semaphore():
             system_prompt, messages = self._build_messages(prompt)
+            # 统一思考开关（跨协议同名）：显式声明开 → thinking enabled +
+            # 预算（anthropic 思考本身默认关，省略字段即不开）
+            _q_think = getattr(getattr(self, "quirks", None), "thinking", None)
+            if _q_think is True and thinking is None and not enable_thinking:
+                thinking = True
             kwargs: dict[str, Any] = {
                 "model": self.model,
                 "messages": self._convert_messages(messages),

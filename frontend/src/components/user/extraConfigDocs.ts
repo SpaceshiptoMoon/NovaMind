@@ -62,6 +62,18 @@ function capabilityFields(): ExtraConfigField[] {
       type: 'boolean',
       desc: '显式声明思考模式能力（覆盖类默认，仅在类默认与实际模型不符时填写）',
     },
+    {
+      key: 'thinking',
+      type: 'boolean',
+      desc: '思考开关（跨协议统一键）：ollama→think、openai 兼容→enable_thinking、anthropic→thinking+预算',
+      note: '显式声明优先于厂商推断；未声明时跟随服务端默认/厂商推断',
+    },
+    {
+      key: 'top_k',
+      type: 'number',
+      desc: '采样候选数（跨协议统一键）：ollama→options.top_k、openai 兼容→extra_body.top_k、anthropic→原生 top_k',
+      note: '无跨服务商安全默认值，按需声明',
+    },
   ]
 }
 
@@ -105,7 +117,7 @@ function openAiFamilyFields(): ExtraConfigField[] {
       key: 'extra_body',
       type: 'object',
       default: {},
-      desc: '供应商原生参数集：top_k/frequency_penalty/rope_scaling 等，整包并入请求 extra_body',
+      desc: '供应商原生参数集：frequency_penalty/rope_scaling 等（top_k 建议用统一键），整包并入请求 extra_body',
       note: 'prompt_cache_key/thinking_budget 以调用侧管理为准；不支持该字段的服务商自动忽略',
     },
     {
@@ -184,10 +196,10 @@ export function extraConfigFields(t: ModelType, protocol?: Protocol): ExtraConfi
         note: '仅 ollama 协议；部署物理属性',
       },
       {
-        key: 'options',
+        key: 'extra_body',
         type: 'object',
         default: { top_k: 40, repeat_penalty: 1.1, min_p: 0.0 },
-        desc: 'Ollama 原生参数集（默认即 Ollama 官方默认值，行为保持）：top_k/repeat_penalty/min_p/seed/stop 等，整包并入每次请求',
+        desc: 'Ollama 原生参数集（默认即 Ollama 官方默认值，行为保持）：top_k/repeat_penalty/min_p/seed/stop 等，整包并入每次请求的 options',
         note: 'temperature/top_p/num_predict 以调用时显式参数为准；预填值可改，不认识的键会被服务端忽略',
       },
     ]
