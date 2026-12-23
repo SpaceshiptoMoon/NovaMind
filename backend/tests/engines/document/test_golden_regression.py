@@ -81,7 +81,7 @@ def _snapshot(result, name: str) -> dict:
     }
 
 
-def test_golden_regression_against_baseline():
+def test_golden_regression_against_baseline(deepdoc_vision_models):
     """真实文档解析产物与基线快照逐项 diff：哈希/计数变化即 FAIL。"""
     import os
 
@@ -96,15 +96,8 @@ def test_golden_regression_against_baseline():
     baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8")) if BASELINE_PATH.exists() else {}
     assert baseline, "基线快照文件缺失/为空——先运行 golden_baseline_tool.py --refresh"
 
-    # PDF 唯一策略依赖视觉运行时（OCR/版面模型）；模型目录未就绪的环境 skip
-    from novamind.engines.document.integrations.deepdoc.vision_runtime import (
-        get_vision_runtime_status,
-    )
-    if not get_vision_runtime_status()["parser_available"]:
-        pytest.skip(
-            "视觉运行时不可用（DeepDoc OCR/版面模型缺失）——PDF 门禁依赖融合解析，"
-            "运行 golden_baseline_tool.py 的 prepare 流程就绪模型后再跑"
-        )
+    # PDF 唯一策略依赖视觉运行时（OCR/版面模型）；模型目录未就绪的环境由
+    # deepdoc_vision_models fixture 在 setup 阶段统一 SKIP
 
     parser = DeepDocParser()
     mismatches: list[str] = []

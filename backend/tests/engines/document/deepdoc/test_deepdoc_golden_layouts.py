@@ -25,9 +25,6 @@ import pytest
 pytest.importorskip("fitz")
 
 from novamind.engines.document.integrations.deepdoc.parsers.pdf import RAGFlowPdfParser
-from novamind.engines.document.integrations.deepdoc.vision_runtime import (
-    get_vision_runtime_status,
-)
 
 pytestmark = pytest.mark.unit
 
@@ -114,10 +111,6 @@ def layout_pdfs(tmp_path_factory):
     return english_pdf, two_col_pdf
 
 
-def _vision_available() -> bool:
-    return bool(get_vision_runtime_status()["available"])
-
-
 def _parse(pdf_path: Path) -> tuple[str, dict]:
     logging.disable(logging.CRITICAL)
     try:
@@ -129,10 +122,8 @@ def _parse(pdf_path: Path) -> tuple[str, dict]:
 
 
 @pytest.mark.slow
-def test_golden_english_body_survives(layout_pdfs):
+def test_golden_english_body_survives(layout_pdfs, deepdoc_vision_models):
     """英文正文金样：标题与正文完整保留，句末省略号页不被脏页判据误删。"""
-    if not _vision_available():
-        pytest.skip("DeepDoc vision runtime unavailable")
     english_pdf, _ = layout_pdfs
     full_text, meta = _parse(english_pdf)
 
@@ -147,10 +138,8 @@ def test_golden_english_body_survives(layout_pdfs):
 
 
 @pytest.mark.slow
-def test_golden_two_column_reading_order(layout_pdfs):
+def test_golden_two_column_reading_order(layout_pdfs, deepdoc_vision_models):
     """双栏金样：左栏行序完整先于右栏（col 语义），双栏行不被行级穿插打乱。"""
-    if not _vision_available():
-        pytest.skip("DeepDoc vision runtime unavailable")
     _, two_col_pdf = layout_pdfs
     full_text, meta = _parse(two_col_pdf)
 
@@ -176,7 +165,7 @@ def test_golden_two_column_reading_order(layout_pdfs):
 
 
 @pytest.mark.slow
-def test_golden_appendix_four_column_content_survives(layout_pdfs):
+def test_golden_appendix_four_column_content_survives(layout_pdfs, deepdoc_vision_models):
     """四栏附录页金样：附录 64 行全部保留（text entry 或 table entry 之一），
     且保留途径内部行序正确——分栏全局回退不得把内容砍乱/砍丢。
 
@@ -184,8 +173,6 @@ def test_golden_appendix_four_column_content_survives(layout_pdfs):
     短行），silhouette 豁免尊重 4 栏结论，TSR 结构化 16×4 全量收进 table
     entry——这是流水线对网格版面的合法解读。完整性校验必须同时覆盖两种
     去向，锁「内容零丢失」而非「entry 种类」。"""
-    if not _vision_available():
-        pytest.skip("DeepDoc vision runtime unavailable")
     _, two_col_pdf = layout_pdfs
     full_text, meta = _parse(two_col_pdf)
 
