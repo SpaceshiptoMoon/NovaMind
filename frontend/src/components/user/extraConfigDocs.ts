@@ -65,8 +65,9 @@ function capabilityFields(): ExtraConfigField[] {
     {
       key: 'thinking',
       type: 'boolean',
+      default: false,
       desc: '思考开关（跨协议统一键）：ollama→think、openai 兼容→enable_thinking、anthropic→thinking+预算',
-      note: '显式声明优先于厂商推断；未声明时跟随服务端默认/厂商推断',
+      note: 'false=显式关（openai/anthropic 与服务端默认同行为；ollama 思考模型推荐关），true=强制开；显式声明优先于厂商推断',
     },
     {
       key: 'top_k',
@@ -171,6 +172,17 @@ function openAiFamilyFields(): ExtraConfigField[] {
  *     protocol: 协议名；未选时返回协议中立子集（构造参数 + 能力声明）。
  */
 export function extraConfigFields(t: ModelType, protocol?: Protocol): ExtraConfigField[] {
+  return dedupeByKey(extraConfigFieldsRaw(t, protocol))
+}
+
+/** 按 key 去重：协议分线条目覆盖协议中立组的同键默认值（如 ollama top_k: 40） */
+function dedupeByKey(fields: ExtraConfigField[]): ExtraConfigField[] {
+  const seen = new Map<string, ExtraConfigField>()
+  for (const f of fields) seen.set(f.key, f)
+  return [...seen.values()]
+}
+
+function extraConfigFieldsRaw(t: ModelType, protocol?: Protocol): ExtraConfigField[] {
   if (t === 'embedding') {
     return [
       ...commonFields(60),
@@ -215,6 +227,13 @@ export function extraConfigFields(t: ModelType, protocol?: Protocol): ExtraConfi
   if (protocol === 'ollama') {
     return [
       ...base,
+      {
+        key: 'top_k',
+        type: 'number',
+        default: 40,
+        desc: '采样候选数（跨协议统一键）：ollama→options.top_k',
+        note: '默认 40 即 Ollama 官方默认值，行为保持',
+      },
       {
         key: 'num_ctx',
         type: 'number',
