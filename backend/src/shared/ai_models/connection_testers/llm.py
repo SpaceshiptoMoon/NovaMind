@@ -85,6 +85,9 @@ async def probe_llm_connection(
         base_url=base_url or "",
         model_name=model,
         quirks=quirks,
+        # 快照透传：探针按用户配置的真实调用形态验证（options/extra_body 整包）
+        model_options=(extra_config or {}).get("options"),
+        snapshot_extra_body=(extra_config or {}).get("extra_body"),
     )
     content = await probe_with_ladder(client, quirks)
     # 空 content 视为失败：thinking 强制模型可能把 max_tokens 全部耗在思考上

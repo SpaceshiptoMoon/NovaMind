@@ -1,0 +1,195 @@
+"""快照透传回归测试：extra_config.options / extra_body 整包直达调用。
+
+快照语义（2026-12-23）：用户模型配置里声明的模型原生参数集必须影响最终
+调用——ollama 线经 extra_config.options 并入请求 options（top_k/repeat_penalty/
+min_p/seed/stop… 原生参数全集），openai 兼容家族经 extra_config.extra_body
+并入请求 extra_body（top_k/frequency_penalty/…）。
+
+不变量（正反两用例）：
+1. 快照键流入 payload（此前静默忽略，声明与行为相悖）；
+2. 调用级显式参数优先：调用方传的 temperature/top_p/seed 与调用侧管理键
+   （prompt_cache_key/thinking_budget）不被快照覆盖；
+3. 快照 seed/stop 在调用方未传（None）时生效；
+4. 非字典声明静默忽略（快照解析永不失败）。
+"""
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from novamind.shared.ai_models.llm.ollama_llm import OllamaLLM
+from novamind.shared.ai_models.llm.openai_compatible import OpenAICompatibleLLM
+
+pytestmark = pytest.mark.unit
+
+
+# ========== ollama 线：extra_config.options → payload["options"] ==========
+
+
+def _make_ollama(model_options) -> OllamaLLM:
+    llm = OllamaLLM.__new__(OllamaLLM)
+    llm.api_key = ""
+    llm.base_url = "http://localhost:11434"
+    llm.model = "qwen3.5:0.8b"
+    llm.timeout = 30
+    llm.max_retries = 1
+    llm._semaphore = None
+    llm._max_concurrent = 5
+    llm.default_system_prompt = "You are a helpful assistant."
+    llm.model_options = model_options if isinstance(model_options, dict) else None
+    llm.quirks = None
+    llm._http_client = None
+    llm._http_client_lock = None
+    return llm
+
+
+def _ollama_ok(payload: dict) -> MagicMock:
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.json = MagicMock(return_value=payload)
+    resp.raise_for_status = MagicMock()
+    return resp
+
+
+@pytest.mark.asyncio
+async def test_ollama_snapshot_options_flow_into_payload():
+    """快照 options 键（top_k/repeat_penalty）整包并入请求 options。"""
+    llm = _make_ollama({"top_k": 20, "repeat_penalty": 1.1})
+    llm._get_http_client = AsyncMock(return_value=MagicMock(
+        post=AsyncMock(return_value=_ollama_ok(
+            {"message": {"content": "你好"}, "eval_count": 2},
+        ))
+    ))
+
+    await llm.generate_text(prompt="hi")
+    payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
+    assert payload["options"]["top_k"] == 20
+    assert payload["options"]["repeat_penalty"] == 1.1
+
+
+@pytest.mark.asyncio
+async def test_ollama_managed_keys_beat_snapshot():
+    """调用级显式参数优先：快照 temperature/top_p/num_predict 不覆盖调用值。"""
+    llm = _make_ollama({"temperature": 0.1, "top_p": 0.1, "num_predict": 1})
+    llm._get_http_client = AsyncMock(return_value=MagicMock(
+        post=AsyncMock(return_value=_ollama_ok(
+            {"message": {"content": "你好"}, "eval_count": 2},
+        ))
+    ))
+
+    await llm.generate_text(prompt="hi", max_tokens=300, temperature=0.7, top_p=0.8)
+    payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
+    assert payload["options"]["temperature"] == 0.7
+    assert payload["options"]["top_p"] == 0.8
+    assert payload["options"]["num_predict"] == 300
+
+
+@pytest.mark.asyncio
+async def test_ollama_snapshot_seed_applies_when_caller_unset():
+    """快照 seed 在调用方未传（None）时生效；调用方传值则调用方优先。"""
+    llm = _make_ollama({"seed": 42})
+    llm._get_http_client = AsyncMock(return_value=MagicMock(
+        post=AsyncMock(return_value=_ollama_ok(
+            {"message": {"content": "你好"}, "eval_count": 2},
+        ))
+    ))
+
+    await llm.generate_text(prompt="hi")
+    payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
+    assert payload["options"]["seed"] == 42
+
+    await llm.generate_text(prompt="hi", seed=7)
+    payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
+    assert payload["options"]["seed"] == 7
+
+
+@pytest.mark.asyncio
+async def test_ollama_non_dict_options_silently_ignored():
+    """非字典声明静默忽略（快照解析永不失败），payload 不被污染。"""
+    llm = _make_ollama("top_k=20")
+    assert llm.model_options is None
+    llm._get_http_client = AsyncMock(return_value=MagicMock(
+        post=AsyncMock(return_value=_ollama_ok(
+            {"message": {"content": "你好"}, "eval_count": 2},
+        ))
+    ))
+
+    await llm.generate_text(prompt="hi")
+    payload = llm._get_http_client.return_value.post.call_args.kwargs["json"]
+    assert set(payload["options"]) == {"num_predict", "temperature", "top_p"}
+
+
+# ========== openai 兼容家族：extra_config.extra_body → 请求 extra_body ==========
+
+
+def _make_openai(snapshot_extra_body) -> OpenAICompatibleLLM:
+    with patch("novamind.shared.ai_models.llm.openai_compatible.AsyncOpenAI"):
+        return OpenAICompatibleLLM(
+            api_key="test-key", base_url="http://test", model_name="test-model",
+            snapshot_extra_body=snapshot_extra_body,
+        )
+
+
+def _openai_ok(content: str = "ok") -> MagicMock:
+    resp = MagicMock()
+    resp.choices = [MagicMock()]
+    resp.choices[0].message.content = content
+    resp.usage.completion_tokens = 10
+    return resp
+
+
+@pytest.mark.asyncio
+async def test_openai_snapshot_extra_body_flows():
+    """快照 extra_body 键（top_k）并入请求 extra_body。"""
+    client = _make_openai({"top_k": 40})
+    captured = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _openai_ok()
+
+    client.client.chat.completions.create = AsyncMock(side_effect=fake_create)
+
+    await client.generate_text("hi", max_tokens=100)
+    assert captured["extra_body"]["top_k"] == 40
+
+
+@pytest.mark.asyncio
+async def test_openai_managed_keys_beat_snapshot():
+    """调用侧管理键优先：prompt_cache_key/thinking_budget 不被快照覆盖。"""
+    client = _make_openai({
+        "prompt_cache_key": "snapshot-key",
+        "thinking_budget": 16,
+        "top_k": 40,
+    })
+    captured = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _openai_ok()
+
+    client._prompt_cache_key = "caller-key"
+    client.client.chat.completions.create = AsyncMock(side_effect=fake_create)
+
+    await client.generate_text("hi", max_tokens=2048, enable_thinking=True)
+    extra = captured["extra_body"]
+    assert extra["prompt_cache_key"] == "caller-key"
+    assert extra["thinking_budget"] == max(int(2048 * client.quirks.thinking_budget_ratio), 16)
+    assert extra["top_k"] == 40
+
+
+@pytest.mark.asyncio
+async def test_openai_non_dict_extra_body_silently_ignored():
+    """非字典声明静默忽略（快照解析永不失败），请求不被污染。"""
+    client = _make_openai("top_k=40")
+    assert client.snapshot_extra_body is None
+    captured = {}
+
+    async def fake_create(**kwargs):
+        captured.update(kwargs)
+        return _openai_ok()
+
+    client.client.chat.completions.create = AsyncMock(side_effect=fake_create)
+
+    await client.generate_text("hi", max_tokens=100)
+    assert "top_k" not in captured.get("extra_body", {})

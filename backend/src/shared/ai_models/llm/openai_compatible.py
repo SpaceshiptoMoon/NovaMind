@@ -106,6 +106,7 @@ class OpenAICompatibleLLM(BaseLLM):
         default_system_prompt: str = "You are a helpful assistant.",
         prompt_cache_key: str | None = None,
         quirks: LLMQuirks | None = None,
+        snapshot_extra_body: dict | None = None,
         **kwargs,
     ):
         """
@@ -138,6 +139,12 @@ class OpenAICompatibleLLM(BaseLLM):
         )
         self.default_system_prompt = default_system_prompt
         self._prompt_cache_key = prompt_cache_key
+        # 快照透传（2026-12-23）：extra_config.extra_body 整包并入请求
+        # extra_body，用户可声明供应商原生参数（top_k/frequency_penalty/…）；
+        # 调用级管理键（prompt_cache_key/thinking_budget）优先不被覆盖
+        self.snapshot_extra_body = (
+            snapshot_extra_body if isinstance(snapshot_extra_body, dict) else None
+        )
         self.quirks = quirks if quirks is not None else resolve_quirks(base_url, model_name)
 
         # OpenAI 客户端：禁用 SDK 内置重试，由 tenacity 统一管理重试。
@@ -220,6 +227,13 @@ class OpenAICompatibleLLM(BaseLLM):
         """
         self._apply_prompt_cache_key(extra_body)
         self._apply_thinking_budget(extra_body, max_tokens)
+        # 快照透传：extra_body 键 setdefault 并入，管理键（prompt_cache_key/
+        # thinking_budget）已先行写入、不被快照覆盖；getattr 兜底与旧测试桩
+        # （__new__ 式构造无此属性）兼容
+        snapshot = getattr(self, "snapshot_extra_body", None)
+        if isinstance(snapshot, dict):
+            for key, value in snapshot.items():
+                extra_body.setdefault(key, value)
 
     def _resolve_thinking(
         self, thinking: bool | str | None, enable_thinking: bool

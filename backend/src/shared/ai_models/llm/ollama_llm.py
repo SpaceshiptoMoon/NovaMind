@@ -53,6 +53,7 @@ class OllamaLLM(BaseLLM):
         max_retries: int = 3,
         max_concurrent: int = 10,
         default_system_prompt: str = "You are a helpful assistant.",
+        model_options: dict | None = None,
         **kwargs,
     ):
         """
@@ -76,6 +77,10 @@ class OllamaLLM(BaseLLM):
             max_concurrent=max_concurrent,
         )
         self.default_system_prompt = default_system_prompt
+        # 快照透传（2026-12-23）：extra_config.options 整包并入请求 options，
+        # 用户可声明 Ollama 原生参数全集（top_k/repeat_penalty/min_p/seed…）；
+        # 调用级显式参数与 quirks.num_ctx 先行写入、快照 setdefault 不覆盖
+        self.model_options = model_options if isinstance(model_options, dict) else None
         self._http_client: httpx.AsyncClient | None = None
         self._http_client_lock: asyncio.Lock | None = None
 
@@ -120,6 +125,25 @@ class OllamaLLM(BaseLLM):
             {"role": "system", "content": self.default_system_prompt},
             {"role": "user", "content": prompt},
         ]
+
+    def _apply_snapshot_options(self, payload: dict) -> None:
+        """快照透传：model_options 并入请求 options，调用级显式参数优先。
+
+        用户快照（extra_config.options）声明 Ollama 原生参数全集
+        （top_k/repeat_penalty/min_p/seed/stop/num_ctx…）；调用级显式参数
+        与 quirks.num_ctx 已先行写入本 payload，本方法 setdefault 只补
+        调用方未管理的键，不覆盖任何显式值。
+
+        Args:
+            payload: 请求 payload，原地并入快照 options。
+        """
+        # getattr 兜底与 _declared_think 同款：__new__ 式测试桩/旧构造链无此属性
+        snapshot = getattr(self, "model_options", None)
+        if not isinstance(snapshot, dict) or not snapshot:
+            return
+        options = payload.setdefault("options", {})
+        for key, value in snapshot.items():
+            options.setdefault(key, value)
 
     @retry(
         stop=InstanceRetryStop(),
@@ -186,6 +210,7 @@ class OllamaLLM(BaseLLM):
                 payload["options"]["stop"] = [stop] if isinstance(stop, str) else list(stop)
             if seed is not None:
                 payload["options"]["seed"] = seed
+            self._apply_snapshot_options(payload)
 
             response = await client.post(f"{self.base_url}/api/chat", json=payload)
             try:
@@ -263,6 +288,7 @@ class OllamaLLM(BaseLLM):
                 payload["options"]["stop"] = [stop] if isinstance(stop, str) else list(stop)
             if seed is not None:
                 payload["options"]["seed"] = seed
+            self._apply_snapshot_options(payload)
 
             async with client.stream(
                 "POST", f"{self.base_url}/api/chat", json=payload
@@ -344,6 +370,7 @@ class OllamaLLM(BaseLLM):
                 payload["options"]["stop"] = [stop] if isinstance(stop, str) else list(stop)
             if seed is not None:
                 payload["options"]["seed"] = seed
+            self._apply_snapshot_options(payload)
             if tools:
                 payload["tools"] = [
                     (tool.get("function") or tool) for tool in tools

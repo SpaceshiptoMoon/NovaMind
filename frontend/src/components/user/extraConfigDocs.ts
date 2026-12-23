@@ -95,6 +95,12 @@ function openAiFamilyFields(): ExtraConfigField[] {
       desc: '思考预算占 max_tokens 的比例封顶（[0,1]，默认 0.5）；越界/非法值静默回落默认',
       note: '仅 enable_thinking=true 时生效；不支持该字段的服务商自动忽略',
     },
+    {
+      key: 'extra_body',
+      type: 'string',
+      desc: '供应商原生参数集（JSON 对象）：top_k/frequency_penalty/rope_scaling 等，整包并入请求 extra_body；prompt_cache_key/thinking_budget 以调用侧管理为准',
+      note: '仅 openai 兼容家族；快照透传，示例 {"top_k": 40}',
+    },
   ]
 }
 
@@ -155,6 +161,13 @@ export function extraConfigFields(t: ModelType, protocol?: Protocol): ExtraConfi
         type: 'number',
         desc: '上下文窗口 token 数（不配则跟随服务端默认，RAG 长提示可能被静默截断）',
         note: '仅 ollama 协议；部署物理属性，长上下文场景显式声明',
+      },
+      {
+        key: 'options',
+        type: 'string',
+        desc: 'Ollama 原生参数集（JSON 对象）：top_k/repeat_penalty/min_p/seed/stop 等，整包并入每次请求；temperature/top_p/num_predict 以调用时显式参数为准',
+        note: '仅 ollama 协议；快照透传，示例 {"top_k": 20, "repeat_penalty": 1.1}',
+      },
       },
     ]
   }

@@ -34,6 +34,8 @@ def create_llm_client(
     max_retries: int = 3,
     max_concurrent: int = 10,
     quirks: LLMQuirks | None = None,
+    model_options: dict | None = None,
+    snapshot_extra_body: dict | None = None,
     **kwargs,
 ) -> BaseLLM:
     """
@@ -49,6 +51,10 @@ def create_llm_client(
         max_concurrent: 最大并发数
         quirks: provider/model 怪癖声明；None 时 OpenAI 兼容客户端按
             base_url+model 自动解析，其他协议客户端忽略。
+        model_options: Ollama 快照透传（extra_config.options 整包），并入请求
+            options，调用级显式参数优先；其他协议忽略。
+        snapshot_extra_body: openai 兼容家族快照透传（extra_config.extra_body
+            整包），并入请求 extra_body，管理键优先；其他协议忽略。
         **kwargs: 协议特定的额外参数
 
     Returns:
@@ -67,6 +73,10 @@ def create_llm_client(
     }
     if quirks is not None:
         common_kwargs["quirks"] = quirks
+    if model_options is not None:
+        common_kwargs["model_options"] = model_options
+    if snapshot_extra_body is not None:
+        common_kwargs["snapshot_extra_body"] = snapshot_extra_body
 
     cls = _LLM_REGISTRY.get(protocol or "")
     if cls is None:

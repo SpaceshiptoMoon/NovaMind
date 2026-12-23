@@ -672,6 +672,9 @@ class ModelConfigService:
                 max_concurrent=_bounded_knob((c.extra_config or {}).get("max_concurrent"), 5, 1, 100),
                 prompt_cache_key=self._resolve_prompt_cache_key(c.extra_config, c.model),
                 quirks=resolve_quirks(c.base_url, c.model, c.extra_config),
+                # 快照透传（2026-12-23）：模型原生参数整包直达调用
+                model_options=(c.extra_config or {}).get("options"),
+                snapshot_extra_body=(c.extra_config or {}).get("extra_body"),
             ),
         )
 
@@ -756,6 +759,9 @@ class ModelConfigService:
                     max_concurrent=_bounded_knob((c.extra_config or {}).get("max_concurrent"), 5, 1, 100),
                     prompt_cache_key=self._resolve_prompt_cache_key(c.extra_config, c.model),
                     quirks=resolve_quirks(c.base_url, c.model, c.extra_config),
+                    # 快照透传：模型原生参数整包直达调用（20 缩进 VLM 版）
+                    model_options=(c.extra_config or {}).get("options"),
+                    snapshot_extra_body=(c.extra_config or {}).get("extra_body"),
                 ),
             )
         except ModelConfigNotFoundError:
@@ -774,6 +780,9 @@ class ModelConfigService:
                     max_concurrent=_bounded_knob((c.extra_config or {}).get("max_concurrent"), 5, 1, 100),
                     prompt_cache_key=self._resolve_prompt_cache_key(c.extra_config, c.model),
                     quirks=resolve_quirks(c.base_url, c.model, c.extra_config),
+                    # 快照透传：模型原生参数整包直达调用（20 缩进 VLM 版）
+                    model_options=(c.extra_config or {}).get("options"),
+                    snapshot_extra_body=(c.extra_config or {}).get("extra_body"),
                 ),
             )
 
