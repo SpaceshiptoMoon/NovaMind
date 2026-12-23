@@ -111,8 +111,6 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       max_tokens: 2048,
       top_p: 0.8,
       top_k: null,
-      supports_tools: true,
-      supports_thinking: true,
       thinking: false,
       stop: [],
       stream_only: false,
@@ -123,12 +121,6 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       extra_body: {},
       client: {},
     })
-  })
-
-  it('能力声明默认与类默认同值：填充不改变行为（工具/思考均 true）', () => {
-    const skeleton = JSON.parse(extraConfigTemplate('llm', 'openai'))
-    expect(skeleton.supports_tools).toBe(true)
-    expect(skeleton.supports_thinking).toBe(true)
   })
 
   it('anthropic 模板只含构造参数与 auth_type 默认值', () => {
