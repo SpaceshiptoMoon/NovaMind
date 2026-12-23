@@ -38,8 +38,6 @@ from tenacity import (
 
 logger = get_logger(__name__)
 
-# 服务商强制 enable_thinking 的错误特征（如 DashScope qwen3.8 系列强制 True，
-# 客户端默认 False 会被 400 拒绝）。命中后按服务商要求的值自适应重试一次。
 class OpenAICompatibleLLM(BaseLLM):
     """
     OpenAI 兼容 LLM 客户端
@@ -53,7 +51,7 @@ class OpenAICompatibleLLM(BaseLLM):
     quirks: LLMQuirks = LLMQuirks()
 
     # OpenAI 兼容协议：全实现类（工具调用 + thinking 经 extra_body 透传，
-    # 不支持的服务商由 reactive 重试兜底）。
+    # 不支持的服务商如实报错，经快照声明适配）。
     capabilities = LLMCapabilities(tools=True, thinking=True)
 
     def __init__(
@@ -491,7 +489,7 @@ class OpenAICompatibleLLM(BaseLLM):
                     elapsed_s=round(elapsed, 1),
                 )
 
-    # ==================== Thinking 模式适配层覆写 ====================
+    # ==================== 结构化生成（提取 reasoning_content） ====================
 
     async def generate_text_structured(
         self,

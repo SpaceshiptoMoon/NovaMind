@@ -1,4 +1,4 @@
-"""LLM 连通性探针（quirks 声明驱动梯子 + reactive 回退），shared 层公共设施。
+"""LLM 连通性探针（快照/注册表声明驱动分派），shared 层公共设施。
 
 原实现是 user ModelConfigService._test_llm（与 ModelTestRequest schema 耦合）；
 2026-11-12 下沉为原始参数入口，供两个消费方共用：
@@ -9,7 +9,7 @@
 
 探针梯子：声明 stream_only → 直接流式探针（免付必败的第一次 400）；
 声明 force_thinking → 直带 enable_thinking=True；未声明 → 非流式探针，
-失败后按错误特征 reactive 回退（thinking 强制 / stream-only）；两层回退
+失败后如实翻译抛出——未声明的服务商约束经模型快照 extra_config 声明适配
 仍失败 → 最末档流式+thinking 组合探针（异常直接翻译抛出，防循环）。
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Any
 from novamind.shared.ai_models.base_model import BaseLLM
 from novamind.shared.ai_models.errors import translate_provider_error
 from novamind.shared.ai_models.llm import create_llm_client
-from novamind.shared.ai_models.llm.quirks import LLMQuirks, is_stream_only_error, resolve_quirks
+from novamind.shared.ai_models.llm.quirks import LLMQuirks, resolve_quirks
 
 # 探针预算放宽到 512：思考 token 计入 completion 预算（对齐 LiteLLM
 # health_check_max_tokens_reasoning 的同类问题），10 会被思考吃满导致
@@ -100,26 +100,11 @@ async def probe_llm_connection(
         )
 
 
-async def _probe_stream_with_thinking(client: BaseLLM) -> str:
-    """组合探针：流式 + thinking 同时开启（二维联合约束的最末档）。
-
-    服务商要求「流式且 thinking」时，单维回退各必败；本档两特征同时携带。
-    异常由调用方直接翻译抛出，不再回退（防循环）。
-    """
-    chunks: list[str] = []
-    async for chunk in client.generate_text_stream(
-        prompt="Hello", max_tokens=_PROBE_THINKING_MAX_TOKENS, temperature=0.1,
-        enable_thinking=True,
-    ):
-        chunks.append(chunk)
-    return "".join(chunks)
-
-
 async def probe_with_ladder(client: BaseLLM, quirks: LLMQuirks) -> str:
-    """quirks 声明驱动探针梯子 + reactive 回退（llm/vlm 两线共用核心）。
+    """quirks 声明驱动探针分派（llm/vlm 两线共用核心）。
 
-    梯子：直探失败后按错误特征单维回退（thinking 强制 / stream-only）；
-    回退仍失败进入最末档组合探针（流式+thinking），组合档异常直接翻译抛出。
+    按声明分派调用形态：stream_only → 流式探针；force_thinking → 带思考探针；
+    默认 → 普通探针。失败如实翻译抛出（无 reactive 回退）。
 
     Args:
         client: 已构造的客户端（llm 或 vlm 线工厂产物）。
@@ -131,9 +116,13 @@ async def probe_with_ladder(client: BaseLLM, quirks: LLMQuirks) -> str:
     Raises:
         Exception: 请求失败（已 translate_provider_error 翻译为中文人话）。
     """
+    # 声明驱动分派：快照/注册表声明什么，探针就按什么形态调用；失败如实翻译
+    # 抛出——未声明的服务商约束（强制 thinking/仅流式）会在模型快照
+    # extra_config 声明 stream_only/force_thinking 后适配，不做报错文本解析式
+    # reactive 回退（兼容性差，2026-12-23 移除）。
     try:
         if quirks.stream_only:
-            # 声明命中：直接流式探针，收到任意内容块即视为可达
+            # 直接流式探针，收到任意内容块即视为可达
             return await probe_llm_stream(client)
         if quirks.force_thinking:
             return await client.generate_text(
@@ -144,29 +133,7 @@ async def probe_with_ladder(client: BaseLLM, quirks: LLMQuirks) -> str:
             prompt="Hello", max_tokens=_PROBE_MAX_TOKENS, temperature=0.1
         )
     except Exception as e:
-        error_msg = str(e)
-        try:
-            if "enable_thinking" in error_msg.lower():
-                try:
-                    # thinking 回退（2048：512 + thinking 会造违约请求体）
-                    return await client.generate_text(
-                        prompt="Hello", max_tokens=_PROBE_THINKING_MAX_TOKENS,
-                        temperature=0.1, enable_thinking=True,
-                    )
-                except Exception:
-                    # 回退仍失败 → 最末档组合探针（补对方维度：流式）
-                    return await _probe_stream_with_thinking(client)
-            if is_stream_only_error(error_msg):
-                try:
-                    # reactive 兜底：声明漏了 stream-only 时的运行时回退
-                    return await probe_llm_stream(client)
-                except Exception:
-                    # 回退仍失败 → 最末档组合探针（补对方维度：thinking）
-                    return await _probe_stream_with_thinking(client)
-        except Exception as fallback_err:
-            # 组合档失败不再回退（防循环），统一翻译抛出
-            raise translate_provider_error(fallback_err, model=client.model) from fallback_err
-        # 统一错误翻译：403/404 等得到中文人话（未开通/模型不存在/额度耗尽）
+        # 统一错误翻译：403/404/400 等得到中文人话（未开通/模型不存在/参数约束）
         raise translate_provider_error(e, model=client.model) from e
 
 

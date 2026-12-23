@@ -217,9 +217,8 @@ async def test_openai_client_options_passthrough():
 async def test_openai_managed_keys_not_hijackable():
     """托管键不可被快照劫持：api_key/timeout 恒取一等列与 tenacity 契约。"""
     with patch("novamind.shared.ai_models.llm.openai_compatible.AsyncOpenAI") as mock_ctor:
-        from novamind.shared.ai_models.llm import create_llm_client
-
         import httpx
+        from novamind.shared.ai_models.llm import create_llm_client
 
         client = create_llm_client(
             protocol="openai", base_url="http://test", model_name="m",

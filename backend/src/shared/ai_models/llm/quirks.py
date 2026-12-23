@@ -81,9 +81,8 @@ _QUIRK_RULES: tuple[_QuirkRule, ...] = (
         model_pattern=r"glm-4\.5",
         quirks=LLMQuirks(stream_only=True),
     ),
-    # DashScope qwen3 系：服务商强制 enable_thinking=True（openai_compatible
-    # _restricted_thinking_value 的 reactive 重试即为此而设；声明后探针直带，
-    # 省掉一次必败 400）
+    # DashScope qwen3 系：服务商强制 enable_thinking=True（探针与运行时请求
+    # 均直带，省掉一次必败 400）
     _QuirkRule(
         base_url_pattern="dashscope.aliyuncs.com",
         model_pattern=r"^qwen3",
@@ -227,18 +226,3 @@ def resolve_quirks(
 
 
 # stream-only 类错误的通用判据：错误文本含 stream 且命中服务商典型措辞
-_STREAM_ONLY_PATTERNS = ("only support", "only_support", "stream mode")
-
-
-def is_stream_only_error(error_msg: str) -> bool:
-    """识别「模型仅支持流式调用」类服务端错误（stream-only 探针回退的判据）。
-
-    Args:
-        error_msg: LLM 服务端返回的错误文本。
-
-    Returns:
-        True 表示该错误源于非流式调用被拒（如 DashScope glm-4.5 的
-        "only support stream mode"），应改用流式探针重试。
-    """
-    lowered = error_msg.lower()
-    return "stream" in lowered and any(p in lowered for p in _STREAM_ONLY_PATTERNS)
