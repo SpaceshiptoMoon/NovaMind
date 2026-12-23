@@ -49,12 +49,14 @@ jobs:
         run: |
           uv run pytest -m unit -q -rf --tb=short 2>&1 | tee pytest_unit.log
           code=${PIPESTATUS[0]}
+          echo "::error ::pytest exit=$code"
           grep -E "^FAILED" pytest_unit.log | while read -r line; do
             echo "::error ::$line"
           done
           if [ $code -ne 0 ] && ! grep -qE "^FAILED" pytest_unit.log; then
             echo "::error ::unit 非测试失败退出，日志尾部："
-            tail -60 pytest_unit.log | while IFS= read -r line; do
+            # 行号前缀防 GitHub 同文注解去重抹掉 traceback
+            tail -60 pytest_unit.log | nl -ba | while IFS= read -r line; do
               echo "::error ::$line"
             done
           fi
