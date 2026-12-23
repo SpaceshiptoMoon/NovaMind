@@ -47,7 +47,33 @@
         >
       </div>
 
-      <el-table :data="rowsForType(selectedType)" size="small" class="rows-table">
+      <div class="table-toolbar">
+        <el-input
+          v-model="searchKeyword"
+          placeholder="搜索模型名 / Base URL"
+          clearable
+          :prefix-icon="Search"
+          size="small"
+          class="search-input"
+        />
+        <el-select
+          v-model="protocolFilter"
+          placeholder="全部协议"
+          clearable
+          size="small"
+          class="protocol-filter"
+        >
+          <el-option v-for="p in protocolsInRows" :key="p" :label="p" :value="p" />
+        </el-select>
+        <span class="result-count">{{ filteredRows.length }} 个模型</span>
+      </div>
+
+      <el-table
+        :data="filteredRows"
+        size="small"
+        class="rows-table"
+        empty-text="无匹配模型（调整协议筛选或搜索词）"
+      >
         <el-table-column prop="model" label="模型" min-width="200" show-overflow-tooltip>
           <template #default="{ row }: { row: ModelConfig }">
             <span class="mono-text">{{ row.model }}</span>
@@ -104,8 +130,8 @@
  * 展示 支持协议 → 绑定的模型配置（跨实例聚合，含经典内联行）。
  * 「+ 绑定模型配置」打开向导并预选类型；行为全部上抛父层。
  */
-import { ref } from 'vue'
-import { MoreFilled } from '@element-plus/icons-vue'
+import { computed, ref, watch } from 'vue'
+import { MoreFilled, Search } from '@element-plus/icons-vue'
 import type { ModelConfig, ModelType } from '@/api/types'
 import { MODEL_TYPE_HINTS, MODEL_TYPE_LABELS, MODEL_TYPE_ORDER } from './modelDisplay'
 
@@ -124,10 +150,40 @@ const emit = defineEmits<{
 }>()
 
 const selectedType = ref<ModelType>('llm')
+/** 协议筛选（切类型自动复位——不同类型的协议集合不同） */
+const protocolFilter = ref('')
+/** 搜索词：匹配模型名或 Base URL（不区分大小写），切类型保留 */
+const searchKeyword = ref('')
 
 function rowsForType(t: ModelType): ModelConfig[] {
   return props.configs.filter((m) => m.model_type === t)
 }
+
+/** 当前类型行（应用协议筛选与搜索词后的表格数据） */
+const filteredRows = computed(() => {
+  const kw = searchKeyword.value.trim().toLowerCase()
+  return rowsForType(selectedType.value).filter((m) => {
+    if (protocolFilter.value && m.protocol !== protocolFilter.value) return false
+    if (!kw) return true
+    return (
+      m.model.toLowerCase().includes(kw) || (m.base_url ?? '').toLowerCase().includes(kw)
+    )
+  })
+})
+
+/** 当前类型已绑定行中实际出现的协议集合（筛选下拉选项，保持出现序） */
+const protocolsInRows = computed(() => {
+  const seen: string[] = []
+  for (const m of rowsForType(selectedType.value)) {
+    if (!seen.includes(m.protocol)) seen.push(m.protocol)
+  }
+  return seen
+})
+
+// 切类型时复位协议筛选（协议集合随类型变化，保留旧值会出现空筛选结果）
+watch(selectedType, () => {
+  protocolFilter.value = ''
+})
 
 function boundCount(t: ModelType): number {
   return rowsForType(t).length
@@ -269,6 +325,26 @@ html[data-theme='dark'] .type-block {
 .no-protocol {
   font-size: var(--text-sm);
   color: var(--color-text-faint);
+}
+
+.table-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+
+.search-input {
+  width: 220px;
+}
+
+.protocol-filter {
+  width: 150px;
+}
+
+.result-count {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 
 .rows-table {
