@@ -5,7 +5,6 @@ OpenAI 兼容 LLM 客户端
 OpenAI、智谱 AI、阿里云 DashScope、硅基流动、本地 vLLM/Ollama 等
 """
 
-import re
 import time
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -26,7 +25,6 @@ from novamind.shared.ai_models.embedding.openai_compatible import OPENAI_RETRY_E
 from novamind.shared.ai_models.errors import translate_provider_error
 from novamind.shared.ai_models.llm.quirks import (
     LLMQuirks,
-    is_stream_only_error,
     normalize_thinking,
     resolve_quirks,
 )
@@ -42,43 +40,6 @@ logger = get_logger(__name__)
 
 # 服务商强制 enable_thinking 的错误特征（如 DashScope qwen3.8 系列强制 True，
 # 客户端默认 False 会被 400 拒绝）。命中后按服务商要求的值自适应重试一次。
-_THINKING_RESTRICTED_PATTERN = "enable_thinking"
-_THINKING_RESTRICTED_HINT = "restricted to "
-
-# R8 剥参降级白名单：新透传参数遭 4xx 拒绝（错误文本含参数名）时剥参重试一轮。
-# 仅覆盖第三方兼容层支持参差的参数；enable_thinking 由上方 restricted-thinking
-# 自适应重试负责，不在此列。
-_DROPPABLE_REQUEST_PARAMS = ("stop", "seed", "reasoning_effort")
-
-# thinking 模式的默认思考预算系数已迁至 quirks.LLMQuirks.thinking_budget_ratio
-#（依据 2026-10-05 实测 qwen3.8-2.4t-a95b：reasoning 无界时会吃满输出预算导致
-# content 为空；0.5 让正文永远有输出空间，DashScope 对 qwen3 系列实测生效）。
-# 本文件保留 reactive 自适应重试，作为声明层漏配时的运行时兜底。
-
-
-def _restricted_thinking_value(exc: BaseException) -> bool | None:
-    """从 400 错误信息解析服务商强制要求的 enable_thinking 值。
-
-    Args:
-        exc: 服务商返回的异常。
-
-    Returns:
-        强制要求的布尔值；非该类约束错误时返回 None（不干预）。
-    """
-    text = str(exc)
-    if _THINKING_RESTRICTED_PATTERN not in text:
-        return None
-    idx = text.find(_THINKING_RESTRICTED_HINT)
-    if idx < 0:
-        return None
-    tail = text[idx + len(_THINKING_RESTRICTED_HINT):].lstrip()
-    if tail.startswith("True"):
-        return True
-    if tail.startswith("False"):
-        return False
-    return None
-
-
 class OpenAICompatibleLLM(BaseLLM):
     """
     OpenAI 兼容 LLM 客户端
@@ -288,43 +249,6 @@ class OpenAICompatibleLLM(BaseLLM):
             return None, None
         return bool(value), None
 
-    async def _chat_create_with_param_fallback(self, kwargs: dict[str, Any]) -> Any:
-        """chat.completions.create + 新透传参数剥参降级（规则 R8）。
-
-        第三方兼容层对 stop/seed/reasoning_effort 支持参差：4xx 错误文本含
-        参数名时剥掉该参数重试一轮（每参数至多一次），仍失败原样抛出——
-        退化行为是「能力缺失」而非「请求失败」。
-        """
-        dropped: set[str] = set()
-        while True:
-            try:
-                return await self.client.chat.completions.create(**kwargs)
-            except Exception as e:
-                status = getattr(e, "status_code", None)
-                if not isinstance(status, int) or not (400 <= status < 500):
-                    raise
-                lowered = str(e).lower()
-                target = next(
-                    (
-                        p
-                        for p in _DROPPABLE_REQUEST_PARAMS
-                        if p not in dropped
-                        and re.search(rf"\b{p}\b", lowered)
-                        and p in kwargs
-                    ),
-                    None,
-                )
-                if target is None:
-                    raise
-                dropped.add(target)
-                kwargs.pop(target)
-                logger.warning(
-                    "服务商拒绝参数，剥参降级重试",
-                    model=self.model,
-                    param=target,
-                    status=status,
-                )
-
     async def generate_text(
         self,
         prompt: str | list,
@@ -410,6 +334,12 @@ class OpenAICompatibleLLM(BaseLLM):
                 kwargs["stop"] = stop
             if seed is not None:
                 kwargs["seed"] = seed
+            # 声明驱动（快照/注册表）：force_thinking 模型运行时直带 enable_thinking=True
+            #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
+            # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
+            quirks = getattr(self, "quirks", None)
+            if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
+                enable_thinking = True
             thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
             extra_body: dict[str, Any] = {}
             if thinking_bool is not None:
@@ -429,61 +359,21 @@ class OpenAICompatibleLLM(BaseLLM):
             start_time = time.monotonic()
 
             try:
-                response = await self._chat_create_with_param_fallback(kwargs)
+                response = await self.client.chat.completions.create(**kwargs)
             except Exception as e:
-                # 双重兜底（quirks 声明漏了新 stream-only 模型时免于永久失败）：
-                # ① 服务商强制 enable_thinking 取值：按错误提示的值自适应重试一次
-                # ② stream-only 类 400：改走流式聚合重试一次
-                # 其余异常翻译为统一异常族后抛出。
-                forced = _restricted_thinking_value(e)
-                if forced is not None and forced is not thinking_bool:
-                    logger.warning(
-                        "服务商强制 enable_thinking 取值，自适应重试",
-                        model=self.model, forced_value=forced,
-                    )
-                    kwargs["extra_body"]["enable_thinking"] = forced
-                    self._apply_thinking_budget(kwargs["extra_body"], max_tokens)
-                    try:
-                        response = await self.client.chat.completions.create(**kwargs)
-                    except Exception as e2:
-                        # 重试支路与 else 主路径同收口：不翻译会让业务侧拿到英文
-                        # SDK 原文，且文档 worker 的额度归类被旁路（首败终判）
-                        logger.warning(
-                            "强制 thinking 自适应重试失败",
-                            model=self.model,
-                            error_type=type(e2).__name__,
-                            error=str(e2)[:200],
-                        )
-                        raise translate_provider_error(e2, model=self.model) from e2
-                elif is_stream_only_error(str(e)):
-                    logger.warning(
-                        "模型仅支持流式调用（未声明 stream_only），流式聚合重试",
-                        model=self.model,
-                    )
-                    chunks: list[str] = []
-                    async for chunk in self.generate_text_stream(
-                        prompt=prompt,
-                        max_tokens=max_tokens,
-                        temperature=temperature,
-                        top_p=top_p,
-                        enable_thinking=enable_thinking,
-                        thinking=thinking,
-                        stop=stop,
-                        seed=seed,
-                    ):
-                        chunks.append(chunk)
-                    return "".join(chunks)
-                else:
-                    elapsed = time.monotonic() - start_time
-                    logger.warning(
-                        "LLM 请求失败",
-                        model=self.model,
-                        error_type=type(e).__name__,
-                        error=str(e)[:200],
-                        elapsed_s=round(elapsed, 1),
-                        timeout=self.timeout,
-                    )
-                    raise translate_provider_error(e, model=self.model) from e
+                elapsed = time.monotonic() - start_time
+                logger.warning(
+                    "LLM 请求失败",
+                    model=self.model,
+                    error_type=type(e).__name__,
+                    error=str(e)[:200],
+                    elapsed_s=round(elapsed, 1),
+                    timeout=self.timeout,
+                )
+                # 未声明的服务商约束（强制 enable_thinking/仅流式等）如实翻译 400，
+                # 用户在快照 extra_config 声明即可适配；不做报错文本解析式
+                # reactive 重试（兼容性差，2026-12-23 移除）
+                raise translate_provider_error(e, model=self.model) from e
 
             elapsed = time.monotonic() - start_time
 
@@ -562,6 +452,12 @@ class OpenAICompatibleLLM(BaseLLM):
                     create_kwargs["stop"] = stop
                 if seed is not None:
                     create_kwargs["seed"] = seed
+                # 声明驱动（快照/注册表）：force_thinking 模型运行时直带 enable_thinking=True
+                #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
+                # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
+                quirks = getattr(self, "quirks", None)
+                if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
+                    enable_thinking = True
                 thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
                 create_kwargs["extra_body"] = {}
                 if thinking_bool is not None:
@@ -569,7 +465,7 @@ class OpenAICompatibleLLM(BaseLLM):
                 if reasoning_effort:
                     create_kwargs["reasoning_effort"] = reasoning_effort
                 self._prepare_extra_body(create_kwargs["extra_body"], max_tokens)
-                stream = await self._chat_create_with_param_fallback(create_kwargs)
+                stream = await self.client.chat.completions.create(**create_kwargs)
             except Exception as e:
                 elapsed = time.monotonic() - start_time
                 logger.warning(
@@ -639,6 +535,12 @@ class OpenAICompatibleLLM(BaseLLM):
                 kwargs["stop"] = stop
             if seed is not None:
                 kwargs["seed"] = seed
+            # 声明驱动（快照/注册表）：force_thinking 模型运行时直带 enable_thinking=True
+            #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
+            # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
+            quirks = getattr(self, "quirks", None)
+            if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
+                enable_thinking = True
             thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
             kwargs["extra_body"] = {}
             if thinking_bool is not None:
@@ -649,7 +551,7 @@ class OpenAICompatibleLLM(BaseLLM):
 
             start_time = time.monotonic()
             try:
-                response = await self._chat_create_with_param_fallback(kwargs)
+                response = await self.client.chat.completions.create(**kwargs)
             except Exception as e:
                 elapsed = time.monotonic() - start_time
                 logger.warning("LLM 请求失败", model=self.model, error=str(e)[:200], elapsed_s=round(elapsed, 1))
@@ -731,6 +633,12 @@ class OpenAICompatibleLLM(BaseLLM):
                 create_kwargs["stop"] = stop
             if seed is not None:
                 create_kwargs["seed"] = seed
+            # 声明驱动（快照/注册表）：force_thinking 模型运行时直带 enable_thinking=True
+            #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
+            # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
+            quirks = getattr(self, "quirks", None)
+            if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
+                enable_thinking = True
             thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
             create_kwargs["extra_body"] = {}
             if thinking_bool is not None:
@@ -740,7 +648,7 @@ class OpenAICompatibleLLM(BaseLLM):
             self._prepare_extra_body(create_kwargs["extra_body"], max_tokens)
 
             try:
-                stream = await self._chat_create_with_param_fallback(create_kwargs)
+                stream = await self.client.chat.completions.create(**create_kwargs)
             except Exception as e:
                 logger.warning("LLM 流式请求失败", model=self.model, error=str(e)[:200])
                 raise translate_provider_error(e, model=self.model) from e
@@ -821,6 +729,12 @@ class OpenAICompatibleLLM(BaseLLM):
                 kwargs["stop"] = stop
             if seed is not None:
                 kwargs["seed"] = seed
+            # 声明驱动（快照/注册表）：force_thinking 模型运行时直带 enable_thinking=True
+            #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
+            # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
+            quirks = getattr(self, "quirks", None)
+            if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
+                enable_thinking = True
             thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
             kwargs["extra_body"] = {}
             if thinking_bool is not None:
@@ -830,7 +744,7 @@ class OpenAICompatibleLLM(BaseLLM):
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
 
             try:
-                response = await self._chat_create_with_param_fallback(kwargs)
+                response = await self.client.chat.completions.create(**kwargs)
             except Exception as e:
                 logger.warning(
                     "LLM 工具调用请求失败",
@@ -916,6 +830,12 @@ class OpenAICompatibleLLM(BaseLLM):
                 kwargs["stop"] = stop
             if seed is not None:
                 kwargs["seed"] = seed
+            # 声明驱动（快照/注册表）：force_thinking 模型运行时直带 enable_thinking=True
+            #（如 DashScope qwen3 系强制思考）；调用级显式 thinking/enable_thinking 参数
+            # 优先；未声明的服务商约束如实 400，用户在快照声明即可适配
+            quirks = getattr(self, "quirks", None)
+            if getattr(quirks, "force_thinking", False) and thinking is None and not enable_thinking:
+                enable_thinking = True
             thinking_bool, reasoning_effort = self._resolve_thinking(thinking, enable_thinking)
             kwargs["extra_body"] = {}
             if thinking_bool is not None:
@@ -925,7 +845,7 @@ class OpenAICompatibleLLM(BaseLLM):
             self._prepare_extra_body(kwargs["extra_body"], max_tokens)
 
             try:
-                stream = await self._chat_create_with_param_fallback(kwargs)
+                stream = await self.client.chat.completions.create(**kwargs)
             except Exception as e:
                 logger.warning(
                     "LLM 工具流式请求失败",

@@ -15,8 +15,9 @@ class LLMQuirks:
     Attributes:
         stream_only: 模型仅支持流式调用（如 DashScope glm-4.5）。客户端在
             generate_text 内部改走流式聚合（LiteLLM should_fake_stream 先例）。
-        force_thinking: 连接探针直接带 enable_thinking=True（如 DashScope qwen3 系）。
-            仅影响探针，不改变运行时请求行为。
+        force_thinking: 强制思考模型（如 DashScope qwen3 系）：探针与运行时
+            请求均直带 enable_thinking=True（2026-12-23 起运行时生效；此前仅
+            探针、运行时靠报错文本解析 reactive 重试兜底，已移除）。
         thinking_budget_ratio: thinking 模式下思考预算占 max_tokens 的比例封顶。
             收编自 openai_compatible._THINKING_BUDGET_RATIO。可经 extra_config
             声明（[0,1] 区间，越界静默忽略），快照值直达运行时请求。

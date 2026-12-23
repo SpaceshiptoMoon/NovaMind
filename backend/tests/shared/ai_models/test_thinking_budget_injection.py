@@ -26,6 +26,7 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from novamind.shared.ai_models.llm.openai_compatible import OpenAICompatibleLLM
+from novamind.shared.ai_models.llm.quirks import LLMQuirks
 
 pytestmark = pytest.mark.unit
 
@@ -109,44 +110,22 @@ class TestThinkingBudgetInjection:
         assert captured["extra_body"]["thinking_budget"] == 999
 
     @pytest.mark.asyncio
-    async def test_forced_thinking_retry_also_gets_budget(self):
-        """服务商强制 thinking 的自适应重试路径：同样注入预算。"""
+    async def test_budget_injected_via_force_thinking_declaration(self):
+        """声明路径（quirks.force_thinking）同样注入预算——首调即对，无 reactive 重试。"""
         client = _make_client()
-        calls = []
-
-        def make_resp(content: str, comp: int) -> MagicMock:
-            r = MagicMock()
-            r.choices = [MagicMock()]
-            r.choices[0].message.content = content
-            r.usage.completion_tokens = comp
-            return r
+        client.quirks = LLMQuirks(force_thinking=True)
+        captured = {}
 
         async def fake_create(**kwargs):
-            calls.append(dict(kwargs))
-            if len(calls) == 1:
-                # 第一次：400 报 enable_thinking 被强制为 True
-                #（消息格式须命中 _restricted_thinking_value 解析："restricted to True"）
-                err = Exception(
-                    "400 <400> InternalError.Algo.InvalidParameter: The value of "
-                    "enable_thinking is restricted to True"
-                )
-                raise err
-            return make_resp('{"chunks": []}', 50)
+            captured.update(kwargs)
+            return _fake_response()
 
         client.client.chat.completions.create = AsyncMock(side_effect=fake_create)
 
-        result = await client.generate_text("hi", max_tokens=2048, enable_thinking=False)
-
-        assert len(calls) == 2
-        assert calls[1]["extra_body"]["enable_thinking"] is True
-        assert calls[1]["extra_body"]["thinking_budget"] == 1024
-
-    def test_budget_floor_16(self):
-        """max_tokens 极小时预算下限 16（不为 0/负）。"""
-        client = _make_client()
-        extra: dict = {"enable_thinking": True}
-        client._apply_thinking_budget(extra, max_tokens=8)
-        assert extra["thinking_budget"] == 16
+        await client.generate_text("hi", max_tokens=2048)  # 不传 thinking：声明驱动
+        extra = captured["extra_body"]
+        assert extra.get("enable_thinking") is True
+        assert extra["thinking_budget"] == 1024  # max(2048 * 0.5, 16)
 
     @pytest.mark.asyncio
     async def test_stream_path_also_gets_budget(self):

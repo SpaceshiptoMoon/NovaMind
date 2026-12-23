@@ -5,7 +5,7 @@
   旧参忽略（防止误传 True 对非思考模型 400）；stop/seed/num_ctx → options。
 - openai：第三方恒发 enable_thinking（默认 False 保持既有行为）；官方端点
   （use_max_completion_tokens）布尔省略、档位转 reasoning_effort；stop/seed
-  顶层透传；4xx 含参数名 → 剥参重试一轮（R8）。
+  顶层透传；不支持参数的 4xx 单次如实翻译（R8 剥参重试已移除，2026-12-23）。
 - anthropic：None/False 省略 thinking 字段；True/档位 → 预算映射（1/4、1/2、
   3/4，下限 1024）；stop→stop_sequences；seed 静默忽略；tool_choice 原生转换。
 """
@@ -238,31 +238,34 @@ async def test_openai_stop_seed_top_level():
 
 
 @pytest.mark.asyncio
-async def test_openai_strip_param_retry_on_400():
-    """R8 正例：400 文本含参数名 → 剥参重试一轮并成功。"""
+async def test_unsupported_param_honest_single_call():
+    """R8 移除后：不支持参数的 400 单次如实翻译。
+
+    适配路径是快照/调用方不再传该参数（extra_config.extra_body 也不塞），
+    而不是运行时按报错文本剥参重试（兼容性差，2026-12-23 移除）。
+    """
+    from novamind.shared.ai_models.errors import ModelProviderError
+
     llm = _make_openai(LLMQuirks())
     calls: list[dict] = []
 
-    async def _flaky_create(**kwargs):
+    async def _rejecting_create(**kwargs):
         calls.append(dict(kwargs))
-        if len(calls) == 1:
-            raise _FakeBadRequest("Invalid parameter: 'stop' is not supported by this model")
-        return _fake_sdk_response()
+        raise _FakeBadRequest("Invalid parameter: 'stop' is not supported by this model")
 
     llm.client = SimpleNamespace(
-        chat=SimpleNamespace(completions=SimpleNamespace(create=_flaky_create))
+        chat=SimpleNamespace(completions=SimpleNamespace(create=_rejecting_create))
     )
-    answer = await llm.generate_text(prompt="hi", stop=["END"], seed=7)
-    assert answer == "答案"
-    assert len(calls) == 2
+    with pytest.raises(ModelProviderError, match="stop"):
+        await llm.generate_text(prompt="hi", stop=["END"], seed=7)
+    assert len(calls) == 1
     assert "stop" in calls[0]
-    assert "stop" not in calls[1]
-    assert calls[1]["seed"] == 7  # 其他参数不受牵连
+    assert "seed" in calls[0]  # 参数未被牵连剥除，如实呈现完整请求
 
 
 @pytest.mark.asyncio
 async def test_openai_no_strip_on_server_error():
-    """R8 反例：非 4xx 错误（含参数名字样）不剥参、不重试，直接抛出。"""
+    """非 4xx 错误直接翻译抛出，单次调用（无重试）。"""
     llm = _make_openai(LLMQuirks())
     calls: list[dict] = []
 
@@ -277,7 +280,7 @@ async def test_openai_no_strip_on_server_error():
     )
     with pytest.raises(Exception):
         await llm.generate_text(prompt="hi", stop=["END"])
-    assert len(calls) == 1  # 5xx 不触发剥参重试
+    assert len(calls) == 1  # 5xx 单次调用，无重试
 
 
 # ========== anthropic 线 ==========
@@ -372,7 +375,7 @@ async def test_anthropic_tool_choice_converted():
     assert "tool_choice" not in create.call_args.kwargs
 
 
-# ========== L-16：thinking 自适应重试异常收口（audit 挂靠） ==========
+# ========== L-16：未声明受限模型的诚实失败 + 声明驱动首调即对 ==========
 
 def _restricted_true_err() -> Exception:
     return Exception(
@@ -425,22 +428,44 @@ def _ok_response(text="ok"):
 
 
 @pytest.mark.asyncio
-async def test_adaptive_retry_success_path_not_regressed():
-    """正例：首次 400 强制 thinking、重试成功 → 正常返回（自适应用例不回归）。"""
-    completions = _FakeCompletions([_restricted_true_err(), _ok_response("desc")])
+async def test_undeclared_restricted_model_fails_honestly_single_call():
+    """未声明 force_thinking 的受限模型：单次调用 400 如实翻译（无 reactive 重试）。
+
+    适配路径是快照声明（extra_config.force_thinking=true）或换模型，不是
+    运行时解析报错文本自适应重试（兼容性差，2026-12-23 移除）。
+    """
+    from novamind.shared.ai_models.errors import ModelProviderError
+
+    completions = _FakeCompletions([_restricted_true_err()])
     client = _make_client([])
+    client.client.chat.completions = completions
+
+    with pytest.raises(ModelProviderError):
+        await client.generate_text(prompt="hi", max_tokens=100)
+    assert len(completions.calls) == 1  # 单次调用，不自适应重试
+    assert completions.calls[0]["extra_body"]["enable_thinking"] is False
+
+
+@pytest.mark.asyncio
+async def test_force_thinking_declaration_sends_true_first_call():
+    """声明驱动：force_thinking=True → 首调即带 enable_thinking=True，无需重试。"""
+    from novamind.shared.ai_models.llm.quirks import LLMQuirks
+
+    completions = _FakeCompletions([_ok_response("desc")])
+    client = _make_client([])
+    client.quirks = LLMQuirks(force_thinking=True)
     client.client.chat.completions = completions
 
     out = await client.generate_text(prompt="hi", max_tokens=100)
     assert out == "desc"
-    assert len(completions.calls) == 2
-    assert completions.calls[0]["extra_body"]["enable_thinking"] is False
-    assert completions.calls[1]["extra_body"]["enable_thinking"] is True
+    assert len(completions.calls) == 1
+    assert completions.calls[0]["extra_body"]["enable_thinking"] is True
+    assert "thinking_budget" in completions.calls[0]["extra_body"]  # 预算注入随之生效
 
 
 @pytest.mark.asyncio
-async def test_retry_rate_limit_translated_and_logged(monkeypatch):
-    """反例：重试抛 429 → ModelRateLimitError（不再原始 SDK 异常）且日志含关键词。
+async def test_rate_limit_translated_and_logged_single_call(monkeypatch):
+    """反例：429 → ModelRateLimitError（中文限流语义）且日志含关键词；单次调用。
 
     项目日志走 structlog 直渲染，caplog 捕不到——用捕获桩替换模块 logger 断言。
     """
@@ -463,7 +488,7 @@ async def test_retry_rate_limit_translated_and_logged(monkeypatch):
         "novamind.shared.ai_models.llm.openai_compatible.logger", _CaptureLogger()
     )
 
-    completions = _FakeCompletions([_restricted_true_err(), _rate_limit_err()])
+    completions = _FakeCompletions([_rate_limit_err()])
     client = _make_client([])
     client.client.chat.completions = completions
 
@@ -472,5 +497,5 @@ async def test_retry_rate_limit_translated_and_logged(monkeypatch):
 
     assert exc_info.value.status_code == 429
     assert "限流" in exc_info.value.message
-    assert any("自适应重试失败" in event for event in warning_events)
-    assert len(completions.calls) == 2  # 不无限重试
+    assert any("LLM 请求失败" in event for event in warning_events)
+    assert len(completions.calls) == 1  # 单次调用，不无限重试
