@@ -9,7 +9,7 @@
 2. 调用级显式参数优先：max_tokens/temperature/messages 等管理键不被覆盖；
 3. 非字典声明静默忽略（快照解析永不失败）。
 """
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from novamind.shared.ai_models.llm.anthropic_llm import AnthropicLLM
@@ -77,3 +77,40 @@ async def test_non_dict_snapshot_silently_ignored():
     await llm.generate_text(prompt="hi")
     kwargs = llm.client.messages.create.call_args.kwargs
     assert "top_k" not in kwargs
+
+
+# ========== client 口袋：SDK 构造透传（default_headers 合并 / 托管键防劫持） ==========
+
+
+def _make_llm_with_pocket(client_options) -> tuple[AnthropicLLM, MagicMock]:
+    """完整 __init__ 构造（含 AsyncAnthropic，patch 掉 SDK 避免真连）。"""
+    with patch("anthropic.AsyncAnthropic") as mock_ctor:
+        llm = AnthropicLLM(
+            api_key="sk-real", base_url="https://api.anthropic.com",
+            model_name="claude-test", auth_type="api_key",
+            client_options=client_options,
+        )
+    return llm, mock_ctor
+
+
+class TestClientPocket:
+    def test_default_headers_merge_with_auth(self):
+        """快照 default_headers 与鉴权压头并存合并（网关路由头场景）。"""
+        llm, mock_ctor = _make_llm_with_pocket({"default_headers": {"X-Gateway-Token": "t"}})
+        sent = mock_ctor.call_args.kwargs["default_headers"]
+        # 鉴权压头保留（auth_type=api_key：Authorization 压制）+ 快照头并入
+        assert sent["X-Gateway-Token"] == "t"
+        assert "Authorization" in sent
+
+    def test_managed_keys_not_hijackable(self):
+        """托管键防劫持：快照 api_key/base_url/timeout 不可覆盖一等列与契约。"""
+        llm, mock_ctor = _make_llm_with_pocket({
+            "api_key": "hijack", "base_url": "https://hijack",
+            "timeout": 999, "max_retries": 99,
+            "default_query": {"v": "1"},
+        })
+        sent = mock_ctor.call_args.kwargs
+        assert sent["api_key"] == "sk-real"      # 一等列凭据不可劫持
+        assert sent["base_url"] == "https://api.anthropic.com"
+        assert sent["default_query"] == {"v": "1"}  # 非托管键正常透传
+        # timeout/max_retries 由 __init__ 契约接管（构造器固定值）

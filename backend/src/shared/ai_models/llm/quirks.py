@@ -27,8 +27,9 @@ class LLMQuirks:
             仅经用户 extra_config 声明，注册表不做 URL 猜测。
         supports_tools: 用户显式声明的工具调用能力（True/False），None=未声明。
             声明后覆盖客户端类默认能力（base_model.resolve_capabilities）。
-        supports_thinking: 用户显式声明的思考模式能力（True/False），None=未声明。
-            语义同 supports_tools。声明 False 时 Ollama 调用收敛为 think=False
+        supports_thinking: （deprecated，2026-12-24）思考能力声明的旧键——前端已
+            下线，统一键 thinking 接管。仅为存量快照行兼容保留读取：False 仍收敛
+            thinking=False；新配置一律用 thinking。声明 False 时 Ollama 调用收敛为 think=False
             （快照语义：模型不支持思考，调用不得开启；显式 think 声明优先）。
         use_max_completion_tokens: 输出上限参数名用 OpenAI 新参数
             max_completion_tokens（True）还是通用的 max_tokens（False，默认）。
@@ -110,6 +111,7 @@ _OVERRIDE_KEYS = {
     "stream_only",
     "force_thinking",
     "supports_tools",
+    # supports_thinking：deprecated 旧键（前端已下线），仅为存量快照行兼容保留
     "supports_thinking",
     "use_max_completion_tokens",
     "thinking",

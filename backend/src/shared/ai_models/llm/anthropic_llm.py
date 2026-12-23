@@ -46,6 +46,7 @@ class AnthropicLLM(BaseLLM):
         default_max_tokens: int = 4096,
         quirks: LLMQuirks | None = None,
         snapshot_extra_body: dict | None = None,
+        client_options: dict | None = None,
         gen_defaults: dict | None = None,
         **kwargs,
     ):
@@ -109,6 +110,20 @@ class AnthropicLLM(BaseLLM):
             client_kwargs["api_key"] = self.api_key
             client_kwargs["auth_token"] = ""
             client_kwargs["default_headers"] = {"Authorization": Omit()}
+        # SDK 构造透传口袋（extra_config.client）：default_headers/default_query 等
+        # 官方支持的构造参数整包并入（快照头与鉴权头并存，快照覆盖同名 Omit 压头）；
+        # 托管键（凭据/端点/限流/http_client）不可被快照劫持
+        if isinstance(client_options, dict):
+            merged_headers = dict(client_kwargs.get("default_headers") or {})
+            for key, value in client_options.items():
+                if key == "default_headers" and isinstance(value, dict):
+                    merged_headers.update(value)
+                elif key not in (
+                    "api_key", "auth_token", "base_url",
+                    "timeout", "max_retries", "http_client",
+                ):
+                    client_kwargs[key] = value
+            client_kwargs["default_headers"] = merged_headers
         self.client = AsyncAnthropic(**client_kwargs)
 
     def _apply_snapshot_body(self, kwargs: dict) -> None:
