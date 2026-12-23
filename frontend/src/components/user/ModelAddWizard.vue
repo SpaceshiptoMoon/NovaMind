@@ -88,6 +88,10 @@
             <span v-else class="wiz-tip">该类型不支持扩展配置</span>
             <span class="wiz-tip">可选项；JSON 键为该类型的合法扩展配置（背景占位为默认值参考）</span>
           </div>
+          <ExtraConfigReference
+            :model-type="form.model_type as ModelType"
+            :protocol="form.protocol || undefined"
+          />
         </el-form-item>
       </el-form>
     </div>
@@ -131,6 +135,7 @@ import {
   type ProtocolOption,
 } from './modelDisplay'
 import { extraConfigTemplate, supportsExtraConfig } from './extraConfigDocs'
+import ExtraConfigReference from './ExtraConfigReference.vue'
 
 const props = defineProps<{
   modelValue: boolean

@@ -71,6 +71,11 @@
             </span>
             <span class="form-tip">可选项；JSON 键为该类型的合法扩展配置（背景占位为默认值参考）</span>
           </div>
+          <ExtraConfigReference
+            v-if="editingModel"
+            :model-type="editingModel.model_type"
+            :protocol="editingModel.protocol"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -119,6 +124,7 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { userApi } from '@/api/user'
 import { MODEL_TYPE_LABELS, parseExtraConfigJson } from '@/components/user'
 import { extraConfigTemplate, supportsExtraConfig } from '@/components/user/extraConfigDocs'
+import ExtraConfigReference from '@/components/user/ExtraConfigReference.vue'
 import ModelAddWizard from '@/components/user/ModelAddWizard.vue'
 import ModelByTypeView from '@/components/user/ModelByTypeView.vue'
 
