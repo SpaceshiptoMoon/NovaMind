@@ -21,7 +21,7 @@ function keys(t: Parameters<typeof extraConfigFields>[0], protocol?: string): st
 describe('extraConfigFields 协议感知', () => {
   it('ollama 协议暴露 think/num_ctx/options；openai 协议不暴露 think', () => {
     const ollamaKeys = keys('llm', 'ollama')
-    expect(ollamaKeys).toContain('think')
+    expect(ollamaKeys).not.toContain('think') // 旧键已退役，统一键 thinking 接管
     expect(ollamaKeys).toContain('thinking')
     expect(ollamaKeys).toContain('top_k')
     expect(ollamaKeys).toContain('num_ctx')
@@ -86,8 +86,10 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       timeout: 120,
       max_retries: 3,
       max_concurrent: 5,
-      think: false,
-      extra_body: { top_k: 40, repeat_penalty: 1.1, min_p: 0.0 },
+      temperature: 0.7,
+      max_tokens: 2048,
+      top_p: 0.8,
+      extra_body: { repeat_penalty: 1.1, min_p: 0.0 },
     })
   })
 
@@ -104,6 +106,9 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       timeout: 120,
       max_retries: 3,
       max_concurrent: 5,
+      temperature: 0.7,
+      max_tokens: 2048,
+      top_p: 0.8,
       stream_only: false,
       force_thinking: false,
       use_max_completion_tokens: false,
@@ -126,6 +131,9 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       timeout: 120,
       max_retries: 3,
       max_concurrent: 5,
+      temperature: 0.7,
+      max_tokens: 2048,
+      top_p: 0.8,
       auth_type: 'api_key',
       extra_body: {},
     })

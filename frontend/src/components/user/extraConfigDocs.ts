@@ -74,6 +74,39 @@ function capabilityFields(): ExtraConfigField[] {
       desc: '采样候选数（跨协议统一键）：ollama→options.top_k、openai 兼容→extra_body.top_k、anthropic→原生 top_k',
       note: '无跨服务商安全默认值，按需声明',
     },
+    {
+      key: 'temperature',
+      type: 'number',
+      default: 0.7,
+      desc: '采样温度（跨协议统一键，[0,2]）：调用未显式传参时的快照默认值',
+      note: '调用显式参数 > 快照默认 > 服务端默认',
+    },
+    {
+      key: 'max_tokens',
+      type: 'number',
+      default: 2048,
+      desc: '输出上限（跨协议统一键，≥1）：调用未显式传参时的快照默认值',
+      note: 'anthropic 线不填时用模型配置的 default_max_tokens',
+    },
+    {
+      key: 'top_p',
+      type: 'number',
+      default: 0.8,
+      desc: '核采样概率上限（跨协议统一键，[0,1]）',
+      note: '调用显式参数 > 快照默认 > 服务端默认',
+    },
+    {
+      key: 'stop',
+      type: 'string',
+      desc: '停机序列：字符串或 JSON 字符串数组（如 ["END"]）',
+      note: 'anthropic 线翻译为 stop_sequences；调用显式参数优先',
+    },
+    {
+      key: 'seed',
+      type: 'number',
+      desc: '随机种子（固定后输出可复现）',
+      note: 'anthropic 线无对应能力，静默忽略；ollama 0=随机',
+    },
   ]
 }
 
@@ -90,8 +123,8 @@ function openAiFamilyFields(): ExtraConfigField[] {
       key: 'force_thinking',
       type: 'boolean',
       default: false,
-      desc: '连接探针直接带 enable_thinking（Qwen 系强制思考场景）',
-      note: '仅影响连接测试探针，不改变运行时请求',
+      desc: '强制思考模型（Qwen 系）：探针与运行时请求均直带 enable_thinking=true',
+      note: 'DashScope qwen3* 由厂商注册表自动推断，无需手动声明',
     },
     {
       key: 'use_max_completion_tokens',
@@ -183,13 +216,6 @@ export function extraConfigFields(t: ModelType, protocol?: Protocol): ExtraConfi
     return [
       ...base,
       {
-        key: 'think',
-        type: 'boolean',
-        default: false,
-        desc: 'Ollama 思考开关：false 强制关（非思考模型静默忽略，无副作用）',
-        note: '仅 ollama 协议；思考型模型服务端默认开，配 false 可全链路默认关',
-      },
-      {
         key: 'num_ctx',
         type: 'number',
         desc: '上下文窗口 token 数（无确定默认值：服务端默认随部署版本变化，任何具体值都会改变行为，故不进模板；RAG 长提示场景显式声明）',
@@ -198,9 +224,9 @@ export function extraConfigFields(t: ModelType, protocol?: Protocol): ExtraConfi
       {
         key: 'extra_body',
         type: 'object',
-        default: { top_k: 40, repeat_penalty: 1.1, min_p: 0.0 },
-        desc: 'Ollama 原生参数集（默认即 Ollama 官方默认值，行为保持）：top_k/repeat_penalty/min_p/seed/stop 等，整包并入每次请求的 options',
-        note: 'temperature/top_p/num_predict 以调用时显式参数为准；预填值可改，不认识的键会被服务端忽略',
+        default: { repeat_penalty: 1.1, min_p: 0.0 },
+        desc: 'Ollama 原生参数集（默认即 Ollama 官方默认值，行为保持）：repeat_penalty/min_p/seed/stop 等，整包并入每次请求的 options',
+        note: '采样候选数用统一键 top_k（覆盖口袋同名键）；temperature/top_p/num_predict 以调用时显式参数为准',
       },
     ]
   }
