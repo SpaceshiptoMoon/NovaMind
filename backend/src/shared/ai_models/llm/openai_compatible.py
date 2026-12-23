@@ -451,7 +451,7 @@ class OpenAICompatibleLLM(BaseLLM):
         prompt: str | list,
         max_tokens: int | None = None,
         temperature: float | None = None,
-        top_p: float | None = 0.8,
+        top_p: float | None = None,
         top_k: int | None = None,
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,

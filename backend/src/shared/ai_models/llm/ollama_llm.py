@@ -348,7 +348,7 @@ class OllamaLLM(BaseLLM):
         tools: list[dict] | None = None,
         max_tokens: int = 4096,
         temperature: float | None = None,
-        top_p: float = 0.8,
+        top_p: float | None = None,
         tool_choice: str = "auto",
         top_k: int | None = None,
         thinking: bool | str | None = None,
@@ -410,6 +410,11 @@ class OllamaLLM(BaseLLM):
             num_ctx = self._declared_num_ctx()
             if num_ctx is not None:
                 payload["options"]["num_ctx"] = num_ctx
+            # 统一采样候选数：调用显式 > 快照声明（with_tools 线此前漏接，补齐）
+            if top_k is None:
+                top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if top_k is not None:
+                payload["options"]["top_k"] = top_k
             if stop:
                 payload["options"]["stop"] = [stop] if isinstance(stop, str) else list(stop)
             if seed is not None:

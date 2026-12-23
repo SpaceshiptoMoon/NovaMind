@@ -433,6 +433,10 @@ class AnthropicLLM(BaseLLM):
                 kwargs["thinking"] = thinking_obj
 
             self._apply_snapshot_body(kwargs)
+            # 统一采样候选数（跨协议同名）：调用显式 > 快照声明
+            _top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if _top_k is not None and "top_k" not in kwargs:
+                kwargs["top_k"] = _top_k
             try:
                 response = await self.client.messages.create(**kwargs)
             except Exception as e:
@@ -527,8 +531,9 @@ class AnthropicLLM(BaseLLM):
         prompt: str | list,
         tools: list[dict] | None = None,
         max_tokens: int = 4096,
-        temperature: float = 0.7,
+        temperature: float | None = None,
         top_p: float | None = None,
+        top_k: int | None = None,
         tool_choice: str = "auto",
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
@@ -591,6 +596,10 @@ class AnthropicLLM(BaseLLM):
                 kwargs["thinking"] = thinking_obj
 
             self._apply_snapshot_body(kwargs)
+            # 统一采样候选数（跨协议同名）：调用显式 > 快照声明
+            _top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if _top_k is not None and "top_k" not in kwargs:
+                kwargs["top_k"] = _top_k
             try:
                 response = await self.client.messages.create(**kwargs)
             except Exception as e:
@@ -740,8 +749,9 @@ class AnthropicLLM(BaseLLM):
         prompt: str | list,
         tools: list[dict] | None = None,
         max_tokens: int = 4096,
-        temperature: float = 0.7,
+        temperature: float | None = None,
         top_p: float | None = None,
+        top_k: int | None = None,
         tool_choice: str = "auto",
         thinking: bool | str | None = None,
         stop: list[str] | str | None = None,
@@ -847,6 +857,10 @@ class AnthropicLLM(BaseLLM):
                 kwargs["thinking"] = thinking_obj
 
             self._apply_snapshot_body(kwargs)
+            # 统一采样候选数（跨协议同名）：调用显式 > 快照声明
+            _top_k = getattr(getattr(self, "quirks", None), "top_k", None)
+            if _top_k is not None and "top_k" not in kwargs:
+                kwargs["top_k"] = _top_k
             try:
                 response = await self.client.messages.create(**kwargs)
             except Exception as e:
