@@ -22,11 +22,23 @@ def _make_app() -> FastAPI:
 
 @pytest.fixture(autouse=True)
 def _reset_rate_limiter():
-    """PASSWORD_RESET 是 3/hour：用例间清空 limiter 状态，避免 429 串扰"""
+    """PASSWORD_RESET 是 3/hour：用例间清空 limiter 状态，避免 429 串扰。
+
+    reset 尽力而为：无 Redis 环境（CI）里 slowapi limits 存储的 reset 会
+    抛 ConnectionError——计数器本就为空、无串扰可言，吞掉即可（真栈上
+    语义不变）。此前直接调用导致 CI 无栈环境 3 个 setup/teardown ERROR，
+    且 -rf 摘要不含 error、退出码非 0 却零 FAILED 行，排查成本极高。
+    """
     from novamind.core.middleware.rate_limit import get_limiter
-    get_limiter().reset()
+    try:
+        get_limiter().reset()
+    except Exception:
+        pass
     yield
-    get_limiter().reset()
+    try:
+        get_limiter().reset()
+    except Exception:
+        pass
 
 
 @pytest.fixture
