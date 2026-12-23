@@ -8,7 +8,8 @@
  * 折叠面板默认收起，不挤占对话框空间；「填入默认值」只填带默认值的键，
  * 选择性声明键（能力声明/透传口袋）以说明文案引导。
  */
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import {
   EXTRA_CONFIG_GROUPS,
   extraConfigFields,
@@ -51,14 +52,6 @@ const groups = computed<{ key: string; label: string; fields: ExtraConfigField[]
   return ordered
 })
 
-/** 组序来源（与 extraConfigDocs.EXTRA_CONFIG_GROUPS 同源，避免循环依赖重排） */
-const EXTRA_CONFIG_GROUP_LABELS_ORDER = [
-  { key: 'generation', label: '生成参数（与调用签名同名）' },
-  { key: 'connection', label: '连接与重试' },
-  { key: 'capability', label: '能力声明' },
-  { key: 'protocol', label: '协议扩展与透传' },
-]
-
 const TYPE_LABELS: Record<ExtraConfigField['type'], string> = {
   boolean: '布尔',
   number: '数字',
@@ -68,6 +61,18 @@ const TYPE_LABELS: Record<ExtraConfigField['type'], string> = {
 const typeName = (t: ExtraConfigField['type']) => TYPE_LABELS[t]
 const defaultText = (d: ExtraConfigField['default']) =>
   d === null ? 'null' : typeof d === 'object' ? JSON.stringify(d) : String(d)
+
+/** 复制键名到剪贴板（用户手动往 JSON 里补键时的高频动作） */
+const copiedKey = ref('')
+async function copyKey(key: string) {
+  try {
+    await navigator.clipboard.writeText(key)
+    copiedKey.value = key
+    setTimeout(() => (copiedKey.value = ''), 1200)
+  } catch {
+    ElMessage.warning('复制失败，请手动选择键名复制')
+  }
+}
 </script>
 
 <template>
@@ -77,7 +82,16 @@ const defaultText = (d: ExtraConfigField['default']) =>
         <div class="ref-group-title">{{ group.label }}</div>
         <div v-for="f in group.fields" :key="f.key" class="ref-row">
           <div class="ref-row-head">
-            <code class="ref-key">{{ f.key }}</code>
+            <button
+              type="button"
+              class="ref-key"
+              :aria-label="`复制参数名 ${f.key}`"
+              :title="`点击复制：${f.key}`"
+              @click="copyKey(f.key)"
+            >
+              {{ f.key }}
+              <span v-if="copiedKey === f.key" class="ref-copied">已复制</span>
+            </button>
             <span class="ref-type">{{ typeName(f.type) }}</span>
             <span v-if="f.default !== undefined" class="ref-default">
               默认 <code>{{ defaultText(f.default) }}</code>
@@ -110,7 +124,7 @@ const defaultText = (d: ExtraConfigField['default']) =>
 }
 
 .ref-row {
-  padding: 6px 0;
+  padding: 7px 0;
   border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
@@ -129,6 +143,20 @@ const defaultText = (d: ExtraConfigField['default']) =>
   font-family: monospace;
   font-size: 12px;
   color: var(--el-color-primary);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: copy;
+}
+
+.ref-key:hover {
+  text-decoration: underline;
+}
+
+.ref-copied {
+  color: var(--el-color-success);
+  font-size: 11px;
+  margin-left: 4px;
 }
 
 .ref-type {
