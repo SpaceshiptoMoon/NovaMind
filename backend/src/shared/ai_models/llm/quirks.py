@@ -18,7 +18,8 @@ class LLMQuirks:
         force_thinking: 连接探针直接带 enable_thinking=True（如 DashScope qwen3 系）。
             仅影响探针，不改变运行时请求行为。
         thinking_budget_ratio: thinking 模式下思考预算占 max_tokens 的比例封顶。
-            收编自 openai_compatible._THINKING_BUDGET_RATIO。
+            收编自 openai_compatible._THINKING_BUDGET_RATIO。可经 extra_config
+            声明（[0,1] 区间，越界静默忽略），快照值直达运行时请求。
         auth_type: Anthropic 协议凭据的鉴权头语义。"api_key"（默认）发
             x-api-key 头（官方 Anthropic）；"bearer" 发 Authorization: Bearer
             头（兼容网关的 coding-plan token）。凭据签发方声明的属性，
@@ -112,6 +113,20 @@ _OVERRIDE_KEYS = {
 _OVERRIDE_ENUM_KEYS: dict[str, frozenset[str]] = {"auth_type": frozenset({"api_key", "bearer"})}
 # 整型覆盖键：值必须是 int（bool 除外）才生效，其余静默忽略。
 _OVERRIDE_INT_KEYS = {"num_ctx"}
+# 浮点覆盖键：合法区间外静默忽略（不抛错，声明解析永不失败）。
+# thinking_budget_ratio 后端运行时真实消费（openai_compatible._apply_thinking_budget
+# 的思考预算封顶），纳入白名单使快照声明可直达调用（2026-12-23，此前静默忽略）。
+_OVERRIDE_FLOAT_KEYS = {"thinking_budget_ratio"}
+
+
+def _coerce_float_in_range(value: object, low: float, high: float) -> float | None:
+    """宽容解析区间浮点声明：int/float 且落在 [low, high] 原样返回，否则 None。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if low <= number <= high:
+        return number
+    return None
 
 
 def _coerce_bool(value: object) -> bool | None:
@@ -189,6 +204,10 @@ def resolve_quirks(
                 quirks_kwargs[key] = value
         for key in _OVERRIDE_INT_KEYS:
             coerced = _coerce_int(overrides.get(key))
+            if coerced is not None:
+                quirks_kwargs[key] = coerced
+        for key in _OVERRIDE_FLOAT_KEYS:
+            coerced = _coerce_float_in_range(overrides.get(key), 0.0, 1.0)
             if coerced is not None:
                 quirks_kwargs[key] = coerced
 

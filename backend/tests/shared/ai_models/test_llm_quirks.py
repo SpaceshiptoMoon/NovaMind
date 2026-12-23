@@ -196,3 +196,32 @@ def test_no_declarations_think_stays_none():
     """全默认：未声明任何键 → think=None（既有非思考模型行为不变）。"""
     quirks = resolve_quirks(None, "", None)
     assert quirks.think is None
+
+
+# ========== 浮点覆盖键：thinking_budget_ratio 快照直达 ==========
+
+
+def test_thinking_budget_ratio_override_applies():
+    """extra_config 声明思考预算比例（[0,1] 内）→ 快照值直达 quirks（此前静默忽略）。"""
+    quirks = resolve_quirks(None, "", {"thinking_budget_ratio": 0.3})
+    assert quirks.thinking_budget_ratio == 0.3
+
+
+def test_thinking_budget_ratio_out_of_range_ignored():
+    """越界声明（>1）静默忽略落默认 0.5，不抛错。"""
+    quirks = resolve_quirks(None, "", {"thinking_budget_ratio": 1.5})
+    assert quirks.thinking_budget_ratio == 0.5
+
+
+def test_thinking_budget_ratio_bool_and_string_ignored():
+    """bool（int 子类陷阱）与字符串声明静默忽略落默认。"""
+    quirks_bool = resolve_quirks(None, "", {"thinking_budget_ratio": True})
+    assert quirks_bool.thinking_budget_ratio == 0.5
+    quirks_str = resolve_quirks(None, "", {"thinking_budget_ratio": "0.3"})
+    assert quirks_str.thinking_budget_ratio == 0.5
+
+
+def test_thinking_budget_ratio_int_accepted():
+    """整型 0/1 是合法区间值（边界闭区间），原样收编为浮点。"""
+    quirks = resolve_quirks(None, "", {"thinking_budget_ratio": 1})
+    assert quirks.thinking_budget_ratio == 1.0

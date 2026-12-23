@@ -8,10 +8,9 @@
  * - quirks 覆盖白名单（llm/quirks.py _OVERRIDE_KEYS）：stream_only/force_thinking/
  *   supports_tools/supports_thinking/use_max_completion_tokens/think/auth_type。
  * - 协议线消费差异：openai 兼容家族（OpenAICompatibleLLM 及 qwen_video 子类）消费
- *   stream_only/use_max_completion_tokens/prompt_cache_key；ollama 线消费 think
- *   （payload["think"]）；anthropic 线消费 auth_type（凭据头语义）。
- * 注意：thinking_budget_ratio 后端有消费但不在 quirks 覆盖白名单内，
- * extra_config 写了会被静默忽略，故刻意不列。
+ *   stream_only/use_max_completion_tokens/prompt_cache_key/thinking_budget_ratio；
+ *   ollama 线消费 think（payload["think"]，supports_thinking=false 亦收敛为
+ *   think=false 快照语义）与 num_ctx；anthropic 线消费 auth_type（凭据头语义）。
  */
 import type { ModelType } from '@/api/types'
 
@@ -89,6 +88,12 @@ function openAiFamilyFields(): ExtraConfigField[] {
       key: 'prompt_cache_key',
       type: 'string',
       desc: '提示缓存路由键：布尔 true 按模型名生成稳定键，或直接填字符串',
+    },
+    {
+      key: 'thinking_budget_ratio',
+      type: 'number',
+      desc: '思考预算占 max_tokens 的比例封顶（[0,1]，默认 0.5）；越界/非法值静默回落默认',
+      note: '仅 enable_thinking=true 时生效；不支持该字段的服务商自动忽略',
     },
   ]
 }
