@@ -14,6 +14,16 @@
  */
 import type { ModelType } from '@/api/types'
 
+/** 扩展配置用途分组（面板分节展示顺序即此常量顺序） */
+export const EXTRA_CONFIG_GROUPS = [
+  { key: 'generation', label: '生成参数（与调用签名同名）' },
+  { key: 'connection', label: '连接与重试' },
+  { key: 'capability', label: '能力声明' },
+  { key: 'protocol', label: '协议扩展与透传' },
+] as const
+
+export type ExtraConfigGroup = (typeof EXTRA_CONFIG_GROUPS)[number]['key']
+
 export interface ExtraConfigField {
   key: string
   type: 'boolean' | 'number' | 'string' | 'object'
@@ -24,6 +34,8 @@ export interface ExtraConfigField {
    */
   default?: boolean | number | string | Record<string, unknown> | unknown[] | null
   desc: string
+  /** 用途分组：面板按组分节展示（缺省归入 generation 之外的组由面板兜底） */
+  group?: ExtraConfigGroup
   /** 适用范围标注（如仅某协议） */
   note?: string
   /** 字符串枚举可选取值（如 auth_type: api_key | bearer） */
@@ -51,17 +63,13 @@ function commonFields(timeoutDefault: number): ExtraConfigField[] {
  * 能力关掉。因此不带默认值，仅在类默认与实际模型不符时选择性填写。
  */
 function capabilityFields(): ExtraConfigField[] {
+  // 顺序与 generate_text 调用签名一致：temperature → max_tokens → top_p → top_k → thinking → stop → seed
   return [
-    {
-      key: 'supports_tools',
-      type: 'boolean',
-      desc: '显式声明工具调用能力（覆盖类默认，仅在类默认与实际模型不符时填写）',
-    },
-    // 顺序与 generate_text 调用签名一致：temperature → max_tokens → top_p → top_k → thinking → stop → seed
     {
       key: 'temperature',
       type: 'number',
       default: 0.7,
+      group: 'generation',
       desc: '采样温度（跨协议统一键，[0,2]）：调用未显式传参时的快照默认值',
       note: '调用显式参数 > 快照默认 > 服务端默认',
     },
@@ -69,6 +77,7 @@ function capabilityFields(): ExtraConfigField[] {
       key: 'max_tokens',
       type: 'number',
       default: 2048,
+      group: 'generation',
       desc: '输出上限（跨协议统一键，≥1）：调用未显式传参时的快照默认值',
       note: 'anthropic 线模板填 4096（=模型配置 default_max_tokens，行为保持）',
     },
@@ -76,12 +85,14 @@ function capabilityFields(): ExtraConfigField[] {
       key: 'top_p',
       type: 'number',
       default: 0.8,
+      group: 'generation',
       desc: '核采样概率上限（跨协议统一键，[0,1]）',
       note: '调用显式参数 > 快照默认 > 服务端默认',
     },
     {
       key: 'top_k',
       type: 'number',
+      group: 'generation',
       desc: '采样候选数（跨协议统一键）：ollama→options.top_k（模板默认 40）、openai 兼容→extra_body.top_k（模板 null=不声明，官方端点不支持）、anthropic→原生 top_k（模板 null=不声明）',
       note: '调用显式参数 > 快照声明 > 服务端默认',
     },
@@ -89,6 +100,7 @@ function capabilityFields(): ExtraConfigField[] {
       key: 'thinking',
       type: 'boolean',
       default: false,
+      group: 'generation',
       desc: '思考开关（跨协议统一键）：ollama→think、openai 兼容→enable_thinking、anthropic→thinking+预算',
       note: 'false=显式关（openai/anthropic 与服务端默认同行为；ollama 思考模型推荐关），true=强制开；显式声明优先于厂商推断',
     },
@@ -96,19 +108,28 @@ function capabilityFields(): ExtraConfigField[] {
       key: 'stop',
       type: 'object',
       default: [],
+      group: 'generation',
       desc: '停机序列：字符串或字符串数组（如 ["END"]），整包翻译到协议线（anthropic→stop_sequences）',
       note: '空数组=不声明；调用显式参数优先',
     },
     {
       key: 'seed',
       type: 'number',
+      group: 'generation',
       desc: '随机种子（模板 null=随机；固定后输出可复现）',
       note: 'anthropic 线无对应能力，静默忽略；ollama 0=随机',
     },
     {
       key: 'supports_tools',
       type: 'boolean',
+      group: 'capability',
       desc: '工具调用能力声明（覆盖客户端类默认，仅在类默认与实际模型不符时填写；与类默认同值时声明是冗余的）',
+    },
+    {
+      key: 'supports_thinking',
+      type: 'boolean',
+      group: 'capability',
+      desc: '思考能力声明（deprecated 旧键：false 仍收敛 thinking=false 关思考，前端面板保留仅供存量兼容声明；新配置用 thinking）',
     },
   ]
 }

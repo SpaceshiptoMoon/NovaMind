@@ -85,8 +85,16 @@
               @click="extraConfigStr = extraConfigTemplate(form.model_type as ModelType, form.protocol || undefined)"
               >填入默认值</el-button
             >
-            <span v-else class="wiz-tip">该类型不支持扩展配置</span>
-            <span class="wiz-tip">可选项；JSON 键为该类型的合法扩展配置（背景占位为默认值参考）</span>
+            <el-button
+              v-if="supportsExtraConfig(form.model_type as ModelType) && extraConfigStr.trim()"
+              link
+              type="info"
+              size="small"
+              @click="formatExtraJson"
+              >格式化 JSON</el-button
+            >
+            <span v-else-if="!supportsExtraConfig(form.model_type as ModelType)" class="wiz-tip">该类型不支持扩展配置</span>
+            <span class="wiz-tip">可选项；合法键见下方「支持的参数」</span>
           </div>
           <ExtraConfigReference
             :model-type="form.model_type as ModelType"
@@ -172,6 +180,16 @@ const advancedPlaceholder = computed(() =>
 const protocolDef = computed<ProtocolOption | null>(
   () => (form.value.protocol ? PROTOCOL_OPTIONS[form.value.protocol] ?? null : null),
 )
+
+/** 格式化扩展配置 JSON（解析失败 ElMessage 提示，不改写内容） */
+function formatExtraJson() {
+  try {
+    const parsed = JSON.parse(extraConfigStr.value || '{}')
+    extraConfigStr.value = JSON.stringify(parsed, null, 2)
+  } catch {
+    ElMessage.warning('扩展配置不是合法 JSON，请先修正后再格式化')
+  }
+}
 
 /** 协议 → 后端目录键（新建实例静默映射；目录不进 UI） */
 const providerKey = computed(() => protocolDef.value?.providerKey ?? '')

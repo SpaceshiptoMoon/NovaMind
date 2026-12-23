@@ -66,10 +66,18 @@
               @click="modelExtraStr = extraConfigTemplate(editingModel.model_type, editingModel.protocol)"
               >填入默认值</el-button
             >
+            <el-button
+              v-if="editingModel && supportsExtraConfig(editingModel.model_type) && modelExtraStr.trim()"
+              link
+              type="info"
+              size="small"
+              @click="formatModelExtraJson"
+              >格式化 JSON</el-button
+            >
             <span v-if="editingModel && !supportsExtraConfig(editingModel.model_type)" class="form-tip">
               该类型不支持扩展配置
             </span>
-            <span class="form-tip">可选项；JSON 键为该类型的合法扩展配置（背景占位为默认值参考）</span>
+            <span class="form-tip">可选项；合法键见下方「支持的参数」</span>
           </div>
           <ExtraConfigReference
             v-if="editingModel"
@@ -197,6 +205,16 @@ const editingModel = ref<ModelConfig | null>(null)
 const modelFormRef = ref<FormInstance>()
 const modelForm = ref({ model: '', base_url: '', api_key: '' })
 const modelExtraStr = ref('')
+
+/** 格式化扩展配置 JSON（解析失败 ElMessage 提示，不改写内容） */
+function formatModelExtraJson() {
+  try {
+    const parsed = JSON.parse(modelExtraStr.value || '{}')
+    modelExtraStr.value = JSON.stringify(parsed, null, 2)
+  } catch {
+    ElMessage.warning('扩展配置不是合法 JSON，请先修正后再格式化')
+  }
+}
 
 /** 扩展配置背景占位：该类型×协议合法键 + 默认值的 JSON 模板 */
 const advancedPlaceholder = computed(() =>
