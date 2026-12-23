@@ -235,7 +235,11 @@ class OllamaLLM(BaseLLM):
             try:
                 response.raise_for_status()
             except httpx.HTTPStatusError as e:
-                raise translate_provider_error(e, model=self.model) from e
+                # httpx 异常文本不含响应体，而 Ollama 的错误详情（上下文超长/
+                # 计费类词面等）在 body 里——拼接后翻译，专项语义检测才有判据
+                body_snippet = (response.text or "")[:300]
+                wrapped = type(e)(f"{e}\n{body_snippet}", request=e.request, response=e.response)
+                raise translate_provider_error(wrapped, model=self.model) from e
             result = response.json()
 
             content = result.get("message", {}).get("content", "")
@@ -330,7 +334,10 @@ class OllamaLLM(BaseLLM):
                 try:
                     response.raise_for_status()
                 except httpx.HTTPStatusError as e:
-                    raise translate_provider_error(e, model=self.model) from e
+                    # 流式线同样拼响应体（对齐非流式线）：错误详情在 body 里
+                    body_snippet = ((await response.aread()).decode("utf-8", "replace") or "")[:300]
+                    wrapped = type(e)(f"{e}\n{body_snippet}", request=e.request, response=e.response)
+                    raise translate_provider_error(wrapped, model=self.model) from e
                 async for line in response.aiter_lines():
                     if not line.strip():
                         continue

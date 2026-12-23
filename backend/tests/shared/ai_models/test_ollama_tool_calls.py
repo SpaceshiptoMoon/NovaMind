@@ -27,6 +27,11 @@ def _mock_response(payload: dict, status_code: int = 200) -> MagicMock:
     resp.status_code = status_code
     resp.json = MagicMock(return_value=payload)
     resp.text = json.dumps(payload, ensure_ascii=False)
+
+    async def _aread():
+        return resp.text.encode("utf-8")
+
+    resp.aread = AsyncMock(side_effect=_aread)
     resp.raise_for_status = MagicMock(
         side_effect=httpx.HTTPStatusError(
             f"Error code: {status_code}",

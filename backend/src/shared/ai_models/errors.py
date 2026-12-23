@@ -4,6 +4,7 @@
 是非 HTTP 网络错误的翻译边界——非模型调用异常原样透传，不做兜底包装。
 """
 import re
+from typing import ClassVar
 
 # 从异常对象提取 HTTP 状态码的兜底正则：OpenAI SDK 的错误串形如 "Error code: 403 - {...}"
 _STATUS_CODE_IN_TEXT = re.compile(r"Error code:\s*(\d{3})")
@@ -39,6 +40,10 @@ _RAW_DETAIL_MAX_LEN = 300
 class ModelProviderError(Exception):
     """模型服务商返回错误的统一异常。
 
+    http_status_code=502：上游服务商错误的诚实语义（我们调通了服务商、
+    服务商拒绝/失败）。子类各自声明更精确状态码（429 限流/400 额度/
+    400 上下文超长/503 网络）。
+
     Attributes:
         message: 面向用户的中文说明（含厂商原文摘要，供连接测试/任务失败
             详情等内部消费方定位）。
@@ -47,6 +52,8 @@ class ModelProviderError(Exception):
         status_code: 服务商 HTTP 状态码；无法判定时为 None。
         model: 关联的模型名，可为 None。
     """
+
+    http_status_code: ClassVar[int] = 502
 
     def __init__(
         self,
@@ -72,6 +79,7 @@ class ModelProviderError(Exception):
 
 
 class ModelRateLimitError(ModelProviderError):
+    http_status_code: ClassVar[int] = 429
     """服务商限流（默认状态码 429），调用方可安全重试。"""
 
     def __init__(
@@ -100,6 +108,7 @@ class ModelOutputTruncatedError(ModelProviderError):
 
 
 class ModelQuotaError(ModelProviderError):
+    http_status_code: ClassVar[int] = 400
     """模型额度不可用（欠费/免费额度耗尽/余额不足）。
 
     状态码固定 400 档语义（同模型不可重试），但对换卡充值后可恢复。
@@ -115,7 +124,18 @@ class ModelQuotaError(ModelProviderError):
         super().__init__(message, status_code, model)
 
 
+class ModelContextLengthError(ModelProviderError):
+    """提示词超过模型上下文窗口（如 Ollama num_ctx 不足、RAG 检索范围过大）。
+
+    400：配置可自解的调用方问题——行动指引（调大 num_ctx / 缩短检索范围）
+    由 human_message 携带，前端直接展示。
+    """
+
+    http_status_code: ClassVar[int] = 400
+
+
 class ModelNetworkError(ModelProviderError):
+    http_status_code: ClassVar[int] = 503
     """模型服务网络层失败（连接不可达/响应超时），非服务商 HTTP 错误。
 
     status_code 取网关语义码（502 连接失败/504 超时）供 HTTP 映射与
@@ -263,6 +283,16 @@ def translate_provider_error(exc: BaseException, model: str | None = None) -> Mo
         human = _STATUS_MESSAGES.get(status_code, f"模型调用失败（HTTP {status_code}）")
     message = f"{human}。服务商返回：{raw_detail}" if raw_detail else human
 
+    lowered_detail = raw_detail.lower()
+    if "context length" in lowered_detail or "context window" in lowered_detail:
+        human = (
+            "提示词超过模型上下文窗口：请在模型扩展配置调大上下文参数"
+            "（如 Ollama 的 num_ctx），或缩短检索范围 / 关闭回答生成"
+        )
+        return ModelContextLengthError(
+            message=f"{human}。服务商返回：{raw_detail}" if raw_detail else human,
+            status_code=400, model=model, human_message=human,
+        )
     if status_code == 429:
         # 子类构造器不带 human_message 形参——构造后补属性（L-08 复核修正）：
         # 对外只给固定中文文案，原文（可能含端点/trace_id）留在 message 与日志
