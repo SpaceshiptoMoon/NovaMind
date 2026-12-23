@@ -21,6 +21,18 @@ SOURCE_ROOT = BACKEND_ROOT / "src"
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
+# 密钥必须在任何 get_config() 物化前就位（M-05 启动门的测试配套，模块级引导）。
+# 函数级 `_strong_security_keys` 夹具晚于模块级 app 构造夹具运行（高作用域先行），
+# 无 .env 环境（CI）下启动门在注入前就以空密钥判定拒绝启动——2026-12-23 CI
+# 实证：openapi 架构 ×5 与 auth ×1 因此失败。仅缺失时填充，不覆盖开发者显式值。
+import os
+import secrets
+
+if not os.environ.get("SECRET_KEY"):
+    os.environ["SECRET_KEY"] = secrets.token_urlsafe(48)
+if not os.environ.get("ENCRYPTION_KEY"):
+    os.environ["ENCRYPTION_KEY"] = secrets.token_hex(32)
+
 import pytest
 import pytest_asyncio
 from novamind.core.database.base import Base
