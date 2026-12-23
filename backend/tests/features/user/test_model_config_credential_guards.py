@@ -138,12 +138,58 @@ class TestExtraConfigNumericRanges:
                 extra_config={key: value},
             )
 
+
     def test_update_schema_same_guard(self):
         """Update 请求同样拦截（实例层已退场，仅余 Update 一个带 extra_config 的更新入口）。"""
         from novamind.features.user.schemas.model_config_schema import ModelConfigUpdate
 
         with pytest.raises(ValidationError, match="须为整数"):
             ModelConfigUpdate(extra_config={"timeout": None})
+
+
+class TestSnapshotObjectKeys:
+    """快照透传键（options/extra_body）须为 JSON 对象（2026-12-23）。
+
+    运行时整包并入调用，写错形态（字符串/数组/数字）会被运行时 isinstance
+    静默忽略——边界层显式报错（fail fast），不让坏快照带病上线。
+    """
+
+    @pytest.mark.parametrize("schema", SCHEMAS)
+    def test_valid_object_keys_allowed(self, schema):
+        """正例：对象形态全放行（options 与 extra_body 同时声明）。"""
+        cfg = {"options": {"top_k": 20, "repeat_penalty": 1.1}, "extra_body": {"top_k": 40}}
+        assert schema(**_kwargs(schema, api_key="k", extra_config=cfg)).extra_config == cfg
+
+    def test_keys_absent_allowed(self):
+        """正例：不声明两个键不误伤（既有配置零影响）。"""
+        assert ModelConfigCreate(
+            model_type="llm", protocol="openai", model="m",
+            extra_config={"timeout": 120},
+        ).extra_config == {"timeout": 120}
+
+    @pytest.mark.parametrize(
+        ("key", "value", "match"),
+        [
+            ("options", '{"top_k": 20}', "须为 JSON 对象"),
+            ("options", 20, "须为 JSON 对象"),
+            ("options", ["top_k"], "须为 JSON 对象"),
+            ("extra_body", '{"top_k": 40}', "须为 JSON 对象"),
+            ("extra_body", None, "须为 JSON 对象"),
+        ],
+    )
+    def test_wrong_shape_rejected(self, key, value, match):
+        """反例：字符串/数字/数组/null 形态显式报错，不静默失效。"""
+        with pytest.raises(ValidationError, match=match):
+            ModelConfigCreate(
+                model_type="llm", protocol="openai", model="m",
+                extra_config={key: value},
+            )
+
+    @pytest.mark.parametrize("schema", SCHEMAS)
+    def test_three_schemas_same_guard(self, schema):
+        """三个请求 schema（Create/Update/Test）守卫一致生效。"""
+        with pytest.raises(ValidationError, match="须为 JSON 对象"):
+            schema(**_kwargs(schema, api_key="k", extra_config={"options": "top_k=20"}))
 
 
 class TestServiceBoundedKnob:

@@ -45,6 +45,12 @@ _EXTRA_CONFIG_RANGES: dict[str, tuple[int, int]] = {
     "max_concurrent": (1, 100),
 }
 
+# 快照透传键（2026-12-23）：值必须是 JSON 对象（dict）。
+# 运行时整包并入调用（options → ollama options；extra_body → openai 兼容家族
+# extra_body）；写错形态（字符串/数字/数组）会被运行时静默忽略——声明即意图，
+# 边界层显式报错而非静默失效（与 _guard_declared_enum_values 同哲学）。
+_SNAPSHOT_OBJECT_KEYS: tuple[str, ...] = ("options", "extra_body")
+
 
 class _CredentialGuards(BaseModel):
     """凭据/端点/声明字段的通用格式守卫（厂商无关）。
@@ -116,6 +122,26 @@ class _CredentialGuards(BaseModel):
             if not (lo <= value <= hi):
                 raise ValueError(
                     f"扩展配置 {key}={value} 越界，合法范围 [{lo}, {hi}]"
+                )
+        return v
+
+    @field_validator('extra_config', check_fields=False)
+    @classmethod
+    def _guard_snapshot_object_keys(cls, v: dict[str, Any] | None) -> dict[str, Any] | None:
+        """快照透传键（options/extra_body）须为 JSON 对象（dict）。
+
+        运行时把这两个键整包并入调用（options → Ollama options；extra_body →
+        openai 兼容家族 extra_body），写错形态（字符串/数组/数字）会被运行时
+        isinstance 静默忽略——用户显式填了键就是明确的意图表达，边界层显式
+        报错而非静默失效（与 _guard_declared_enum_values 同哲学）。
+        """
+        if not v:
+            return v
+        for key in _SNAPSHOT_OBJECT_KEYS:
+            if key in v and not isinstance(v[key], dict):
+                raise ValueError(
+                    f"扩展配置 {key} 须为 JSON 对象（如 {{\"top_k\": 20}}），"
+                    f"收到 {v[key]!r}"
                 )
         return v
 
