@@ -55,7 +55,11 @@ _SERVICE_SUFFIX = "Service"
 # routes、agent_api dependencies 各存量懒 import 形态。
 # 2026-12-10 增：user_service.create_user 注册期公用本地模型供给——懒构造
 # ModelConfigService（需请求级会话，不能模块级装配），有意为之。
-KNOWN_SKIPPED_BASELINE = 14
+# 2026-12-17 增（08523ede wiki 质检 v2）：wiki_routes.lint_wiki_semantic 路由体内
+# 懒构造 WikiSemanticLintService 与 ModelConfigService（+2）——与 2026-12-10 条目
+# 同型：请求级 db 会话 + 按 KB 配置解析 llm_client（不可用降级跳过），不能模块级
+# 装配。溯源实测：26c80fba 仍 14、08523ede 起 16，早于权限模型合并（b4180ce6）。
+KNOWN_SKIPPED_BASELINE = 16
 
 
 def _iter_dependency_files() -> list[Path]:
