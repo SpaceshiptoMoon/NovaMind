@@ -80,7 +80,7 @@ describe('extraConfigFields 协议感知', () => {
 })
 
 describe('extraConfigTemplate 模板生成（全部支持键默认填充）', () => {
-  it('ollama 模板含全部有确定默认值的键：构造参数 + think=false + options 空包', () => {
+  it('ollama 模板含全部有确定默认值的键：构造参数 + thinking/top_k 统一键 + extra_body 口袋', () => {
     const skeleton = JSON.parse(extraConfigTemplate('llm', 'ollama'))
     expect(skeleton).toEqual({
       timeout: 120,
@@ -108,6 +108,7 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       temperature: 0.7,
       max_tokens: 2048,
       top_p: 0.8,
+      top_k: null,
       supports_tools: true,
       supports_thinking: true,
       thinking: false,
@@ -135,8 +136,9 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       max_retries: 3,
       max_concurrent: 5,
       temperature: 0.7,
-      max_tokens: 2048,
+      max_tokens: 4096,
       top_p: 0.8,
+      top_k: null,
       supports_tools: true,
       supports_thinking: true,
       thinking: false,

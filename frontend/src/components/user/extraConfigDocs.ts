@@ -57,24 +57,7 @@ function capabilityFields(): ExtraConfigField[] {
       type: 'boolean',
       desc: '显式声明工具调用能力（覆盖类默认，仅在类默认与实际模型不符时填写）',
     },
-    {
-      key: 'supports_thinking',
-      type: 'boolean',
-      desc: '显式声明思考模式能力（覆盖类默认，仅在类默认与实际模型不符时填写）',
-    },
-    {
-      key: 'thinking',
-      type: 'boolean',
-      default: false,
-      desc: '思考开关（跨协议统一键）：ollama→think、openai 兼容→enable_thinking、anthropic→thinking+预算',
-      note: 'false=显式关（openai/anthropic 与服务端默认同行为；ollama 思考模型推荐关），true=强制开；显式声明优先于厂商推断',
-    },
-    {
-      key: 'top_k',
-      type: 'number',
-      desc: '采样候选数（跨协议统一键）：ollama→options.top_k、openai 兼容→extra_body.top_k、anthropic→原生 top_k',
-      note: '无跨服务商安全默认值，按需声明',
-    },
+    // 顺序与 generate_text 调用签名一致：temperature → max_tokens → top_p → top_k → thinking → stop → seed
     {
       key: 'temperature',
       type: 'number',
@@ -87,7 +70,7 @@ function capabilityFields(): ExtraConfigField[] {
       type: 'number',
       default: 2048,
       desc: '输出上限（跨协议统一键，≥1）：调用未显式传参时的快照默认值',
-      note: 'anthropic 线不填时用模型配置的 default_max_tokens',
+      note: 'anthropic 线模板填 4096（=模型配置 default_max_tokens，行为保持）',
     },
     {
       key: 'top_p',
@@ -97,17 +80,40 @@ function capabilityFields(): ExtraConfigField[] {
       note: '调用显式参数 > 快照默认 > 服务端默认',
     },
     {
+      key: 'top_k',
+      type: 'number',
+      desc: '采样候选数（跨协议统一键）：ollama→options.top_k（模板默认 40）、openai 兼容→extra_body.top_k（模板 null=不声明，官方端点不支持）、anthropic→原生 top_k（模板 null=不声明）',
+      note: '调用显式参数 > 快照声明 > 服务端默认',
+    },
+    {
+      key: 'thinking',
+      type: 'boolean',
+      default: false,
+      desc: '思考开关（跨协议统一键）：ollama→think、openai 兼容→enable_thinking、anthropic→thinking+预算',
+      note: 'false=显式关（openai/anthropic 与服务端默认同行为；ollama 思考模型推荐关），true=强制开；显式声明优先于厂商推断',
+    },
+    {
       key: 'stop',
       type: 'object',
-      default: [] as string[],
+      default: [],
       desc: '停机序列：字符串或字符串数组（如 ["END"]），整包翻译到协议线（anthropic→stop_sequences）',
       note: '空数组=不声明；调用显式参数优先',
     },
     {
       key: 'seed',
       type: 'number',
-      desc: '随机种子（固定后输出可复现）',
+      desc: '随机种子（模板 null=随机；固定后输出可复现）',
       note: 'anthropic 线无对应能力，静默忽略；ollama 0=随机',
+    },
+    {
+      key: 'supports_tools',
+      type: 'boolean',
+      desc: '工具调用能力声明（覆盖客户端类默认，仅在类默认与实际模型不符时填写；与类默认同值时声明是冗余的）',
+    },
+    {
+      key: 'supports_thinking',
+      type: 'boolean',
+      desc: '思考能力声明（覆盖类默认；false 收敛为 thinking=false 关思考，仅在类默认与实际模型不符时填写）',
     },
   ]
 }
@@ -154,6 +160,13 @@ function openAiFamilyFields(): ExtraConfigField[] {
       default: {},
       desc: '供应商原生参数集：frequency_penalty/rope_scaling 等（top_k 建议用统一键），整包并入请求 extra_body',
       note: 'prompt_cache_key/thinking_budget 以调用侧管理为准；不支持该字段的服务商自动忽略',
+    },
+    {
+      key: 'top_k',
+      type: 'number',
+      default: null,
+      desc: '采样候选数（null=不声明；OpenAI 官方端点对 extra_body.top_k 会 400，第三方兼容端点可填）',
+      note: '声明层级：调用显式 > 此值 > 服务端默认',
     },
     {
       key: 'client',
@@ -264,6 +277,20 @@ function extraConfigFieldsRaw(t: ModelType, protocol?: Protocol): ExtraConfigFie
         default: [],
         desc: '停机序列：字符串或字符串数组（如 ["END"]）→ 请求 stop_sequences',
         note: '空数组=不声明',
+      },
+      {
+        key: 'max_tokens',
+        type: 'number',
+        default: 4096,
+        desc: '输出上限（anthropic 线默认 4096 = 模型配置 default_max_tokens，行为保持）',
+        note: '覆盖协议中立组的 2048 默认（anthropic 必填上限，口径不同）',
+      },
+      {
+        key: 'top_k',
+        type: 'number',
+        default: null,
+        desc: '采样候选数（null=不声明）',
+        note: 'anthropic 原生参数，无安全默认',
       },
     ]
   }
