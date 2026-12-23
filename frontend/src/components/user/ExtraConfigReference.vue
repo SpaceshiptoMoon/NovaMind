@@ -29,8 +29,11 @@ const TYPE_LABELS: Record<ExtraConfigField['type'], string> = {
   boolean: '布尔',
   number: '数字',
   string: '字符串',
+  object: '对象',
 }
 const typeName = (t: ExtraConfigField['type']) => TYPE_LABELS[t]
+const defaultText = (d: ExtraConfigField['default']) =>
+  typeof d === 'object' ? JSON.stringify(d) : String(d)
 </script>
 
 <template>
@@ -45,9 +48,9 @@ const typeName = (t: ExtraConfigField['type']) => TYPE_LABELS[t]
         <el-table-column label="类型" width="64">
           <template #default="{ row }">{{ typeName(row.type) }}</template>
         </el-table-column>
-        <el-table-column label="默认值" width="84">
+        <el-table-column label="默认值" width="110">
           <template #default="{ row }">
-            <span v-if="row.default !== undefined" class="ref-default">{{ row.default }}</span>
+            <span v-if="row.default !== undefined" class="ref-default">{{ defaultText(row.default) }}</span>
             <span v-else class="ref-optional">按需声明</span>
           </template>
         </el-table-column>

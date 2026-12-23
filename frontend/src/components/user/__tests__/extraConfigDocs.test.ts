@@ -19,17 +19,22 @@ function keys(t: Parameters<typeof extraConfigFields>[0], protocol?: string): st
 }
 
 describe('extraConfigFields 协议感知', () => {
-  it('ollama 协议暴露 think 与 num_ctx；openai 协议不暴露 think', () => {
+  it('ollama 协议暴露 think/num_ctx/options；openai 协议不暴露 think', () => {
     const ollamaKeys = keys('llm', 'ollama')
     expect(ollamaKeys).toContain('think')
     expect(ollamaKeys).toContain('num_ctx')
+    expect(ollamaKeys).toContain('options')
     expect(ollamaKeys).not.toContain('prompt_cache_key')
+    expect(ollamaKeys).not.toContain('extra_body')
 
     const openaiKeys = keys('llm', 'openai')
     expect(openaiKeys).not.toContain('think')
     expect(openaiKeys).toContain('prompt_cache_key')
     expect(openaiKeys).toContain('stream_only')
     expect(openaiKeys).toContain('use_max_completion_tokens')
+    expect(openaiKeys).toContain('thinking_budget_ratio')
+    expect(openaiKeys).toContain('extra_body')
+    expect(openaiKeys).not.toContain('options')
   })
 
   it('qwen_video 与 openai 同族：继承 prompt_cache_key（VideoLLM 子类事实）', () => {
@@ -64,23 +69,44 @@ describe('extraConfigFields 协议感知', () => {
   })
 })
 
-describe('extraConfigTemplate 模板生成', () => {
-  it('ollama 模板含 think=false（非思考模型无害，思考模型默认关），num_ctx 为选择键不进模板', () => {
+describe('extraConfigTemplate 模板生成（全部支持键默认填充）', () => {
+  it('ollama 模板含全部有确定默认值的键：构造参数 + think=false + options 空包', () => {
     const skeleton = JSON.parse(extraConfigTemplate('llm', 'ollama'))
     expect(skeleton).toEqual({
       timeout: 120,
       max_retries: 3,
       max_concurrent: 5,
       think: false,
+      options: {},
     })
-    expect(skeleton.num_ctx).toBeUndefined()
   })
 
-  it('能力声明键不进模板：显式 false 会覆盖客户端类默认（如关闭工具能力）', () => {
+  it('ollama 无确定默认值键不进模板：num_ctx（服务端默认随部署变化）/能力声明键', () => {
+    const skeleton = JSON.parse(extraConfigTemplate('llm', 'ollama'))
+    expect(skeleton.num_ctx).toBeUndefined()
+    expect(skeleton.supports_tools).toBeUndefined()
+    expect(skeleton.supports_thinking).toBeUndefined()
+  })
+
+  it('openai 模板含全部有确定默认值的键：构造参数 + 三布尔 + 缓存键空串 + 预算比例 + extra_body 空包', () => {
+    const skeleton = JSON.parse(extraConfigTemplate('llm', 'openai'))
+    expect(skeleton).toEqual({
+      timeout: 120,
+      max_retries: 3,
+      max_concurrent: 5,
+      stream_only: false,
+      force_thinking: false,
+      use_max_completion_tokens: false,
+      prompt_cache_key: '',
+      thinking_budget_ratio: 0.5,
+      extra_body: {},
+    })
+  })
+
+  it('能力声明键不进模板：显式值会覆盖客户端类默认（如 false 关闭工具能力）', () => {
     const skeleton = JSON.parse(extraConfigTemplate('llm', 'openai'))
     expect(skeleton.supports_tools).toBeUndefined()
     expect(skeleton.supports_thinking).toBeUndefined()
-    expect(skeleton.prompt_cache_key).toBeUndefined()
   })
 
   it('anthropic 模板只含构造参数与 auth_type 默认值', () => {

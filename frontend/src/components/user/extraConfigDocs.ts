@@ -16,9 +16,13 @@ import type { ModelType } from '@/api/types'
 
 export interface ExtraConfigField {
   key: string
-  type: 'boolean' | 'number' | 'string'
-  /** 建议默认（插入模板时写入的值）；undefined = 选择性声明键，不进模板 */
-  default?: boolean | number | string
+  type: 'boolean' | 'number' | 'string' | 'object'
+  /**
+   * 建议默认（插入模板时写入的值）。原则：填入后端行为保持值——
+   * 填了不改变当前默认行为；undefined = 无确定默认值（声明类/自动探测类/
+   * 物理属性类，任何具体值都会改变行为），不进模板、参考面板可见按需声明。
+   */
+  default?: boolean | number | string | Record<string, unknown>
   desc: string
   /** 适用范围标注（如仅某协议） */
   note?: string
@@ -61,7 +65,7 @@ function capabilityFields(): ExtraConfigField[] {
   ]
 }
 
-/** openai 兼容家族键：false 与后端默认同值，模板填充不改变行为 */
+/** openai 兼容家族键：默认值均为后端行为保持值（填入不改变当前默认行为） */
 function openAiFamilyFields(): ExtraConfigField[] {
   return [
     {
@@ -87,19 +91,22 @@ function openAiFamilyFields(): ExtraConfigField[] {
     {
       key: 'prompt_cache_key',
       type: 'string',
-      desc: '提示缓存路由键：布尔 true 按模型名生成稳定键，或直接填字符串',
+      default: '',
+      desc: '提示缓存路由键：布尔 true 按模型名生成稳定键，非空字符串为字面量键；空串=不启用',
     },
     {
       key: 'thinking_budget_ratio',
       type: 'number',
-      desc: '思考预算占 max_tokens 的比例封顶（[0,1]，默认 0.5）；越界/非法值静默回落默认',
+      default: 0.5,
+      desc: '思考预算占 max_tokens 的比例封顶（[0,1]）；越界/非法值静默回落默认 0.5',
       note: '仅 enable_thinking=true 时生效；不支持该字段的服务商自动忽略',
     },
     {
       key: 'extra_body',
-      type: 'string',
-      desc: '供应商原生参数集（JSON 对象）：top_k/frequency_penalty/rope_scaling 等，整包并入请求 extra_body；prompt_cache_key/thinking_budget 以调用侧管理为准',
-      note: '仅 openai 兼容家族；快照透传，示例 {"top_k": 40}',
+      type: 'object',
+      default: {},
+      desc: '供应商原生参数集：top_k/frequency_penalty/rope_scaling 等，整包并入请求 extra_body',
+      note: 'prompt_cache_key/thinking_budget 以调用侧管理为准；不支持该字段的服务商自动忽略',
     },
   ]
 }
@@ -159,14 +166,15 @@ export function extraConfigFields(t: ModelType, protocol?: Protocol): ExtraConfi
       {
         key: 'num_ctx',
         type: 'number',
-        desc: '上下文窗口 token 数（不配则跟随服务端默认，RAG 长提示可能被静默截断）',
-        note: '仅 ollama 协议；部署物理属性，长上下文场景显式声明',
+        desc: '上下文窗口 token 数（无确定默认值：服务端默认随部署版本变化，任何具体值都会改变行为，故不进模板；RAG 长提示场景显式声明）',
+        note: '仅 ollama 协议；部署物理属性',
       },
       {
         key: 'options',
-        type: 'string',
-        desc: 'Ollama 原生参数集（JSON 对象）：top_k/repeat_penalty/min_p/seed/stop 等，整包并入每次请求；temperature/top_p/num_predict 以调用时显式参数为准',
-        note: '仅 ollama 协议；快照透传，示例 {"top_k": 20, "repeat_penalty": 1.1}',
+        type: 'object',
+        default: {},
+        desc: 'Ollama 原生参数集：top_k/repeat_penalty/min_p/seed/stop 等，整包并入每次请求',
+        note: 'temperature/top_p/num_predict 以调用时显式参数为准；不支持的服务商自动忽略',
       },
     ]
   }
@@ -179,17 +187,21 @@ export function supportsExtraConfig(t: ModelType): boolean {
 }
 
 /**
- * 生成 JSON 模板（写入建议默认值，可直接改值后提交）。
+ * 生成 JSON 模板：写入后端支持的全部「有确定默认值」键（填入即当前默认行为，
+ * 可改值微调）。
  *
- * 选择性声明键（无 default 的能力声明/路由键）不写入模板——写 false 或空串
- * 都会被后端当作显式声明而改变行为。
+ * 不写入模板的键（无确定默认值，任何具体值都会改变行为，参考面板可见、按需声明）：
+ * - 能力声明键 supports_tools/supports_thinking：显式值覆盖客户端类默认
+ *   （如 false 会关闭工具/思考能力）；
+ * - dimension（embedding）：注册时自动探测写回；
+ * - num_ctx（ollama）：服务端默认随部署版本变化。
  *
  * Args:
  *     t: 模型类型。
  *     protocol: 协议名；未选时按协议中立子集生成。
  */
 export function extraConfigTemplate(t: ModelType, protocol?: Protocol): string {
-  const skeleton: Record<string, boolean | number | string> = {}
+  const skeleton: Record<string, boolean | number | string | Record<string, unknown>> = {}
   for (const f of extraConfigFields(t, protocol)) {
     if (f.default !== undefined) skeleton[f.key] = f.default
   }
