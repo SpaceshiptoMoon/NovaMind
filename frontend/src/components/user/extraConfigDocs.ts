@@ -168,7 +168,6 @@ export function extraConfigFields(t: ModelType, protocol?: Protocol): ExtraConfi
         desc: 'Ollama 原生参数集（JSON 对象）：top_k/repeat_penalty/min_p/seed/stop 等，整包并入每次请求；temperature/top_p/num_predict 以调用时显式参数为准',
         note: '仅 ollama 协议；快照透传，示例 {"top_k": 20, "repeat_penalty": 1.1}',
       },
-      },
     ]
   }
   return base
