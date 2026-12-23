@@ -49,18 +49,37 @@ jobs:
         run: |
           uv run pytest -m unit -q -rf --tb=short 2>&1 | tee pytest_unit.log
           code=${PIPESTATUS[0]}
-          echo "::error ::pytest exit=$code"
+          echo "pytest exit=$code"
           grep -E "^FAILED" pytest_unit.log | while read -r line; do
             echo "::error ::$line"
           done
           if [ $code -ne 0 ] && ! grep -qE "^FAILED" pytest_unit.log; then
-            echo "::error ::unit 非测试失败退出，日志尾部："
-            # 行号前缀防 GitHub 同文注解去重抹掉 traceback
+            echo "::error ::unit 非测试失败退出（无 FAILED 行），详见 job summary 与日志尾部"
+            # 行号前缀防 GitHub 同文注解去重抹掉 traceback；同步写入 step
+            # summary——check-run output.summary 经公开 API 可读（无日志权限时
+            # 唯一可靠的 traceback 通道）
+            {
+              echo "## unit 非测试失败退出（exit=$code）"
+              echo '<details><summary>pytest_unit.log 尾部 80 行</summary>'
+              echo -e '```'
+              tail -80 pytest_unit.log | nl -ba
+              echo -e '```'
+              echo '</details>'
+            } >> "$GITHUB_STEP_SUMMARY"
             tail -60 pytest_unit.log | nl -ba | while IFS= read -r line; do
               echo "::error ::$line"
             done
           fi
           exit $code
+
+      - name: Upload unit test log
+        working-directory: backend
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: pytest-unit-log
+          path: backend/pytest_unit.log
+          retention-days: 3
 
       - name: Dependency audit (pip-audit)
         working-directory: backend
