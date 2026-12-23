@@ -86,8 +86,6 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       timeout: 120,
       max_retries: 3,
       max_concurrent: 5,
-      supports_tools: false,
-      supports_thinking: false,
       thinking: false,
       top_k: 40,
       temperature: 0.7,

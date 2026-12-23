@@ -278,20 +278,6 @@ function extraConfigFieldsRaw(t: ModelType, protocol?: Protocol): ExtraConfigFie
         note: '默认 40 即 Ollama 官方默认值，行为保持',
       },
       {
-        key: 'supports_tools',
-        type: 'boolean',
-        default: false,
-        desc: '工具调用能力声明（ollama 类默认 false，行为保持默认）',
-        note: '实际模型支持工具时显式改 true，网关才协商工具',
-      },
-      {
-        key: 'supports_thinking',
-        type: 'boolean',
-        default: false,
-        desc: '思考能力声明（ollama 类默认 false，行为保持默认；false 收敛为 thinking=false 关思考）',
-        note: '思考型模型（qwen3.5 等）推荐 false——服务端默认开会失控吃满预算',
-      },
-      {
         key: 'num_ctx',
         type: 'number',
         desc: '上下文窗口 token 数（无确定默认值：服务端默认随部署版本变化，任何具体值都会改变行为，故不进模板；RAG 长提示场景显式声明）',
