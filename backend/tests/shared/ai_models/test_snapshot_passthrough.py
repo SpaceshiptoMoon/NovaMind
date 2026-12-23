@@ -12,11 +12,9 @@ min_p/seed/stop… 原生参数全集），openai 兼容家族经 extra_config.e
 3. 快照 seed/stop 在调用方未传（None）时生效；
 4. 非字典声明静默忽略（快照解析永不失败）。
 """
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 from novamind.shared.ai_models.llm.ollama_llm import OllamaLLM
 from novamind.shared.ai_models.llm.openai_compatible import OpenAICompatibleLLM
 
@@ -193,3 +191,40 @@ async def test_openai_non_dict_extra_body_silently_ignored():
 
     await client.generate_text("hi", max_tokens=100)
     assert "top_k" not in captured.get("extra_body", {})
+
+
+@pytest.mark.asyncio
+async def test_openai_client_constructor_params_forwarded():
+    """OpenAI SDK 客户端构造参数（组织/项目/默认头/默认查询）透传 AsyncOpenAI。"""
+    with patch("novamind.shared.ai_models.llm.openai_compatible.AsyncOpenAI") as mock_ctor:
+        from novamind.shared.ai_models.llm import create_llm_client
+
+        client = create_llm_client(
+            protocol="openai", base_url="http://test", model_name="m",
+            organization="org-1", project="proj-1",
+            websocket_base_url="wss://rt.example.com",
+            default_headers={"X-Gateway-Token": "t"},
+            default_query={"api-version": "2024"},
+        )
+        ctor_kwargs = mock_ctor.call_args.kwargs
+        assert ctor_kwargs["organization"] == "org-1"
+        assert ctor_kwargs["project"] == "proj-1"
+        assert ctor_kwargs["websocket_base_url"] == "wss://rt.example.com"
+        assert ctor_kwargs["default_headers"] == {"X-Gateway-Token": "t"}
+        assert ctor_kwargs["default_query"] == {"api-version": "2024"}
+        # 未声明（None）不透传：SDK 空串与缺省语义不同，空值不改变行为
+
+
+@pytest.mark.asyncio
+async def test_openai_client_constructor_params_absent_not_sent():
+    """未声明时不透传构造参数：SDK 空串/缺省语义不同，None 才是行为保持。"""
+    with patch("novamind.shared.ai_models.llm.openai_compatible.AsyncOpenAI") as mock_ctor:
+        from novamind.shared.ai_models.llm import create_llm_client
+
+        client = create_llm_client(protocol="openai", base_url="http://test", model_name="m")
+        ctor_kwargs = mock_ctor.call_args.kwargs
+        assert "organization" not in ctor_kwargs
+        assert "project" not in ctor_kwargs
+        assert "websocket_base_url" not in ctor_kwargs
+        assert "default_headers" not in ctor_kwargs
+        assert "default_query" not in ctor_kwargs

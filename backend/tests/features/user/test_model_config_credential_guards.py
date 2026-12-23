@@ -175,6 +175,9 @@ class TestSnapshotObjectKeys:
             ("options", ["top_k"], "须为 JSON 对象"),
             ("extra_body", '{"top_k": 40}', "须为 JSON 对象"),
             ("extra_body", None, "须为 JSON 对象"),
+            ("default_headers", '{"X": "1"}', "须为 JSON 对象"),
+            ("default_headers", ["X-Gateway-Token"], "须为 JSON 对象"),  # 数组形态
+            ("default_query", "api-version=2024", "须为 JSON 对象"),
         ],
     )
     def test_wrong_shape_rejected(self, key, value, match):

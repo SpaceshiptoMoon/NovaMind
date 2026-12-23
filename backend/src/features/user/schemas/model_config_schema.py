@@ -46,10 +46,16 @@ _EXTRA_CONFIG_RANGES: dict[str, tuple[int, int]] = {
 }
 
 # 快照透传键（2026-12-23）：值必须是 JSON 对象（dict）。
-# 运行时整包并入调用（options → ollama options；extra_body → openai 兼容家族
-# extra_body）；写错形态（字符串/数字/数组）会被运行时静默忽略——声明即意图，
-# 边界层显式报错而非静默失效（与 _guard_declared_enum_values 同哲学）。
-_SNAPSHOT_OBJECT_KEYS: tuple[str, ...] = ("options", "extra_body")
+# 运行时整包并入调用（options → ollama options；extra_body/default_headers/
+# default_query → openai 兼容家族请求/SDK 构造）；写错形态（字符串/数字/数组）
+# 会被运行时静默忽略——声明即意图，边界层显式报错而非静默失效
+# （与 _guard_declared_enum_values 同哲学）。
+_SNAPSHOT_OBJECT_KEYS: tuple[str, ...] = (
+    "options",
+    "extra_body",
+    "default_headers",
+    "default_query",
+)
 
 
 class _CredentialGuards(BaseModel):
