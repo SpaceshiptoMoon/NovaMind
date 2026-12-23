@@ -5,7 +5,7 @@
 （触发场景 + 相邻正常场景不误伤），防案例特例化漂移。
 """
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 import pytest_asyncio
@@ -434,7 +434,8 @@ async def test_e2_optimistic_lock_conflict(db):
 @pytest.mark.asyncio
 async def test_e3_stale_issue_detected(db):
     """E3：pending 问题超 SLA → 台账积压告警。"""
-    await _issue(db, "entity/p1", created_at=datetime(2026, 6, 1, 12, 0))
+    # 相对 now 取「SLA 外」时刻：硬编码日期与 now() 比较会随墙钟漂移
+    await _issue(db, "entity/p1", created_at=datetime.now() - timedelta(days=30))
     report = await _lint(db)
     stale = _of(report, "stale_issue")
     assert len(stale) == 1 and "1 条问题登记超过 7 天" in stale[0].description
@@ -443,7 +444,9 @@ async def test_e3_stale_issue_detected(db):
 @pytest.mark.asyncio
 async def test_e3_fresh_issue_not_reported(db):
     """E3 反例：新登记不报。"""
-    await _issue(db, "entity/p1", created_at=datetime(2026, 12, 16, 8, 0))
+    # 相对 now 取「SLA 内」时刻：硬编码「7 天前」会在 SLA 边界自然过期成
+    # 假失败（2026-12-23 实证：12-16 08:00 + 7 天恰在当日 08:00 过阈）
+    await _issue(db, "entity/p1", created_at=datetime.now() - timedelta(days=1))
     report = await _lint(db)
     assert _of(report, "stale_issue") == []
 

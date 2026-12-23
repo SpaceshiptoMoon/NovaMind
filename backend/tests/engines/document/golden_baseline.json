@@ -1,9 +1,9 @@
 {
   "sample_001": {
-    "full_text_sha256": "bc4ee4f5a2a610a69f1aec1b422103b25530ed6400d60df8d0bc52c468d9ee30",
-    "markdown_sha256": "7adc5d08424b75db9228de95fd695c85016a717803029e0638748ed562b274dc",
+    "full_text_sha256": "522e2b99918b949831c56f02e1ea77cc165a4dff44cf462427b15b9ca959ab67",
+    "markdown_sha256": "c7fdcc37e0577299864921405c61acef0b66b201a7cf4fa2d3a4e7f0d8be8213",
     "chunk_count": 68,
-    "char_count": 59012,
+    "char_count": 59010,
     "block_kinds": {
       "figure": 8,
       "text": 68

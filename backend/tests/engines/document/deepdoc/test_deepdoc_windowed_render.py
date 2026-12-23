@@ -51,8 +51,11 @@ def _fake_fuse_page(parser, char_text: str = "body") -> None:
                 "text": f"{char_text} {page_index}",
                 "x0": 10,
                 "x1": 60,
-                "top": 10,
-                "bottom": 20,
+                # 坐标取页面中部正文区：贴近页顶的 box 会落入 strip_header_footer
+                # 的页眉条带，且 norm 后跨页同文（数字掩码）→ 被跨页重复判定
+                # 整批剥掉，text entries 清零——stub 数据须符合真实正文位置
+                "top": 300,
+                "bottom": 320,
                 "page_number": page_index,
                 "ocr_source": "text_layer",
             }

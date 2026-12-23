@@ -48,7 +48,14 @@ def _make_english_pdf(path: Path) -> None:
         page = doc.new_page(width=595, height=842)
         page.insert_text((200, 30), f"Sample English Paper {page_no}", fontname="helv", fontsize=9)
         y = 90
-        page.insert_text((150, y), "An Efficient Method for Data Processing", fontname="helv", fontsize=16)
+        if page_no == 1:
+            # 真实论文标题只在首页出现一次：逐页重复的顶带文本会被
+            # strip_header_footer 的「跨页重复 × 顶带」判定按页眉语义剥掉，
+            # fixture 须遵守该文档常识，才能在剥离开/关两种环境下都锁住
+            # 「标题保留」意图（单次出现的首页大标题按设计一律保留）
+            page.insert_text(
+                (150, y), "An Efficient Method for Data Processing", fontname="helv", fontsize=16
+            )
         y += 40
         for sentence in EN_BODY_SENTENCES:
             page.insert_text((60, y), sentence, fontname="helv", fontsize=12)
