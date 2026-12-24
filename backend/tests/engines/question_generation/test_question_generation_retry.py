@@ -212,6 +212,137 @@ async def test_metrics_constants_contract():
 
 
 @pytest.mark.anyio("asyncio")
+async def test_batch_retry_backoff_is_exponential(monkeypatch):
+    """批间退避按 base×2^k 递增（封顶 max），首轮成功不产生退避等待。"""
+    svc = _service()
+    llm = FakeLLM({"batch": ["", "", '{"chunks":[{"questions":[{"question":"q1"}]}]}']})
+    monkeypatch.setattr(svc, "llm_client", llm)
+    monkeypatch.setattr(
+        "novamind.engines.question_generation.service.RETRY_BACKOFF_BASE_SECONDS",
+        0.05,
+    )
+    monkeypatch.setattr(
+        "novamind.engines.question_generation.service.RETRY_BACKOFF_MAX_SECONDS",
+        1.0,
+    )
+    waits: list[float] = []
+
+    async def fake_backoff(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(svc, "_backoff_sleep", fake_backoff)
+
+    results, stats = await svc.generate_questions_batch(
+        chunks=[("内容A", None), ("内容B", None), ("内容C", None)]
+    )
+
+    assert results[0][0].question == "q1"
+    # 两轮空响应后成功：第 1 次重试前等 base，第 2 次前等 base×2
+    assert waits == [0.05, 0.1]
+    assert stats.batches_failed == 0
+
+
+@pytest.mark.anyio("asyncio")
+async def test_first_attempt_success_skips_backoff(monkeypatch):
+    """首轮即成功不触发任何退避等待（相邻正常场景不误伤）。"""
+    svc = _service()
+    llm = FakeLLM({"batch": ['{"chunks":[{"questions":[{"question":"q0"}]}]}']})
+    monkeypatch.setattr(svc, "llm_client", llm)
+    monkeypatch.setattr(
+        "novamind.engines.question_generation.service.RETRY_BACKOFF_BASE_SECONDS",
+        5,  # 若误触发退避，记录值会暴露且不至于真睡 5s（替身不等待）
+    )
+    waits: list[float] = []
+
+    async def fake_backoff(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(svc, "_backoff_sleep", fake_backoff)
+
+    results, _ = await svc.generate_questions_batch(
+        chunks=[("内容A", None), ("内容B", None), ("内容C", None)]
+    )
+
+    assert results[0][0].question == "q0"
+    assert waits == []
+    assert len([c for c in llm.calls if c[0] == "batch"]) == 1
+
+
+@pytest.mark.anyio("asyncio")
+async def test_batch_budget_abandons_retries_when_backoff_exceeds_deadline(monkeypatch):
+    """批总预算硬截止：退避等待装不进剩余预算时放弃剩余轮次，转降级恢复。
+
+    大退避（0.3s 起步封顶）+ 即时空响应制造"预算被退避吃光"场景：
+    6 轮上限只应发出 3 次调用（后续退避装不下即熔断），随后逐块降级
+    恢复全部 chunk——失败被预算兜底而不是无限放大。
+    """
+    svc = _service()
+    llm = FakeLLM({
+        "batch": ["", "", "", "", "", ""],
+        "块0": ['[{"question": "s0"}]'],
+        "块1": ['[{"question": "s1"}]'],
+        "块2": ['[{"question": "s2"}]'],
+    })
+    monkeypatch.setattr(svc, "llm_client", llm)
+    monkeypatch.setattr(
+        "novamind.engines.question_generation.service.PER_CALL_TIMEOUT_SECONDS",
+        0.2,
+    )
+    monkeypatch.setattr(
+        "novamind.engines.question_generation.service.MAX_BATCH_ATTEMPTS",
+        6,
+    )
+    monkeypatch.setattr(
+        "novamind.engines.question_generation.service.RETRY_BACKOFF_BASE_SECONDS",
+        0.3,
+    )
+    monkeypatch.setattr(
+        "novamind.engines.question_generation.service.RETRY_BACKOFF_MAX_SECONDS",
+        0.3,
+    )
+
+    results, stats = await svc.generate_questions_batch(
+        chunks=[("块0", None), ("块1", None), ("块2", None)]
+    )
+
+    # 预算 = 0.2×6 = 1.2s；即时空响应近乎零耗时，退避 0.3s×4 累计触界，
+    # 第 5 轮（attempt=4）的退避装不下 → 熔断，远小于 6 轮上限
+    batch_calls = [c for c in llm.calls if c[0] == "batch"]
+    assert len(batch_calls) == 4
+    assert [qs[0].question for qs in results] == ["s0", "s1", "s2"]
+    assert stats.degraded_batches == 1
+    assert stats.batches_failed == 0
+
+
+@pytest.mark.anyio("asyncio")
+async def test_single_chunk_retry_backoff_between_attempts(monkeypatch):
+    """单块路径尝试间同样退避，成功后不再等待。"""
+    svc = _service()
+    llm = FakeLLM({"块X": ["", '[{"question": "q-single", "category": "factual"}]']})
+    monkeypatch.setattr(svc, "llm_client", llm)
+    monkeypatch.setattr(
+        "novamind.engines.question_generation.service.RETRY_BACKOFF_BASE_SECONDS",
+        0.05,
+    )
+    monkeypatch.setattr(
+        "novamind.engines.question_generation.service.RETRY_BACKOFF_MAX_SECONDS",
+        1.0,
+    )
+    waits: list[float] = []
+
+    async def fake_backoff(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(svc, "_backoff_sleep", fake_backoff)
+
+    questions = await svc._generate_single_with_retry(llm, "块X 内容", 0.3, 0.9, 1024)
+
+    assert questions and questions[0].question == "q-single"
+    assert waits == [0.05]
+    assert len(llm.calls) == 2
+
+
+@pytest.mark.anyio("asyncio")
 async def test_generate_questions_for_chunks_metrics_passthrough(monkeypatch):
     """generate_questions_for_chunks 返回三元组，stats 原样透传供节点 metrics。"""
     from novamind.engines.question_generation.service import (

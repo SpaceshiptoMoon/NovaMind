@@ -57,6 +57,13 @@ MAX_BATCH_ATTEMPTS = 3
 # 是逐块降级（prompt 更短、思考更少、更易在预算内产出）。
 EMPTY_RESPONSE_MAX_TOKENS_SCALE = 0.5
 
+# 重试间指数退避（秒）：base × 2^k，封顶 max。零间隔立即重发会在本地
+# 推理队列拥塞时形成"超时→重试→队列更深→更超时"的自激放大（实测
+# 12h 零产出事故的根因链）；退避给后端队列留排空窗口，等待时长计入
+# 批总预算——装不进剩余预算的退避直接放弃重试转降级。
+RETRY_BACKOFF_BASE_SECONDS = 2
+RETRY_BACKOFF_MAX_SECONDS = 8
+
 
 def _format_context_block(context: str | None) -> str:
     """结构化上下文 → 提示词区段（含标界头与尾部空行；空上下文返回空串）。"""
@@ -397,6 +404,10 @@ class QuestionGenerationService:
             results.append(questions)
         return results
 
+    async def _backoff_sleep(self, seconds: float) -> None:
+        """重试间退避等待（独立方法，测试可注入替身验证退避序列）。"""
+        await asyncio.sleep(seconds)
+
     async def _generate_single_with_retry(
         self,
         llm_client: BaseLLM,
@@ -408,6 +419,9 @@ class QuestionGenerationService:
     ) -> list[GeneratedQuestion]:
         """单 chunk 生成 + 解析重试；全部失败返回空列表（不抛异常）。
 
+        尝试间指数退避（RETRY_BACKOFF_*），避免零间隔重发在本地队列
+        拥塞时自激放大。
+
         Args:
             llm_client: LLM 客户端。
             chunk_content: 分块内容。
@@ -418,6 +432,13 @@ class QuestionGenerationService:
             问题列表；持续失败为空列表。
         """
         for attempt in range(MAX_PARSE_RETRY + 1):
+            if attempt > 0:
+                await self._backoff_sleep(
+                    min(
+                        RETRY_BACKOFF_BASE_SECONDS * 2 ** (attempt - 1),
+                        RETRY_BACKOFF_MAX_SECONDS,
+                    )
+                )
             try:
                 response = await asyncio.wait_for(
                     llm_client.generate_text(
@@ -463,6 +484,10 @@ class QuestionGenerationService:
         超时按单次调用计（PER_CALL_TIMEOUT_SECONDS × 轮内串行调用数），
         不再把整批含重试的总时长卡死在一个固定值里。
 
+        批总预算（单次超时 × 轮数上限，含轮间退避等待）为硬截止：预算
+        装不下下一轮调用或退避等待时放弃整批、交由调用方逐块降级——
+        本地队列深拥时阻断"超时→零间隔重试→队列更深"的自激放大。
+
         Returns:
             (每 chunk 的问题列表, 批次信号 dict)；全部轮次解析为空时返回
             空 placeholder 列表（非 None），由调用方触发逐块降级。
@@ -477,11 +502,36 @@ class QuestionGenerationService:
         )
 
         # 单轮 = 1 次 LLM 调用；批内最多 MAX_BATCH_ATTEMPTS 轮。
-        # 超时预算 = 单次超时 × 轮数上限，覆盖"每轮都接近超时"的最坏串行路径。
-        _batch_timeout = PER_CALL_TIMEOUT_SECONDS * MAX_BATCH_ATTEMPTS  # noqa: F841
+        # 批总预算 = 单次超时 × 轮数上限（含退避等待），是硬截止：单轮
+        # 超时只消耗剩余预算，不再各轮独立给满额超时。
+        batch_deadline = _time.monotonic() + PER_CALL_TIMEOUT_SECONDS * MAX_BATCH_ATTEMPTS
         batch_stats = {"timed_out": False}
 
         for attempt in range(MAX_BATCH_ATTEMPTS):
+            if attempt > 0:
+                # 批间指数退避：给后端队列留排空窗口；等待计入批总预算，
+                # 装不下的退避不等待、直接放弃剩余轮次转降级
+                backoff = min(
+                    RETRY_BACKOFF_BASE_SECONDS * 2 ** (attempt - 1),
+                    RETRY_BACKOFF_MAX_SECONDS,
+                )
+                if _time.monotonic() + backoff >= batch_deadline:
+                    self.logger.warning(
+                        "批量问题生成：剩余预算装不下退避等待，放弃重试转降级",
+                        attempt=attempt,
+                        batch_size=len(batch),
+                    )
+                    break
+                await self._backoff_sleep(backoff)
+            remaining = batch_deadline - _time.monotonic()
+            if remaining <= 0:
+                self.logger.warning(
+                    "批量问题生成：批总预算耗尽，放弃重试转降级",
+                    attempt=attempt,
+                    batch_size=len(batch),
+                )
+                break
+            attempt_timeout = min(PER_CALL_TIMEOUT_SECONDS, remaining)
             call_start = _time.monotonic()
             try:
                 response = await asyncio.wait_for(
@@ -492,7 +542,7 @@ class QuestionGenerationService:
                         top_p=top_p,
                         response_format={"type": "json_object"},
                     ),
-                    timeout=PER_CALL_TIMEOUT_SECONDS,
+                    timeout=attempt_timeout,
                 )
                 call_elapsed = _time.monotonic() - call_start
                 self.logger.info(
@@ -510,7 +560,7 @@ class QuestionGenerationService:
                     attempt=attempt,
                     batch_size=len(batch),
                     elapsed_s=round(call_elapsed, 1),
-                    timeout_s=PER_CALL_TIMEOUT_SECONDS,
+                    timeout_s=round(attempt_timeout, 1),
                 )
                 continue
 
