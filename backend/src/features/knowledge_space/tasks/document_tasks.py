@@ -1098,7 +1098,11 @@ async def recover_orphan_documents() -> int:
     恢复孤儿文档：查询所有 PROCESSING 状态的文档，重新入队
 
     场景：服务意外重启后，之前正在处理的文档需要恢复。
-    对已重试次数过多的文档直接标记为 FAILED，避免无限循环。
+    健康门（容错从宽）拦截两类明确病态，直接标记 FAILED：
+    1. 已重试次数过多（retry_count 超限），避免无限循环；
+    2. PROCESSING 停留超龄（task_queue.max_orphan_age_hours，默认 24h），
+       避免病态空转任务跨重启被原样续跑。PENDING 超龄不在此列——
+       那是排队被冷落，收编重入队即自愈。
 
     Returns:
         恢复的文档数量
@@ -1112,6 +1116,7 @@ async def recover_orphan_documents() -> int:
 
     recovered = 0
     max_tries = get_config().task_queue.max_tries
+    max_age_hours = get_config().task_queue.max_orphan_age_hours
 
     async with get_db_session() as session:
         repo = DocumentTaskRepository(session)
@@ -1134,13 +1139,36 @@ async def recover_orphan_documents() -> int:
             return 0
 
         for task in tasks:
-            # 防止无限重试：检查任务重试次数
+            # 健康门（容错从宽）：只拦截两类明确病态——恢复次数超限、PROCESSING
+            # 停留超龄。年龄门仅对 PROCESSING 生效：started_at 锚点计的是"本轮
+            # 实际磨了多久"，超龄即病态空转（超时→重试雪崩跨重启被原样续跑，
+            # 实测 12h 零产出事故）；PENDING 超龄只说明排队被冷落（doc574 卡
+            # 25 天事故），收编重入队即自愈，不判失败。正常长批次不应被误杀。
             retry_count = task.retry_count or 0
-
+            fail_reason: str | None = None
             if retry_count >= max_tries:
-                # 超过恢复次数限制，直接标记失败
-                task.mark_last_running_step_failed("[自动重试次数超限，需人工介入]")
-                task.mark_failed("[自动重试次数超限，需人工介入]")
+                fail_reason = "[自动重试次数超限，需人工介入]"
+            elif task.status == TaskStatus.PROCESSING:
+                age_anchor = task.started_at or task.queued_at
+                if age_anchor is not None:
+                    # tz 归一：列是 naive DateTime，now_china() 带时区；SQLite
+                    # 回读可能带 offset、MySQL 恒 naive——统一剥 tz 后按中国
+                    # 墙钟比较（写入侧本就来自 now_china()）
+                    anchor_naive = (
+                        age_anchor.replace(tzinfo=None) if age_anchor.tzinfo else age_anchor
+                    )
+                    age_hours = (
+                        now_china().replace(tzinfo=None) - anchor_naive
+                    ).total_seconds() / 3600
+                    if age_hours >= max_age_hours:
+                        fail_reason = (
+                            f"[恢复时判定任务超龄（处理中已 {age_hours:.1f}h ≥ "
+                            f"{max_age_hours}h），终止空转，请人工确认后重跑]"
+                        )
+
+            if fail_reason is not None:
+                task.mark_last_running_step_failed(fail_reason)
+                task.mark_failed(fail_reason)
                 task.retry_count = retry_count + 1
                 await session.commit()
                 # 标记失败的同时必须清理 arq 层残留（tracker 映射 + 队列/in-progress 僵尸 job）。
@@ -1155,10 +1183,10 @@ async def recover_orphan_documents() -> int:
                 await unbind_job(task.document_id)
                 await purge_document_jobs(task.document_id)
                 logger.warning(
-                    "孤儿文档恢复次数超限，已标记失败",
+                    "孤儿任务恢复健康门拦截，已标记失败",
                     document_id=task.document_id,
                     retry_count=retry_count,
-                    max_tries=max_tries,
+                    reason=fail_reason,
                 )
                 continue
 

@@ -32,6 +32,7 @@ pytest.importorskip("aiosqlite")
 import arq.constants as arq_constants
 import novamind.features.knowledge_space.services.document_task_tracking as task_tracker_module
 import novamind.shared.mq as mq_module
+from novamind.shared.utils.time_utils import now_china
 from novamind.core.database import database as database_module
 from novamind.core.database.base import Base
 from novamind.features.knowledge_space.exceptions import DocumentAlreadyProcessingError
@@ -216,7 +217,9 @@ async def _setup_sqlite():
     return engine
 
 
-def _make_recover_patches(monkeypatch, session, *, max_tries: int, calls: dict) -> None:
+def _make_recover_patches(
+    monkeypatch, session, *, max_tries: int, calls: dict, max_orphan_age_hours: int = 24
+) -> None:
     """给 recover_orphan_documents 打桩：DB 会话 / 配置 / arq 池 / tracker 清理函数。"""
 
     @asynccontextmanager
@@ -227,7 +230,11 @@ def _make_recover_patches(monkeypatch, session, *, max_tries: int, calls: dict) 
     monkeypatch.setattr(
         yaml_config_module,
         "get_config",
-        lambda: SimpleNamespace(task_queue=SimpleNamespace(max_tries=max_tries)),
+        lambda: SimpleNamespace(
+            task_queue=SimpleNamespace(
+                max_tries=max_tries, max_orphan_age_hours=max_orphan_age_hours
+            )
+        ),
     )
 
     async def _fake_get_arq_pool():
@@ -356,6 +363,130 @@ def test_recover_orphan_requeue_branch_purges_old_jobs(monkeypatch):
     # 关键断言：绑定新 job 的同时清理旧残留 job（保护新 job 不被误杀）
     assert calls["bind"] == [(574, "recovered-job")]
     assert calls["purge"] == [(574, "recovered-job")]
+    assert calls["unbind"] == []
+
+
+def test_recover_orphan_age_gate_fails_stale_task(monkeypatch):
+    """年龄健康门：PROCESSING 任务非终态停留超龄（>max_orphan_age_hours），
+    恢复时直接判 FAILED 并清理 arq 残留，而非重新入队续跑病态空转。
+
+    背景（2026-12-24 事故）：KB165 问题生成任务超时雪崩空磨 12h+，期间
+    后端重启被恢复逻辑原样续跑——健康门缺失让失败无限延期。
+    """
+    engine = asyncio.run(_setup_sqlite())
+    Session = async_sessionmaker(engine, expire_on_commit=False)
+    calls = {"unbind": [], "purge": [], "bind": []}
+
+    async def _run():
+        async with Session() as session:
+            session.add(
+                Document(
+                    id=574,
+                    space_id=2,
+                    kb_id=4,
+                    uploader_id=1,
+                    filename="a.txt",
+                    file_type="txt",
+                    file_size=1,
+                    file_hash="a" * 64,
+                    storage={"minio_bucket": "novamind-dev", "minio_object_name": "spaces/2/kbs/4/documents/574/a.txt"},
+                )
+            )
+            session.add(
+                DocumentTask(
+                    id=1,
+                    batch_id=1,
+                    document_id=574,
+                    kb_id=4,
+                    space_id=2,
+                    status=TaskStatus.PROCESSING,
+                    job_id="old-job",
+                    retry_count=0,
+                    # aware 时间戳（now_china 同源），SQLite 回读带 offset，
+                    # 覆盖年龄计算的 tz 归一分支
+                    started_at=now_china() - timedelta(hours=25),
+                )
+            )
+            await session.commit()
+
+            _make_recover_patches(
+                monkeypatch=monkeypatch,
+                session=session,
+                max_tries=3,  # 重试次数未超限——熔断只能来自年龄门
+                calls=calls,
+                max_orphan_age_hours=24,
+            )
+            recovered = await recover_orphan_documents()
+            task = (await session.execute(select(DocumentTask))).scalars().one()
+            return recovered, task
+
+    recovered, task = asyncio.run(_run())
+    asyncio.run(engine.dispose())
+
+    assert recovered == 0
+    assert task.status == TaskStatus.FAILED
+    assert "超龄" in (task.error_message or "")
+    # 关键断言：判失败的同步清理 arq 层残留，且绝不重入队
+    assert calls["unbind"] == [574]
+    assert calls["purge"] == [(574, None)]
+    assert calls["bind"] == []
+
+
+def test_recover_orphan_naive_young_task_still_requeued(monkeypatch):
+    """年龄门放行年轻任务（naive 锚点走 MySQL 形态分支），照常重入队。"""
+    engine = asyncio.run(_setup_sqlite())
+    Session = async_sessionmaker(engine, expire_on_commit=False)
+    calls = {"unbind": [], "purge": [], "bind": []}
+
+    async def _run():
+        async with Session() as session:
+            session.add(
+                Document(
+                    id=574,
+                    space_id=2,
+                    kb_id=4,
+                    uploader_id=1,
+                    filename="a.txt",
+                    file_type="txt",
+                    file_size=1,
+                    file_hash="a" * 64,
+                    storage={"minio_bucket": "novamind-dev", "minio_object_name": "spaces/2/kbs/4/documents/574/a.txt"},
+                )
+            )
+            session.add(
+                DocumentTask(
+                    id=1,
+                    batch_id=1,
+                    document_id=574,
+                    kb_id=4,
+                    space_id=2,
+                    status=TaskStatus.PROCESSING,
+                    job_id="old-job",
+                    retry_count=0,
+                    # naive 时间戳（MySQL DATETIME 回读形态），覆盖年龄计算的
+                    # 无 tz 分支
+                    started_at=(now_china() - timedelta(hours=1)).replace(tzinfo=None),
+                )
+            )
+            await session.commit()
+
+            _make_recover_patches(
+                monkeypatch=monkeypatch,
+                session=session,
+                max_tries=3,
+                calls=calls,
+                max_orphan_age_hours=24,
+            )
+            recovered = await recover_orphan_documents()
+            task = (await session.execute(select(DocumentTask))).scalars().one()
+            return recovered, task
+
+    recovered, task = asyncio.run(_run())
+    asyncio.run(engine.dispose())
+
+    assert recovered == 1
+    assert task.status == TaskStatus.PENDING
+    assert calls["bind"] == [(574, "recovered-job")]
     assert calls["unbind"] == []
 
 

@@ -385,6 +385,7 @@ def create_config_from_dict(data: dict[str, Any]) -> AppConfig:
         max_jobs=tq.get("max_jobs", 3),
         job_timeout=tq.get("job_timeout", 7200),
         max_tries=tq.get("max_tries", 3),
+        max_orphan_age_hours=tq.get("max_orphan_age_hours", 24),
         retry_base_delay=tq.get("retry_base_delay", 60),
         queue_name=tq.get("queue_name", "arq:queue"),
         light_queue_name=tq.get("light_queue_name", "arq:light"),

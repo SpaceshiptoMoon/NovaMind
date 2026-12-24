@@ -110,6 +110,9 @@ task_queue:
   max_jobs: 3
   job_timeout: 7200
   max_tries: 3
+  # 孤儿恢复健康门：任务项非终态超过 N 小时，启动/周期恢复扫描直接判
+  # FAILED 而非重新入队（防病态任务重启后无限续跑）。从宽取值防误杀长批次
+  max_orphan_age_hours: 24
   retry_base_delay: 60
   queue_name: "arq:queue"
 

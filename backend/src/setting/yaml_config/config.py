@@ -391,6 +391,11 @@ class TaskQueueConfig:
     # + embedding）在 4 并发挤占下可超 30 分钟，1800 会把长作业误杀成超时重试
     job_timeout: int = 7200
     max_tries: int = 3
+    # 孤儿恢复健康门：任务项非终态停留超过该小时数，恢复扫描直接判 FAILED
+    # 而非重新入队——阻断"重启即续跑病态空转任务"（实测 12h 零产出事故）。
+    # 取值从宽：正常长批次（大库全量重跑数小时）不应被误杀，且每次恢复
+    # 入队会重置年龄锚点（queued_at/started_at），本门只约束"单轮运行"。
+    max_orphan_age_hours: int = 24
     retry_base_delay: int = 60
     queue_name: str = "arq:queue"
     light_queue_name: str = "arq:light"
