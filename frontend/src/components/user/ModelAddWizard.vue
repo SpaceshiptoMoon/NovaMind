@@ -73,33 +73,34 @@
           <el-input
             v-model="extraConfigStr"
             type="textarea"
-            :rows="6"
+            class="advanced-textarea"
+            :class="{ 'is-invalid': !!extraJsonError }"
+            :autosize="{ minRows: 6, maxRows: 12 }"
             :placeholder="advancedPlaceholder"
           />
+          <div v-if="extraJsonError" class="advanced-error">JSON 语法有误：{{ extraJsonError }}</div>
           <div class="advanced-actions">
-            <el-button
-              v-if="supportsExtraConfig(form.model_type as ModelType)"
-              link
-              type="info"
-              size="small"
-              @click="extraConfigStr = extraConfigTemplate(form.model_type as ModelType, form.protocol || undefined)"
-              >填入默认值</el-button
-            >
-            <el-button
-              v-if="supportsExtraConfig(form.model_type as ModelType) && extraConfigStr.trim()"
-              link
-              type="info"
-              size="small"
-              @click="formatExtraJson"
-              >格式化 JSON</el-button
-            >
-            <span v-else-if="!supportsExtraConfig(form.model_type as ModelType)" class="wiz-tip">该类型不支持扩展配置</span>
-            <span class="wiz-tip">选填；不填则全部使用服务端默认值</span>
+            <span v-if="!supportsExtraConfig(form.model_type as ModelType)" class="wiz-tip">该类型不支持扩展配置</span>
+            <span v-else class="wiz-tip">选填；不填则全部使用服务端默认值</span>
+            <template v-if="supportsExtraConfig(form.model_type as ModelType)">
+              <el-button
+                class="advanced-action-btn"
+                size="small"
+                @click="extraConfigStr = extraConfigTemplate(form.model_type as ModelType, form.protocol || undefined)"
+                >填入默认值</el-button
+              >
+              <el-button
+                v-if="extraConfigStr.trim()"
+                size="small"
+                @click="formatExtraJson"
+                >格式化 JSON</el-button
+              >
+            </template>
+            <ExtraConfigReference
+              :model-type="form.model_type as ModelType"
+              :protocol="form.protocol || undefined"
+            />
           </div>
-          <ExtraConfigReference
-            :model-type="form.model_type as ModelType"
-            :protocol="form.protocol || undefined"
-          />
         </el-form-item>
       </el-form>
     </div>
@@ -176,6 +177,18 @@ const advancedPlaceholder = computed(() =>
     ? extraConfigTemplate(form.value.model_type as ModelType, form.value.protocol || undefined)
     : '该类型不支持扩展配置（相关参数在知识库解析配置中设置）',
 )
+
+/** 输入即校验：非空且解析失败时返回错误摘要（不打断输入；提交仍走 parseExtraConfigJson 门禁） */
+const extraJsonError = computed(() => {
+  const text = extraConfigStr.value.trim()
+  if (!text) return ''
+  try {
+    JSON.parse(text)
+    return ''
+  } catch (e) {
+    return (e as Error).message.replace(/^JSON\.parse: /, '')
+  }
+})
 
 const protocolDef = computed<ProtocolOption | null>(
   () => (form.value.protocol ? PROTOCOL_OPTIONS[form.value.protocol] ?? null : null),
@@ -404,6 +417,60 @@ async function submit() {
 
 .wiz-form {
   margin-top: var(--space-2);
+}
+
+/* JSON 输入的代码面：等宽字体 + 淡底；focus 转白提示输入态；非法 JSON 红框 */
+.advanced-textarea :deep(.el-textarea__inner) {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  background: var(--el-fill-color-lighter);
+  transition: background 0.15s;
+}
+
+.advanced-textarea :deep(.el-textarea__inner:focus) {
+  background: var(--el-bg-color);
+}
+
+.advanced-textarea.is-invalid :deep(.el-textarea__inner) {
+  border-color: var(--el-color-danger);
+}
+
+.advanced-textarea.is-invalid :deep(.el-textarea__inner:focus) {
+  box-shadow: 0 0 0 1px var(--el-color-danger) inset;
+}
+
+.advanced-error {
+  flex-basis: 100%;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--el-color-danger);
+}
+
+/* 动作行：说明居左，按钮居右 */
+.advanced-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  flex-basis: 100%;
+  margin-top: 4px;
+}
+
+/* 提示独占一行作 caption，按钮行右对齐，窄容器也不产生尴尬折行 */
+.advanced-actions .wiz-tip {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+
+.advanced-action-btn:first-of-type {
+  margin-left: auto;
+}
+
+/* 覆盖 EP 相邻按钮默认 12px 外边距，间距统一交给 gap */
+.advanced-actions .el-button + .el-button {
+  margin-left: 0;
 }
 
 .wiz-tip {

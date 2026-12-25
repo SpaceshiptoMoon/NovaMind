@@ -54,36 +54,37 @@
           <el-input
             v-model="modelExtraStr"
             type="textarea"
-            :rows="6"
+            class="advanced-textarea"
+            :class="{ 'is-invalid': !!modelExtraJsonError }"
+            :autosize="{ minRows: 6, maxRows: 12 }"
             :placeholder="advancedPlaceholder"
           />
+          <div v-if="modelExtraJsonError" class="advanced-error">JSON 语法有误：{{ modelExtraJsonError }}</div>
           <div class="advanced-actions">
-            <el-button
-              v-if="editingModel && supportsExtraConfig(editingModel.model_type)"
-              link
-              type="info"
-              size="small"
-              @click="modelExtraStr = extraConfigTemplate(editingModel.model_type, editingModel.protocol)"
-              >填入默认值</el-button
-            >
-            <el-button
-              v-if="editingModel && supportsExtraConfig(editingModel.model_type) && modelExtraStr.trim()"
-              link
-              type="info"
-              size="small"
-              @click="formatModelExtraJson"
-              >格式化 JSON</el-button
-            >
             <span v-if="editingModel && !supportsExtraConfig(editingModel.model_type)" class="form-tip">
               该类型不支持扩展配置
             </span>
-            <span class="form-tip">选填；不填则全部使用服务端默认值</span>
+            <span v-else class="form-tip">选填；不填则全部使用服务端默认值</span>
+            <template v-if="editingModel && supportsExtraConfig(editingModel.model_type)">
+              <el-button
+                class="advanced-action-btn"
+                size="small"
+                @click="modelExtraStr = extraConfigTemplate(editingModel.model_type, editingModel.protocol)"
+                >填入默认值</el-button
+              >
+              <el-button
+                v-if="modelExtraStr.trim()"
+                size="small"
+                @click="formatModelExtraJson"
+                >格式化 JSON</el-button
+              >
+            </template>
+            <ExtraConfigReference
+              v-if="editingModel"
+              :model-type="editingModel.model_type"
+              :protocol="editingModel.protocol"
+            />
           </div>
-          <ExtraConfigReference
-            v-if="editingModel"
-            :model-type="editingModel.model_type"
-            :protocol="editingModel.protocol"
-          />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -222,6 +223,18 @@ const advancedPlaceholder = computed(() =>
     ? extraConfigTemplate(editingModel.value.model_type, editingModel.value.protocol || undefined)
     : '该类型不支持扩展配置（相关参数在知识库解析配置中设置）',
 )
+
+/** 输入即校验：非空且解析失败时返回错误摘要（不打断输入；提交仍走 parseExtraConfigJson 门禁） */
+const modelExtraJsonError = computed(() => {
+  const text = modelExtraStr.value.trim()
+  if (!text) return ''
+  try {
+    JSON.parse(text)
+    return ''
+  } catch (e) {
+    return (e as Error).message.replace(/^JSON\.parse: /, '')
+  }
+})
 /** 扩展配置 JSON 文本（空 = 未设置） */
 
 const modelFormRules = computed<FormRules>(() => ({
@@ -438,5 +451,66 @@ html[data-theme='dark'] .page-header .desc {
 
 .config-tabs {
   margin-bottom: var(--space-4);
+}
+
+/* ---- 扩展配置（编辑对话框）：代码面输入 + 动作行（与添加向导同款） ---- */
+
+.form-tip {
+  color: var(--color-text-faint);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.advanced-textarea :deep(.el-textarea__inner) {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  background: var(--el-fill-color-lighter);
+  transition: background 0.15s;
+}
+
+.advanced-textarea :deep(.el-textarea__inner:focus) {
+  background: var(--el-bg-color);
+}
+
+.advanced-textarea.is-invalid :deep(.el-textarea__inner) {
+  border-color: var(--el-color-danger);
+}
+
+.advanced-textarea.is-invalid :deep(.el-textarea__inner:focus) {
+  box-shadow: 0 0 0 1px var(--el-color-danger) inset;
+}
+
+.advanced-error {
+  flex-basis: 100%;
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--el-color-danger);
+}
+
+/* 动作行：说明居左，按钮居右 */
+.advanced-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  flex-basis: 100%;
+  margin-top: 4px;
+}
+
+/* 提示独占一行作 caption，按钮行右对齐，窄容器也不产生尴尬折行 */
+.advanced-actions .form-tip {
+  flex-basis: 100%;
+  margin-top: 0;
+}
+
+.advanced-action-btn:first-of-type {
+  margin-left: auto;
+}
+
+/* 覆盖 EP 相邻按钮默认 12px 外边距，间距统一交给 gap */
+.advanced-actions .el-button + .el-button {
+  margin-left: 0;
 }
 </style>

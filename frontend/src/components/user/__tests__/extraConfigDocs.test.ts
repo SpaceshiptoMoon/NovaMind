@@ -1,11 +1,13 @@
 /**
  * extraConfigDocs 协议感知键清单回归测试。
  *
- * 后端对齐基线（键的唯一事实源）：
+ * 后端对齐基线（键的唯一事实源，2026-12-24 核对）：
  * - 构造参数：model_config_service 各 create_from_credentials
- * - quirks 覆盖白名单：backend/src/shared/ai_models/llm/quirks.py _OVERRIDE_KEYS
- * - 协议线消费：ollama 线 think（ollama_llm payload["think"]）、anthropic 线
- *   auth_type、openai 家族 stream_only/use_max_completion_tokens/prompt_cache_key
+ * - quirks 覆盖白名单：backend/src/shared/ai_models/llm/quirks.py
+ *   （布尔/枚举/整型/浮点四类：thinking 统一键、auth_type、num_ctx/top_k、
+ *   thinking_budget_ratio；supports_thinking 为 deprecated 存量兼容键）
+ * - 快照透传：extra_body（三线整包并入）、client（仅 openai 兼容家族）、
+ *   prompt_cache_key（仅 openai 兼容家族）
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -134,7 +136,6 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
       top_p: 0.8,
       top_k: null,
       supports_tools: true,
-      supports_thinking: true,
       thinking: false,
       stop: [],
       auth_type: 'api_key',
@@ -154,18 +155,21 @@ describe('extraConfigTemplate 模板生成（全部支持键默认填充）', ()
 // - 构造参数：model_config_service 各 create_from_credentials（timeout/max_retries/
 //   max_concurrent/dimension/prompt_cache_key/client_options→client/gen_defaults→生成键）
 // - quirks 白名单：llm/quirks.py _OVERRIDE_KEYS+_OVERRIDE_ENUM_KEYS+_OVERRIDE_INT_KEYS
-//   （stream_only/force_thinking/supports_tools/supports_thinking/use_max_completion_tokens/
-//    thinking/top_k/auth_type/num_ctx/thinking_budget_ratio）
+//   （stream_only/force_thinking/supports_tools/use_max_completion_tokens/
+//    thinking/top_k/auth_type/num_ctx/thinking_budget_ratio；
+//    supports_thinking 为 deprecated 存量兼容键，前端已下线不声明，见下）
 // - 协议口袋：extra_body（三线）/options（已退役→extra_body）/model_options→extra_body
 // 本测试断言前端声明的键集合与该集合完全一致——漂移即红。
 
 const BACKEND_CONSUMED = new Set([
   'timeout', 'max_retries', 'max_concurrent',
   'temperature', 'max_tokens', 'top_p', 'top_k', 'thinking', 'stop', 'seed',
-  'stream_only', 'force_thinking', 'supports_tools', 'supports_thinking',
+  'stream_only', 'force_thinking', 'supports_tools',
   'use_max_completion_tokens', 'prompt_cache_key', 'thinking_budget_ratio',
   'auth_type', 'num_ctx', 'dimension', 'client', 'extra_body',
 ])
+// supports_thinking：deprecated 存量兼容键（quirks 白名单仍收、仅作存量行收敛
+// thinking=false），前端键清单已下线不再声明——本门禁锁的是「新配置该用的键」。
 
 describe('快照对齐门禁：前端键集 == 后端消费键集', () => {
   it('前端全部类型×协议组合声明的键都在后端消费集内（无幽灵键）', () => {
