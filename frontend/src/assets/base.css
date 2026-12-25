@@ -166,18 +166,6 @@
   --color-doctype-text-bg: #ecf0f4;
   --color-doctype-text: #4e5a68;
 
-  /* 类型章实色底（白字 glyph 专用，主题不变体）：文档列表的 32px 实色章
-     亮/暗主题共用同一组中饱和色（白字对比均 ≥4.5:1）；若随暗色翻成浅色系
-     会破坏白字可读性，故不设 dark 覆盖 */
-  --color-doctype-solid-pdf: #b04238;
-  --color-doctype-solid-word: #2e6bbb;
-  --color-doctype-solid-excel: #2e7d43;
-  --color-doctype-solid-ppt: #b96a15;
-  --color-doctype-solid-image: #7e46bd;
-  --color-doctype-solid-video: #b8407f;
-  --color-doctype-solid-audio: #1f7477;
-  --color-doctype-solid-text: #4e5a68;
-
   /* 页面级彩色主 CTA（文档列表上传钮等）：亮色=墨水蓝实心白字（5.2:1），
      暗色按系统「骨白+墨字」翻转（13.4:1）——不能直接用 --color-primary，
      暗色下它是浅蓝文字色，白字对比 1.9:1 不达标 */

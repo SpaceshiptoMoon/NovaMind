@@ -214,7 +214,10 @@
                     <div class="doc-name-cell">
                       <span
                         class="doc-type-icon"
-                        :style="{ background: getFileTypeStyle(row.file_type).solid }"
+                        :style="{
+                          background: getFileTypeStyle(row.file_type).bg,
+                          color: getFileTypeStyle(row.file_type).color,
+                        }"
                         >{{ row.file_type.toUpperCase().slice(0, 3) }}</span
                       >
                       <span class="doc-name" :title="row.filename" @click.stop="goToDetail(row.id)">{{
@@ -1275,7 +1278,8 @@ onMounted(async () => {
   min-width: 0;
 }
 
-/* KB 徽章（飞书知识库范式）：库名首字符 + 家族实色底，页面顶部的彩色锚点 */
+/* KB 徽章（飞书知识库范式）：库名首字符 + 家族淡彩底，页面顶部的彩色锚点。
+ * 用户定调「淡」：底用淡彩、字用同族深色（与类型章同一语言），不用实色白字 */
 .kb-badge {
   display: inline-flex;
   align-items: center;
@@ -1285,20 +1289,19 @@ onMounted(async () => {
   border-radius: var(--radius-lg);
   font-size: 20px;
   font-weight: var(--weight-semibold);
-  color: #fff;
   user-select: none;
   flex-shrink: 0;
 }
 
-/* 8 族彩底与类型章实色同源（按 kbId 确定性取色，跨库可区分） */
-.kb-badge.is-h0 { background: var(--color-doctype-solid-pdf); }
-.kb-badge.is-h1 { background: var(--color-doctype-solid-word); }
-.kb-badge.is-h2 { background: var(--color-doctype-solid-excel); }
-.kb-badge.is-h3 { background: var(--color-doctype-solid-ppt); }
-.kb-badge.is-h4 { background: var(--color-doctype-solid-image); }
-.kb-badge.is-h5 { background: var(--color-doctype-solid-video); }
-.kb-badge.is-h6 { background: var(--color-doctype-solid-audio); }
-.kb-badge.is-h7 { background: var(--color-doctype-solid-text); }
+/* 8 族淡彩底+彩字（按 kbId 确定性取色，跨库可区分；随主题语义色翻转） */
+.kb-badge.is-h0 { background: var(--color-doctype-pdf-bg); color: var(--color-doctype-pdf); }
+.kb-badge.is-h1 { background: var(--color-doctype-word-bg); color: var(--color-doctype-word); }
+.kb-badge.is-h2 { background: var(--color-doctype-excel-bg); color: var(--color-doctype-excel); }
+.kb-badge.is-h3 { background: var(--color-doctype-ppt-bg); color: var(--color-doctype-ppt); }
+.kb-badge.is-h4 { background: var(--color-doctype-image-bg); color: var(--color-doctype-image); }
+.kb-badge.is-h5 { background: var(--color-doctype-video-bg); color: var(--color-doctype-video); }
+.kb-badge.is-h6 { background: var(--color-doctype-audio-bg); color: var(--color-doctype-audio); }
+.kb-badge.is-h7 { background: var(--color-doctype-text-bg); color: var(--color-doctype-text); }
 
 .page-head__title {
   margin: 0;
@@ -1641,8 +1644,8 @@ onMounted(async () => {
   min-width: 0;
 }
 
-/* 全彩类型章（飞书/百度网盘范式）：实色圆角方块 + 白字 glyph，
-   颜色取 --color-doctype-* 的前景实色（对比度均过 4:1 粗体阈值） */
+/* 淡彩类型章（Notion 式）：圆角方块 + 淡彩底彩字（用户定调「淡」，
+   颜色取 --color-doctype-* 的 bg/color 对，随主题翻转） */
 .doc-type-icon {
   display: inline-flex;
   align-items: center;
@@ -1653,7 +1656,6 @@ onMounted(async () => {
   font-size: 11px;
   font-weight: var(--weight-bold);
   letter-spacing: 0.02em;
-  color: #fff;
   user-select: none;
   flex-shrink: 0;
 }
@@ -1687,7 +1689,6 @@ onMounted(async () => {
   border-radius: var(--radius-full);
   font-size: 12px;
   font-weight: var(--weight-semibold);
-  color: #fff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1695,15 +1696,15 @@ onMounted(async () => {
   user-select: none;
 }
 
-/* 8 族头像底色与类型章同源（同人同色稳定不变） */
-.owner-avatar.is-h0 { background: var(--color-doctype-pdf); }
-.owner-avatar.is-h1 { background: var(--color-doctype-word); }
-.owner-avatar.is-h2 { background: var(--color-doctype-excel); }
-.owner-avatar.is-h3 { background: var(--color-doctype-ppt); }
-.owner-avatar.is-h4 { background: var(--color-doctype-image); }
-.owner-avatar.is-h5 { background: var(--color-doctype-video); }
-.owner-avatar.is-h6 { background: var(--color-doctype-audio); }
-.owner-avatar.is-h7 { background: var(--color-doctype-text); }
+/* 8 族淡彩底+彩字（与类型章同语言，同人同色稳定不变） */
+.owner-avatar.is-h0 { background: var(--color-doctype-pdf-bg); color: var(--color-doctype-pdf); }
+.owner-avatar.is-h1 { background: var(--color-doctype-word-bg); color: var(--color-doctype-word); }
+.owner-avatar.is-h2 { background: var(--color-doctype-excel-bg); color: var(--color-doctype-excel); }
+.owner-avatar.is-h3 { background: var(--color-doctype-ppt-bg); color: var(--color-doctype-ppt); }
+.owner-avatar.is-h4 { background: var(--color-doctype-image-bg); color: var(--color-doctype-image); }
+.owner-avatar.is-h5 { background: var(--color-doctype-video-bg); color: var(--color-doctype-video); }
+.owner-avatar.is-h6 { background: var(--color-doctype-audio-bg); color: var(--color-doctype-audio); }
+.owner-avatar.is-h7 { background: var(--color-doctype-text-bg); color: var(--color-doctype-text); }
 
 .owner-name {
   font-size: 13px;
