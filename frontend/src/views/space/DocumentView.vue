@@ -29,7 +29,7 @@
             </el-button>
           </section>
 
-          <!-- 台账卡：构成条 + 工具栏 + 情境选择条 + 密表 + 分页脚收敛进一张白卡。
+          <!-- 台账卡：构成条 + 工具栏（含选中态批量组）+ 密表 + 分页脚收敛进一张白卡。
               旧版四条漂带（页头/统计行/筛选行/表格）各自为政是 demo 感的主因，
               收敛成单一物件后页面只读「纸面上的卡头 + 卡」两个层级 -->
           <section class="ledger">
@@ -50,10 +50,12 @@
               </div>
             </div>
 
-            <!-- 卡头工具栏（单行）：图例即筛选（左）+ 全选 + 筛选 chips（点开浮层面板，
-                chip 常驻只显当前摘要）+ 搜索（右）。窄视口按整组换行 -->
+            <!-- 卡头工具栏（单行）：常态 = 图例即筛选（左）+ 全选 + 筛选 chips + 搜索（右）；
+                勾选后左半原地切换为情境选择组（Gmail/Drive 范式：已选 N + 批量处理 +
+                清除选择），批量处理唯一入口（旧版工具栏两个重复按钮是 D-18 缺陷温床），
+                跨页累计语义随选择保留；清除选择即还原常态 -->
             <div class="ledger__toolbar">
-              <div v-if="totalDocs > 0" class="ribbon-legend">
+              <div v-if="totalDocs > 0 && selectedIds.length === 0" class="ribbon-legend">
                 <button
                   v-for="seg in statusSegments"
                   :key="seg.key"
@@ -77,6 +79,7 @@
               >
                 全选本页
               </el-checkbox>
+              <template v-if="selectedIds.length === 0">
               <div class="toolbar-chips">
                 <!-- 类型 chip -->
                 <el-popover placement="bottom-start" :width="264" trigger="click">
@@ -160,12 +163,9 @@
                   ><el-icon><Search /></el-icon
                 ></template>
               </el-input>
-            </div>
-
-            <!-- 情境选择条：勾选后滑入，承载批量处理唯一入口（旧版工具栏两个重复
-                按钮是 D-18 缺陷温床）；跨页累计语义随选择保留 -->
-            <transition name="strip">
-              <div v-if="selectedIds.length > 0" class="ledger__selection">
+              </template>
+              <!-- 选中态：同行原地切换为批量操作组（清除选择即还原常态工具栏） -->
+              <template v-else>
                 <span class="selection-count">已选 <strong>{{ selectedIds.length }}</strong> 项</span>
                 <span class="selection-hint">支持跨页累计</span>
                 <span class="selection-actions">
@@ -174,8 +174,8 @@
                   </el-button>
                   <el-button text @click="clearSelection">清除选择</el-button>
                 </span>
-              </div>
-            </transition>
+              </template>
+            </div>
 
             <!-- 文档密表：真列（名称/状态/分块/大小/时间）替代旧「名称+副行」，
                 数字列右对齐 tabular，扫读对位 -->
@@ -408,7 +408,7 @@
  * 对应路由 /home/spaces/:id/knowledge-bases/:kbId/documents。页面两带：纸面
  * 目录卡头（KB 名 + 向量模型/可上传类型规格行 + 上传 CTA）与单张台账卡——卡内
  * 依次为状态构成条（比例条 + 图例即筛选，口径对齐文档状态 0-4）、查询工具栏
- * （本页全选/搜索/时间范围/格式）、情境选择条（选中时出现，批量处理唯一入口）、
+ * （本页全选/搜索/时间范围/格式；选中时同行原地切换为已选 N + 批量处理 + 清除）、
  * 真列密表（名称/状态/所有者/分块/大小/时间；状态列语义淡彩 pill 分色，失败行首
  * 红线、已取消行内容淡化；所有者为首字母彩头像，时间为相对时间）与卡脚分页。
  * 工具栏为 Drive/飞书范式：筛选 chips（浮层承载控件）+ 右置搜索。
@@ -707,7 +707,7 @@ const uploadTipText = computed(() => {
   return `支持 ${parts.join(' + ')}${docHint}，视频最大 500MB，音频最大 200MB，其它最大 ${maxMB}MB，最多 ${MAX_UPLOAD_COUNT} 个`
 })
 
-// 表格勾选：勾选集合跨页累积（情境选择条消费 selectedIds）；
+// 表格勾选：勾选集合跨页累积（工具栏选中态的批量组消费 selectedIds）；
 // 批量视觉同步期间的变更事件不回写（见 syncPageSelectionVisual）
 function onSelectionChange(rows: DocType[]) {
   if (syncingSelectionVisual) return
@@ -1542,19 +1542,7 @@ onMounted(async () => {
   margin-left: 2px;
 }
 
-/* -- 情境选择条：勾选后滑入，批量处理唯一入口 -- */
-.ledger__selection {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  padding: 8px 16px;
-  background: var(--color-bg-hover);
-  border-bottom: 1px solid var(--color-border-light);
-  font-size: var(--text-sm);
-  color: var(--color-text-secondary);
-}
-
+/* -- 选中态（并入选中前所在的工具栏行，不再单独成条） -- */
 .selection-count {
   color: var(--color-text);
 }
@@ -1577,20 +1565,6 @@ onMounted(async () => {
 
 .selection-actions :deep(.el-button + .el-button) {
   margin-left: 0;
-}
-
-.strip-enter-active {
-  transition: opacity 0.16s ease, transform 0.16s ease;
-}
-
-.strip-leave-active {
-  transition: opacity 0.12s ease, transform 0.12s ease;
-}
-
-.strip-enter-from,
-.strip-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
 }
 
 /* ===== 文档密表 ===== */
@@ -1950,11 +1924,9 @@ onMounted(async () => {
   overflow-y: auto;
 }
 
-/* 动效尊重系统减弱偏好：构成条/选择条/状态脉冲一次性关停 */
+/* 动效尊重系统减弱偏好：构成条/状态脉冲一次性关停 */
 @media (prefers-reduced-motion: reduce) {
   .ribbon-seg,
-  .strip-enter-active,
-  .strip-leave-active,
   .doc-status.is-s1 .doc-status-dot {
     transition: none;
     animation: none;
