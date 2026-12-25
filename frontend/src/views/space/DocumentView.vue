@@ -1264,7 +1264,7 @@ onMounted(async () => {
   margin: 0 0 var(--space-4);
   padding: 14px 18px;
   border-radius: var(--radius-lg);
-  background: linear-gradient(115deg, var(--color-primary-muted), transparent 64%);
+  background: linear-gradient(115deg, var(--color-primary-subtle), transparent 58%);
 }
 
 .page-head__id-row {
@@ -1347,16 +1347,17 @@ onMounted(async () => {
   background: var(--color-text-faint);
 }
 
-/* 主 CTA：页面级彩色主钮（EP 主题变量就地覆盖，token 亮暗各自正确——
-   亮色墨水蓝白字，暗色骨白墨字；全局其它页主按钮不受影响） */
+/* 主 CTA：轻量软按钮（用户定调「淡」）——淡蓝底 + 蓝字 + 蓝描边，
+   与筛选 chip/选中态同一语言；token 随主题翻转（暗色=深蓝灰底浅蓝字），
+   文字对比 4.9:1（亮）/ 约 5:1（暗） */
 .page-head__cta {
-  --el-button-bg-color: var(--color-accent-cta);
-  --el-button-hover-bg-color: var(--color-accent-cta-hover);
-  --el-button-active-bg-color: var(--color-accent-cta-hover);
+  --el-button-bg-color: var(--color-primary-subtle);
+  --el-button-hover-bg-color: var(--color-primary-muted);
+  --el-button-active-bg-color: var(--color-primary-muted);
   --el-button-border-color: transparent;
   --el-button-hover-border-color: transparent;
-  --el-button-text-color: var(--color-accent-cta-text);
-  --el-button-hover-text-color: var(--color-accent-cta-text);
+  --el-button-text-color: var(--color-primary);
+  --el-button-hover-text-color: var(--color-primary-hover);
 }
 
 /* ===== 台账卡：构成条 + 工具栏 + 选择条 + 表 + 分页脚收敛进单张白卡 ===== */
