@@ -277,16 +277,16 @@ watch(() => props.result, measureTruncation)
 <style scoped>
 .result-card {
   background: var(--color-bg-card);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-light);
   border-radius: var(--radius-md);
-  padding: var(--space-3);
-  transition: border-color var(--transition-fast);
+  padding: var(--space-3) var(--space-4);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
   cursor: default;
 }
 
 .result-card:hover {
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-sm);
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-xs);
 }
 
 /* wiki 命中卡片：主题色左边条 + 主题底色（区别于普通文档分块），可点击 */

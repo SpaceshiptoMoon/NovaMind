@@ -55,11 +55,21 @@
       <div class="search-body-inner">
         <!-- ====== 主区：检索结果 / 空态 hero ====== -->
         <main class="search-main" :class="{ 'is-empty': !hasSearched }">
+          <!-- 检索中：骨架卡（RAGFlow SkeletonCard 范式）——空结果与加载中同屏是状态机瑕疵 -->
+          <template v-if="searching">
+            <div class="search-skeleton" aria-hidden="true">
+              <div v-for="i in 3" :key="i" class="skeleton-card">
+                <div class="sk-line sk-head"></div>
+                <div class="sk-line"></div>
+                <div class="sk-line sk-short"></div>
+              </div>
+            </div>
+          </template>
+
           <!-- 有结果 -->
-          <template v-if="searchResults.length > 0">
-            <!-- 结果头部 -->
+          <template v-else-if="searchResults.length > 0">
+            <!-- 结果头部：查询内容在上方命令条可见，标题行只留轻量统计（RAGFlow 结果态无标题） -->
             <div class="results-header">
-              <h3>检索结果</h3>
               <span class="results-meta">
                 共 {{ totalResults }} 条 · {{ elapsedLabel }}
                 <el-tag v-if="cached" type="success" size="small" effect="plain">缓存</el-tag>
@@ -228,7 +238,9 @@
                 <span class="hero-tag-count">{{ opt.count }}</span>
               </button>
             </div>
-            <p class="hero-hint">支持关键字 / 语义 / 混合等九种检索模式，可在右侧调整参数</p>
+            <p class="hero-hint">
+              当前模式「{{ currentModeLabel }}」 · 支持关键字 / 语义 / 混合等九种检索模式，可在右侧调整参数
+            </p>
           </div>
         </main>
 
@@ -811,6 +823,11 @@ const groupedModes = computed(() => {
   }
   return Array.from(groups.entries()).map(([label, modes]) => ({ label, modes }))
 })
+
+/** hero 回显当前检索模式名（纯展示；模式可用性降级时兜底显示原始键） */
+const currentModeLabel = computed(
+  () => searchModes.value.find((m) => m.mode === searchForm.search_mode)?.label ?? searchForm.search_mode,
+)
 
 const searchResults = ref<SearchResultItem[]>([])
 

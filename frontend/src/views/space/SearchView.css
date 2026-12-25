@@ -35,7 +35,7 @@
 }
 
 .query-bar-inner {
-  max-width: 1264px;
+  max-width: 1152px;
   margin: 0 auto;
   padding: var(--space-3) var(--space-8, 32px);
   display: flex;
@@ -98,7 +98,7 @@
 
 .search-body-inner {
   height: 100%;
-  max-width: 1264px;
+  max-width: 1152px;
   margin: 0 auto;
   padding: var(--space-5) var(--space-8, 32px) 0;
   display: flex;
@@ -395,20 +395,13 @@
 /* Results header */
 .results-header {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
-  margin-bottom: var(--space-4);
-}
-
-.results-header h3 {
-  margin: 0;
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-  font-family: var(--font-display);
+  margin-bottom: var(--space-3);
 }
 
 .results-meta {
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--color-text-muted);
   display: flex;
   align-items: center;
@@ -535,8 +528,61 @@
 .results-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-4);
   animation: results-in 200ms ease-out;
+}
+
+/* ===== 检索中骨架：三张卡片轮廓 + shimmer（RAGFlow SkeletonCard 范式） ===== */
+.search-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.skeleton-card {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-md);
+}
+
+.sk-line {
+  height: 13px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--color-bg-hover) 25%,
+    var(--color-border-light) 45%,
+    var(--color-bg-hover) 65%
+  );
+  background-size: 240% 100%;
+  animation: sk-shimmer 1.3s ease-in-out infinite;
+  margin-bottom: var(--space-2);
+}
+
+.sk-line.sk-head {
+  width: 38%;
+  height: 15px;
+}
+
+.sk-line.sk-short {
+  width: 62%;
+  margin-bottom: 0;
+}
+
+@keyframes sk-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sk-line {
+    animation: none;
+  }
 }
 
 @keyframes results-in {
