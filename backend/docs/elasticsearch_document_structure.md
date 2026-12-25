@@ -42,9 +42,8 @@
   ],
   "metadata": {
     "page_number": 5,
-    "section_title": "快速入门",
-    "char_start": 1200,
-    "char_end": 1580,
+    "parser": "deepdoc",
+    "parser_class": "DeepDocParser",
     "content_hash": "a1b2c3d4e5f6"
   },
   "file_info": {
@@ -109,16 +108,14 @@
       "metadata": {
         "properties": {
           "page_number": { "type": "integer" },
-          "section_title": { "type": "text" },
-          "char_start": { "type": "integer" },
-          "char_end": { "type": "integer" },
+          "parser": { "type": "keyword" },
+          "parser_class": { "type": "keyword" },
           "content_hash": { "type": "keyword" },
           "wiki_slug": { "type": "keyword" },
           "wiki_title": { "type": "keyword" },
           "wiki_page_type": { "type": "keyword" },
           "start_time": { "type": "float" },
           "end_time": { "type": "float" },
-          "duration": { "type": "float" },
           "speaker_id": { "type": "keyword" },
           "confidence": { "type": "float" },
           "frame_paths": { "type": "keyword" },
@@ -187,7 +184,7 @@
 | `embedding` | dense_vector | 内容向量，用于向量检索 |
 | `questions` | text | 假设性问题列表，用于问题全文检索 |
 | `question_embeddings` | nested → dense_vector | 问题向量列表，用于问题向量检索 |
-| `metadata` | object | 元数据（页码、章节标题、字符位置、内容哈希） |
+| `metadata` | object | 元数据（页码、解析器标识 parser/parser_class、内容哈希、标签、引用溯源链、分块角色等 26 个显式子字段，详见 es-index-fields.md） |
 | `file_info` | object | 文件信息（原始文件名、文件类型） |
 | `created_at` | date | 创建时间 |
 | `updated_at` | date | 更新时间 |

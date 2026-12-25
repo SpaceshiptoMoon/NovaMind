@@ -13,7 +13,7 @@
 - 应用门禁：`/api/v1/user/users/{user_id}/app-access`
 - 开放注册：`POST /api/v1/user/users/register`
 - 我的权限：`GET /api/v1/user/users/me/permissions`
-- 模型三层注册面：`GET /model-providers`（厂商目录）、`GET|POST /model-instances`、`PUT|DELETE /model-instances/{instance_id}`、`POST /model-instances/{instance_id}/models`（厂商 → 实例 → 实例下挂模型）
+- 模型注册面（2026-12-22 厂商目录化后）：`GET /model-providers`（厂商目录纯下发）+ `POST|GET|PUT|DELETE /model-configs`（单表模型配置行，行内自带 base_url + 加密 api_key；历史 `model-instances` 实例层端点与表已删除）
 - 模型配置操作：`POST /model-configs/{config_id}/test`（连接测试）、`PUT /model-configs/{config_id}/default`（设为该类型显式默认）
 
 ### 认证方式
@@ -306,11 +306,12 @@ Authorization: Bearer <access_token>
 |--------|------|------|------|------|
 | skip | integer | 否 | query | 跳过的记录数，默认 0 |
 | limit | integer | 否 | query | 返回的最大记录数，1-100，默认 20 |
+| keyword | string | 否 | query | 模糊匹配用户名/邮箱（大小写不敏感），空则全量 |
 
 **请求示例**
 
 ```
-GET /api/v1/user/users?skip=0&limit=20
+GET /api/v1/user/users?skip=0&limit=20&keyword=admin
 ```
 
 **响应参数**
@@ -323,7 +324,8 @@ GET /api/v1/user/users?skip=0&limit=20
 | username | string | 用户名 |
 | email | string | 邮箱地址 |
 | phone | string \| null | 手机号码 |
-| is_admin | boolean | 是否管理员 |
+| is_admin | boolean | 是否管理员（从 role_code 派生） |
+| role_code | string \| null | 角色编码（super_admin / admin / user；角色权威来源） |
 | status | integer | 用户状态 |
 | last_login_at | string \| null | 最后登录时间 |
 | created_at | string | 创建时间 |
@@ -394,7 +396,8 @@ GET /api/v1/user/users/1
 | username | string | 用户名 |
 | email | string | 邮箱地址 |
 | phone | string \| null | 手机号码 |
-| is_admin | boolean | 是否管理员 |
+| is_admin | boolean | 是否管理员（从 role_code 派生） |
+| role_code | string \| null | 角色编码（super_admin / admin / user；角色权威来源） |
 | status | integer | 用户状态 |
 | last_login_at | string \| null | 最后登录时间 |
 | created_at | string | 创建时间 |
@@ -443,10 +446,12 @@ GET /api/v1/user/users/1
 | email | string | 否 | body | 邮箱地址 |
 | phone | string | 否 | body | 手机号码 |
 | password | string | 否 | body | 新密码，8-30 个字符，必须包含大写字母、小写字母、数字和特殊字符，且不能包含用户名 |
-| is_admin | boolean | 否 | body | 是否管理员（仅管理员可修改） |
-| status | integer | 否 | body | 用户状态：0-禁用，1-正常，2-封禁，3-已删除（仅管理员可修改） |
+| old_password | string | 条件 | body | 当前密码；非管理员经本接口修改密码时必填（凭证确认），管理员可省略 |
+| is_admin | boolean | 否 | body | 是否管理员（已弃用，请使用 role_code；保留仅用于兼容旧客户端） |
+| role_code | string | 否 | body | 角色编码（super_admin / admin / user，仅管理员可修改） |
+| status | integer | 否 | body | 用户状态（仅部分值可经本接口设置；封禁/删除须走停用/删除接口，不可经更新接口设置） |
 
-> 注意：仅传入需要修改的字段，未传入的字段不会被更新。
+> 注意：仅传入需要修改的字段，未传入的字段不会被更新。管理员经本接口改密无需 old_password，普通用户改自身密码必须携带。
 
 **请求示例**
 
@@ -465,7 +470,8 @@ GET /api/v1/user/users/1
 | username | string | 用户名 |
 | email | string | 邮箱地址 |
 | phone | string \| null | 手机号码 |
-| is_admin | boolean | 是否管理员 |
+| is_admin | boolean | 是否管理员（从 role_code 派生） |
+| role_code | string \| null | 角色编码（super_admin / admin / user；角色权威来源） |
 | status | integer | 用户状态 |
 | last_login_at | string \| null | 最后登录时间 |
 | created_at | string | 创建时间 |
@@ -713,6 +719,7 @@ GET /api/v1/user/model-configs/available/detail
 | llm | object[] | LLM 模型信息列表 |
 | llm[].model | string | 模型名称 |
 | llm[].protocol | string | 通信协议 |
+| llm[].dimension | integer \| null | 向量维度（仅 embedding 返回，保存时自动探测） |
 | embedding | object[] | Embedding 模型信息列表（结构同上） |
 | rerank | object[] | Rerank 模型信息列表（结构同上） |
 | vlm_image | object[] | VLM 图片理解模型信息列表（结构同上） |
@@ -786,7 +793,6 @@ GET /api/v1/user/model-configs?model_type=llm
 | items[].base_url | string \| null | API Base URL（实例绑定行取实例值） |
 | items[].api_key | string \| null | API Key（已脱敏） |
 | items[].extra_config | object \| null | 扩展配置（如 dimension、endpoint 等） |
-| items[].instance_id | integer \| null | 所属模型实例 ID；NULL 为经典内联凭据行 |
 | items[].provider | string \| null | 厂商目录键（实例绑定行取实例值，内联行为 null） |
 | items[].is_default | boolean | 是否为该模型类型下的显式默认模型 |
 | items[].created_at | string | 创建时间（ISO 8601 格式） |
@@ -849,7 +855,7 @@ GET /api/v1/user/model-configs?model_type=llm
 
 | 参数名 | 类型 | 必填 | 位置 | 说明 |
 |--------|------|------|------|------|
-| model_type | string | 是 | body | 模型类型：`llm`、`embedding`、`rerank`、`vlm_image`、`vlm_video`、`asr` |
+| model_type | string | 是 | body | 模型类型：`llm`、`embedding`、`rerank`、`vlm_image`、`vlm_video`、`asr`、`vlm_image`、`vlm_video`、`asr` |
 | protocol | string | 是 | body | 通信协议：`openai`、`qwen_video`、`anthropic`、`ollama`（rerank 类型为 `cohere`），1-50 个字符 |
 | model | string | 是 | body | 模型名称 |
 | base_url | string | 否 | body | API Base URL |
@@ -883,7 +889,6 @@ GET /api/v1/user/model-configs?model_type=llm
 | base_url | string \| null | API Base URL（实例绑定行取实例值） |
 | api_key | string \| null | API Key（已脱敏） |
 | extra_config | object \| null | 扩展配置 |
-| instance_id | integer \| null | 所属模型实例 ID；NULL 为经典内联凭据行 |
 | provider | string \| null | 厂商目录键（实例绑定行取实例值，内联行为 null） |
 | is_default | boolean | 是否为该模型类型下的显式默认模型 |
 | created_at | string | 创建时间 |
@@ -950,7 +955,6 @@ GET /api/v1/user/model-configs/12
 | base_url | string \| null | API Base URL（实例绑定行取实例值） |
 | api_key | string \| null | API Key（已脱敏） |
 | extra_config | object \| null | 扩展配置 |
-| instance_id | integer \| null | 所属模型实例 ID；NULL 为经典内联凭据行 |
 | provider | string \| null | 厂商目录键（实例绑定行取实例值，内联行为 null） |
 | is_default | boolean | 是否为该模型类型下的显式默认模型 |
 | created_at | string | 创建时间 |
@@ -1024,7 +1028,6 @@ GET /api/v1/user/model-configs/12
 | base_url | string \| null | API Base URL（实例绑定行取实例值） |
 | api_key | string \| null | API Key（已脱敏） |
 | extra_config | object \| null | 扩展配置 |
-| instance_id | integer \| null | 所属模型实例 ID；NULL 为经典内联凭据行 |
 | provider | string \| null | 厂商目录键（实例绑定行取实例值，内联行为 null） |
 | is_default | boolean | 是否为该模型类型下的显式默认模型 |
 | created_at | string | 创建时间 |
@@ -1201,54 +1204,7 @@ DELETE /api/v1/user/model-configs/12
 
 ---
 
-## 19. 按模型名称删除配置
-
-根据模型类型和模型名称删除用户私有配置。
-
-**请求**
-- 方法：DELETE
-- URL：`/api/v1/user/model-configs/by-model/{model_type}/{model}`
-- 权限：需要登录
-
-**请求参数**
-
-| 参数名 | 类型 | 必填 | 位置 | 说明 |
-|--------|------|------|------|------|
-| model_type | string | 是 | path | 模型类型：`llm`、`embedding`、`rerank` |
-| model | string | 是 | path | 模型名称 |
-
-**请求示例**
-
-```
-DELETE /api/v1/user/model-configs/by-model/llm/glm-4
-```
-
-**响应参数**
-
-| 参数名 | 类型 | 说明 |
-|--------|------|------|
-| message | string | 响应消息 |
-
-**响应示例**
-
-```json
-{
-  "message": "配置 llm/glm-4 已删除"
-}
-```
-
-**错误码**
-
-| 错误码 | HTTP 状态码 | 说明 |
-|--------|-----------|------|
-| `MODEL_CONFIG_NOT_FOUND` | 404 | 配置不存在 |
-| `AUTHENTICATION_FAILED` | 401 | 未登录或 Token 无效 |
-
-> 注意：只能删除用户私有配置。
-
----
-
-## 20. 管理员重置用户密码
+## 19. 管理员重置用户密码
 
 管理员为用户生成临时密码并强制用户下次修改。
 
@@ -1275,13 +1231,17 @@ POST /api/v1/user/users/1/reset-password
 
 | 参数名 | 类型 | 说明 |
 |--------|------|------|
-| message | string | 响应消息 |
+| message | string | 响应消息（"密码已重置，用户下次登录需修改密码"） |
+| temp_password | string | 临时密码（请通知用户） |
+| user_id | integer | 用户 ID |
 
 **响应示例**
 
 ```json
 {
-  "message": "密码已重置，临时密码已发送"
+  "message": "密码已重置，用户下次登录需修改密码",
+  "temp_password": "Xk7pQm2vRt",
+  "user_id": 1
 }
 ```
 
@@ -1297,7 +1257,7 @@ POST /api/v1/user/users/1/reset-password
 
 ---
 
-## 21. 当前用户修改密码
+## 20. 当前用户修改密码
 
 当前登录用户修改自己的密码。
 
@@ -1346,7 +1306,7 @@ POST /api/v1/user/users/1/reset-password
 
 ---
 
-## 22. 忘记密码
+## 21. 忘记密码
 
 通过邮箱发送密码重置链接。为安全起见，无论邮箱是否存在，始终返回 200 状态码以防止邮箱枚举。
 
@@ -1394,7 +1354,7 @@ POST /api/v1/user/users/1/reset-password
 
 ---
 
-## 23. 通过重置令牌设置新密码
+## 22. 通过重置令牌设置新密码
 
 使用邮箱收到的重置令牌设置新密码。
 
@@ -1449,6 +1409,10 @@ POST /api/v1/user/users/1/reset-password
 
 | 编号 | 方法 | URL | 说明 | 权限 |
 |------|------|-----|------|------|
+编号与上文章节号一致。
+
+| 编号 | 方法 | URL | 说明 | 权限 |
+|------|------|-----|------|------|
 | 1 | POST | `/api/v1/user/users` | 创建用户 | 管理员 |
 | 2 | POST | `/api/v1/user/users/login` | 用户登录 | 无需认证 |
 | 3 | POST | `/api/v1/user/users/refresh` | 刷新令牌 | 无需认证 |
@@ -1459,16 +1423,16 @@ POST /api/v1/user/users/1/reset-password
 | 8 | DELETE | `/api/v1/user/users/{user_id}` | 删除用户 | 管理员 |
 | 9 | PATCH | `/api/v1/user/users/{user_id}/status` | 停用/激活用户 | 管理员 |
 | 10 | POST | `/api/v1/user/users/{user_id}/logout-all` | 强制撤销所有会话 | 管理员 |
-| 11 | POST | `/api/v1/user/users/{user_id}/reset-password` | 管理员重置密码 | 管理员 |
-| 12 | POST | `/api/v1/user/users/me/change-password` | 当前用户修改密码 | 登录用户 |
-| 13 | POST | `/api/v1/user/auth/forgot-password` | 忘记密码 | 无需认证 |
-| 14 | POST | `/api/v1/user/auth/reset-password` | 通过令牌重置密码 | 无需认证 |
-| 15 | GET | `/api/v1/user/model-configs/available` | 获取可用模型列表 | 登录用户 |
-| 16 | GET | `/api/v1/user/model-configs/available/detail` | 获取可用模型详细信息 | 登录用户 |
-| 17 | GET | `/api/v1/user/model-configs` | 获取模型配置列表 | 登录用户 |
-| 18 | POST | `/api/v1/user/model-configs` | 创建模型配置 | 登录用户 |
-| 19 | GET | `/api/v1/user/model-configs/{config_id}` | 获取单个配置 | 登录用户 |
-| 20 | PUT | `/api/v1/user/model-configs/{config_id}` | 更新模型配置 | 登录用户 |
-| 21 | DELETE | `/api/v1/user/model-configs/{config_id}` | 删除模型配置 | 登录用户 |
+| 11 | GET | `/api/v1/user/model-configs/available` | 获取可用模型列表 | 登录用户 |
+| 12 | GET | `/api/v1/user/model-configs/available/detail` | 获取可用模型详细信息 | 登录用户 |
+| 13 | GET | `/api/v1/user/model-configs` | 获取模型配置列表 | 登录用户 |
+| 14 | POST | `/api/v1/user/model-configs` | 创建模型配置 | 登录用户 |
+| 15 | GET | `/api/v1/user/model-configs/{config_id}` | 获取单个配置 | 登录用户 |
+| 16 | PUT | `/api/v1/user/model-configs/{config_id}` | 更新模型配置 | 登录用户 |
+| 17 | DELETE | `/api/v1/user/model-configs/{config_id}` | 删除模型配置 | 登录用户 |
+| 18 | POST | `/api/v1/user/model-configs/test` | 测试模型连接 | 登录用户 |
+| 19 | POST | `/api/v1/user/users/{user_id}/reset-password` | 管理员重置密码 | 管理员 |
+| 20 | POST | `/api/v1/user/users/me/change-password` | 当前用户修改密码 | 登录用户 |
+| 21 | POST | `/api/v1/user/auth/forgot-password` | 忘记密码 | 无需认证 |
+| 22 | POST | `/api/v1/user/auth/reset-password` | 通过令牌重置密码 | 无需认证 |
 | 22 | POST | `/api/v1/user/model-configs/test` | 测试模型连接 | 登录用户 |
-| 23 | DELETE | `/api/v1/user/model-configs/by-model/{model_type}/{model}` | 按名称删除配置 | 登录用户 |

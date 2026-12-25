@@ -145,7 +145,7 @@ bash deploy.sh    # Windows PowerShell: powershell -ExecutionPolicy Bypass -File
 - **任务系统**：基于 ARQ 的异步任务编排——批量处理、进度节点可视化、取消 / 重试、僵尸任务清理、崩溃后孤儿恢复
 - **实时通知**：WebSocket 推送 + 轮询兜底，解析完成 / 失败 / 取消即时触达
 - **知识运营平台**：运营区收件箱一页，页顶五模块条（看板 / 质检 / 处置 / 验证 / 账本）即平台骨架——四维健康报告（检索 / 保鲜 / 反馈 / 秩序，透明规则可解释）、统一待办中心（缺口 / 复审 / 低分反馈 / 评测归因四源混排按影响度排序，忽略需选原因、持久留痕可撤销）、事件账本 + 动作登记（口径唯一、处置可溯）、冷启动引导（检索能力 / 内容沉淀 / 行为数据三检查三态推进）与质量基线回归告警
-- **多模型接入**：LLM / Embedding / Rerank / VLM 图片 / VLM 视频 / ASR 六类模型，主流协议（OpenAI 兼容 / Cohere / Qwen video）即插即用，连接测试与密钥加密存储
+- **多模型接入**：LLM / Embedding / Rerank / VLM 图片 / VLM 视频 / ASR 六类模型，主流协议（OpenAI 兼容 / Anthropic / Ollama / Cohere / Qwen video）即插即用，连接测试与密钥加密存储
 
 ## 快速开始
 

@@ -211,7 +211,8 @@ question,expected_answer
     "context_precision": 0.32,
     "answer_similarity": 0.8818
   },
-  "human_scores": null
+  "human_scores": null,
+  "attribution": { "enabled": true, "items": [ "…失败用例五阶段 15 类归因条目（enable_attribution 默认开时存在，详见 evaluation-attribution-design.md）…" ] }
 }
 ```
 
@@ -282,7 +283,7 @@ question,expected_answer
 ### 5.1 前置条件
 
 - 已登录获取 JWT（请求头 `Authorization: Bearer <token>`）；
-- 用户是目标空间的成员；**写操作**（上传测试集、创建/删除/取消任务）需 **EDITOR 及以上**，**读操作**（列表、报告、评分、导出）需 **MEMBER 及以上**；
+- 用户是目标空间的成员；**写操作**（上传测试集、创建/删除/取消任务）需 **EDITOR 及以上**，**读操作**（列表、报告、评分、导出）需**空间成员（VIEWER 及以上）**；
 - 任务详情/报告/评分/导出等操作仅**任务作者或空间管理员**可执行；
 - 若使用 LLM/Embedding 打分，需在用户模型配置中已有可用的 LLM 与 Embedding 模型（或用默认模型）。
 

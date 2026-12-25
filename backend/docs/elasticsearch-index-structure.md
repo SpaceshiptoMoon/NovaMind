@@ -33,16 +33,15 @@ Mapping 权威源码: `backend/src/shared/storage/index_schema.py`（`DefaultInd
 | `created_at` | date | 创建时间 |
 | `updated_at` | date | 更新时间 |
 
-### metadata 子字段（显式声明的 28 个）
+### metadata 子字段（显式声明的 26 个）
 
 | 子字段 | ES 类型 | 说明 |
 |--------|---------|------|
-| `page_number` | integer | 页码 |
-| `section_title` | text | 章节标题 |
-| `char_start` / `char_end` | integer | 原文字符位置区间 |
+| `page_number` | integer | 页码（QA 引用主键，chunk 首页） |
+| `parser` / `parser_class` | keyword | 解析器标识（策略名 / 解析器类名，过滤/分面用） |
 | `content_hash` | keyword | 内容哈希 (去重用) |
 | `wiki_slug` / `wiki_title` / `wiki_page_type` | keyword | wiki 页同步（chunk_type=wiki_page）：slug 过滤/回链、标题、页型 |
-| `start_time` / `end_time` / `duration` | float | 音视频时间轴（秒） |
+| `start_time` / `end_time` | float | 音视频时间轴（秒） |
 | `speaker_id` | keyword | ASR 说话人分离 ID |
 | `confidence` | float | ASR 转写置信度（0~1，sigmoid(avg_logprob) 聚合） |
 | `frame_paths` | keyword | 视频帧图路径列表（预签名后成 frame_urls） |

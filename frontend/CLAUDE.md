@@ -95,6 +95,10 @@
   - 展示逻辑
   - 需要时更新文档
 - 未经后端兼容性确认，不在前端静默重命名字段
+- 模型扩展配置键清单以 `components/user/extraConfigDocs.ts` 为前端唯一数据源，
+  与后端消费集（model_config_service 构造转发 + ai_models/llm/quirks.py 覆盖
+  白名单）双向锁死：改任一侧键集必须同步另一侧并更新对齐门禁
+  `src/components/user/__tests__/extraConfigDocs.test.ts`
 
 ## 验证工作流
 

@@ -111,7 +111,9 @@ can_read = ACTIVE成员 ∨ 系统管理员(虚拟ADMIN) ∨ (visibility ∈ {TE
 
 ### 文档级权限（hidden_doc_ids）
 
-- 挂在成员行 `custom_permissions.documents.hidden_doc_ids`（deny 清单，只对该成员收窄读；仅作用于显式成员，访客无清单）
+- 挂在成员行 `custom_permissions.documents.hidden_doc_ids`（deny 清单）：成员按自身清单收窄读；
+  **TEAM/PUBLIC 空间的非成员访客按该空间全部 ACTIVE 成员清单的并集收窄**（2026-12-23 起
+  访客=最严格读者口径，fail-closed；平台管理员豁免全见，`document_permission_filter.py`）
 - **全读路径生效**（2026-12-14 前只在检索层，文档列表/详情/下载可绕过）：文档列表（查询层 exclude）、
   详情/分块/下载/预览/图片/音频/解析文本/页面/抽帧/chunk 定位/复审状态/视频叙事/流式播放/kb-id 反查——
   隐藏文档一律按「不存在」处理（404，不确认存在性）

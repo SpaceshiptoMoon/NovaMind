@@ -62,6 +62,7 @@ YAML knowledge_base.parsing.local_whisper_model       ← 显式档位（默认�
 | `beam_size` | YAML `local_whisper_beam_size`（默认 5） | Whisper 官方默认 |
 | `device`/`compute_type` | YAML（默认 auto/auto） | 生产 GPU 自动用卡，开发机自动落 CPU+int8 |
 | `no_speech_threshold`/`log_prob_threshold` | 上游默认 0.6/-1.0 | OpenAI Whisper 官方同款 |
+| `initial_prompt` | YAML `local_whisper_initial_prompt`（默认内置中文简体引导句，`resolve_initial_prompt`） | 解码引导：约束输出朝简体中文与标点规范方向（2026-11-12 加入） |
 
 解码窗口层之上再加 segment 级兜底过滤（`_filter_hallucinated_segments`）：
 - `no_speech_prob > 0.6 且 avg_logprob < -1.0` → 丢弃（模型自己没把握的段，静音/噪声编造）；
@@ -77,7 +78,7 @@ YAML knowledge_base.parsing.local_whisper_model       ← 显式档位（默认�
 ## 4. 快照失效语义（配置变化 → 正确重转写）
 
 音频解析指纹 = 文件哈希 + 解析配置 + **`asr_engine` 引擎参数块**（`_audio_asr_fingerprint_params`）：
-`protocol/model/model_dir/model_slug/device/compute_type/beam_size/vad_enabled/min_speech_dbfs/empty_result_retry_language/hotwords/diarization_enabled/speaker_count`（热词排序后参与哈希）。
+`protocol/model/model_dir/model_slug/device/compute_type/beam_size/vad_enabled/min_speech_dbfs/empty_result_retry_language/hotwords/diarization_enabled/speaker_count/initial_prompt`（热词排序后参与哈希）。
 
 任一变化（切档位、改设备、加热词、换协议）→ 指纹变化 → 存量音频文档下次 RETRY
 重新转写；默认档位未显式配置时 `model` 是按设备解析出的实际档位（如 `faster-whisper-small`），

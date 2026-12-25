@@ -146,7 +146,7 @@ If you want more than a document cabinet — a knowledge service that organizes 
 - **Task system**: ARQ-based async task orchestration — batch processing, per-step progress, cancel / retry, zombie-task cleanup, crash recovery for orphaned tasks
 - **Realtime notifications**: WebSocket push with polling fallback; parse completion / failure / cancel events
 - **Knowledge operations platform**: an inbox-style ops page whose top module bar (Dashboard / QC / Disposition / Verification / Ledger) is the platform skeleton — 4-dimension health report (retrieval / freshness / feedback / order, transparent rules), a unified todo center (gaps / due reviews / low-score feedback / eval-attribution, four sources ranked by impact; ignoring requires a reason and is persisted & undoable), an event ledger plus action registry (single source of truth, traceable dispositions), cold-start onboarding (three checks: retrieval readiness / content / behavioral data), and quality-baseline regression alerts
-- **Multi-model access**: LLM / Embedding / Rerank / VLM image / VLM video / ASR — six model types across mainstream protocols (OpenAI-compatible / Cohere / Qwen video); connection testing and encrypted key storage
+- **Multi-model access**: LLM / Embedding / Rerank / VLM image / VLM video / ASR — six model types across mainstream protocols (OpenAI-compatible / Anthropic / Ollama / Cohere / Qwen video); connection testing and encrypted key storage
 
 ## Document processing pipeline
 

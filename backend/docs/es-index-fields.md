@@ -2,17 +2,16 @@
 
 > 来源代码：
 > - Mapping 定义：`backend/src/shared/storage/index_schema.py` — `DefaultIndexSchema.build_create_body`（由 `elasticsearch_client.py` 消费）
-> - 文本/音频/视频 chunk 写入：`backend/src/features/knowledge_space/services/pipeline_steps.py` — `build_es_chunks()`（统一构造器，三模态共用），`prepare_es_chunks()`（旧签名薄 shim，保留兼容）
-> - 图片 chunk 写入：`backend/src/features/knowledge_space/services/document_pipeline.py` — `_process_image_document_static()`
+> - 全模态 chunk 写入：`backend/src/features/knowledge_space/services/pipeline_steps.py` — `build_es_chunks()`（统一构造器，文本/图片/音频/视频四分支共用；图片已并入共享后置尾，不再有独立写入通路）
 > - 搜索模式：`backend/src/shared/storage/elasticsearch_client.py` — `search_by_mode()`
 
 ---
 
-# 当前字段（代码现状）
+# 当前字段（代码现状，2026-12-24 对账）
 
 ## 一、Mapping 定义（`index_schema.py` — `DefaultIndexSchema.build_create_body`）
 
-创建索引时所有空间共有的字段（2026-11-18 对账；完整逐字段说明见同目录
+创建索引时所有空间共有的字段（完整逐字段说明见同目录
 `elasticsearch-index-structure.md`）：
 
 ```python
@@ -30,18 +29,16 @@ properties = {
     "lifecycle_status":     {"type": "keyword"},           # 文档生命周期（kb-ops），检索排除 superseded/archived
     "image_url":            {"type": "keyword"},
     "media_url":            {"type": "keyword"},           # 音/视频原文 URL
-    "metadata": {
-        "page_number":      {"type": "integer"},
-        "section_title":    {"type": "text"},
-        "char_start":       {"type": "integer"},
-        "char_end":         {"type": "integer"},
-        "content_hash":     {"type": "keyword"},
+    "metadata": {                                          # 显式声明 26 个子字段
+        "page_number":      {"type": "integer"},           # QA 引用主键（chunk 首页）
+        "parser":           {"type": "keyword"},           # 解析策略名（build_es_chunks 稳定写入）
+        "parser_class":     {"type": "keyword"},           # 解析器类名
+        "content_hash":     {"type": "keyword"},           # 内容哈希（document.file_hash）
         "wiki_slug":        {"type": "keyword"},           # wiki 页同步（chunk_type=wiki_page）
         "wiki_title":       {"type": "keyword"},
         "wiki_page_type":   {"type": "keyword"},
-        "start_time":       {"type": "float"},             # 音视频时间轴（秒）
+        "start_time":       {"type": "float"},             # 音/视频分段（秒）
         "end_time":         {"type": "float"},
-        "duration":         {"type": "float"},
         "speaker_id":       {"type": "keyword"},           # ASR 说话人分离
         "confidence":       {"type": "float"},             # ASR 转写置信度 0~1
         "frame_paths":      {"type": "keyword"},           # 视频帧图路径列表
@@ -69,88 +66,84 @@ properties = {
 }
 ```
 
-## 二、实际写入的字段（Mapping 的子集）
+> 历史注记：`section_title` / `char_start` / `char_end` / `duration` 四个子字段
+> 已从 mapping 删除（2026-11-18 对账后收口）；`parser` / `parser_class` 为新增
+> 显式声明（此前由 dynamic mapping 推断 text+keyword 双写）。存量索引中已动态
+> 映射的同名字段不受影响。
 
-### 文本 chunk — 最终写入 10 个字段
+## 二、实际写入的字段
 
-构建于 `pipeline_steps.py` `build_es_chunks()`（文本分支），`questions`/`question_embeddings` 在 `run_post_parse_tail` 问题生成步骤填充，`embedding` 在向量化步骤追加（下述行号为迁移前 document_pipeline.py 的历史锚点，函数体逐字平移 pipeline_steps.py 后行号已漂移，以符号名为准）：
+统一入口 `pipeline_steps.py` `build_es_chunks()`；`questions`/`question_embeddings`
+初始为 `[]`、由 `run_post_parse_tail` 问题生成步骤填充，`embedding` 由向量化步骤
+追加。四个分支（text/image/audio/video）共用同一骨架字段，metadata 按分支携带
+各自子集；未知自定义切分元数据收进 `metadata.custom`（白名单外键，sanitize 限长
+限深防 mapping 膨胀；`entry_bboxes` 显式排除不入 ES）。
 
-```
-space_id              ✅  第 1915 行
-kb_id                 ✅  第 1916 行
-document_id           ✅  第 1917 行
-chunk_id              ✅  第 1918 行（格式: {doc_id}_{i}）
-chunk_index           ✅  第 1919 行（从 0 递增）
-content               ✅  第 1920 行（切片文本）
-chunk_type            ✅  第 1921 行（固定 "text"）
-questions             ✅  第 1928 行（初始 []，问题生成后填充）
-question_embeddings   ✅  第 1929 行（初始 []，问题生成后填充）
-embedding             ✅  第 2025 行（向量化后写入）
-──────────────────────────────────────────
-image_url             ❌ 不写入（文本分支仅在非文本时写 image_url，见 build_es_chunks 媒体分支）
-metadata.*            ❌ 不写入（mapping 定义了 page_number/section_title 等但从未写）
-file_info.*           ❌ 不写入（mapping 定义了 filename/file_type 但从未写）
-created_at            ❌ 不写入
-updated_at            ❌ 不写入
-```
-
-### 图片 chunk — 最终写入 9~11 个字段
-
-构建于 `document_pipeline.py` `_process_image_document_static()`（:592）：
+### 公共骨架（四分支都写）
 
 ```
-space_id              ✅  第 1768 行
-kb_id                 ✅  第 1769 行
-document_id           ✅  第 1770 行
-chunk_id              ✅  第 1771 行（固定格式 {doc_id}_0）
-chunk_index           ✅  第 1772 行（固定 0）
-chunk_type            ✅  第 1773 行（固定 "image"）
-image_url             ✅  第 1776 行（MinIO 路径）
-file_info.filename    ✅  第 1778 行
-file_info.file_type   ✅  第 1779 行
-metadata.content_hash ✅  第 1782 行（document.file_hash）
-content               ⚠️  第 1774 行（仅 VLM 开启且生成了描述时写入）
-embedding             ⚠️  第 1775 行（仅 VLM 开启且生成了描述文本向量时写入）
-──────────────────────────────────────────
-questions             ❌ 不写入
-question_embeddings   ❌ 不写入
-created_at            ❌ 不写入
-updated_at            ❌ 不写入
+space_id / kb_id / document_id / chunk_id（{doc_id}_{i}）/ chunk_index / content
+chunk_type（text | image | video | audio）
+lifecycle_status   ✅  文档生命周期冗余（上传即 active；kb-ops 检索排除式过滤依赖）
+media_url          ✅  MinIO 对象名（parse/媒体产物）
+file_info.filename ✅
+file_info.file_type ✅
+metadata.content_hash ✅（document.file_hash）
+metadata.doc_tags  ✅（文档级用户标签冗余到 chunk，检索 pre-filter 即时生效）
+questions / question_embeddings ✅（[]，QG 开启时填充）
+created_at         ✅（now_china().isoformat()）
+embedding          ✅（向量化步骤追加）
+updated_at         ❌ 不写入
 ```
 
-### 音频/视频 chunk — 最终写入 13 个字段
+### 文本 chunk 的 metadata 追加
 
-构建于 `pipeline_steps.py` `build_es_chunks()`（媒体分支，由 `run_post_parse_tail` 调用）。音频与视频共用同一构造路径，仅 `chunk_type`（`AUDIO`/`VIDEO`）与是否带 `frame_paths` 不同：
+`parser` / `file_type` / `parse_summary` 展开 / `chunk_entry_kinds` /
+`chunk_entry_source_ids` / `chunk_pages` / `chunk_entry_count`（引用溯源链）、
+`page_number`（有页码时 = chunk_pages 首元素）、`figure_image_links` +
+`figure_image_count`（文档级 PDF figure 全集，便于检索时提供完整图文上下文）、
+关系元数据（`chunk_role` / `parent_chunk_id` / `expansion_type` /
+`expansion_window_size`——sentence_window/parent_child；`content_type` /
+`section_anchor_chunk_id`——hierarchical 章节锚点）、其余自定义键收进
+`metadata.custom`。
 
 ```
-space_id              ✅  第 1915 行
-kb_id                 ✅  第 1916 行
-document_id           ✅  第 1917 行
-chunk_id              ✅  第 1918 行（格式: {doc_id}_{i}）
-chunk_index           ✅  第 1919 行（从 0 递增）
-content               ✅  第 1920 行（切片文本：ASR 转写 / VLM 帧描述）
-chunk_type            ✅  第 1921 行（"audio" | "video"）
-media_url             ✅  第 1922 行（MinIO 对象名）
-image_url             ✅  第 1933 行（== media_url，媒体分支写）
-file_info.filename    ✅  第 1924 行
-file_info.file_type   ✅  第 1925 行
-metadata.content_hash ✅  第 1894 行（document.file_hash）
-metadata.start_time   ✅  第 1906 行（音频分段时间戳 / 视频帧时间戳）
-metadata.end_time     ✅  第 1907 行
-metadata.frame_paths  ✅  第 1909 行（仅视频：按 chunk 的 frame_indices 映射 frame_paths）
-questions             ✅  （初始 []，QG 开启时由 run_post_parse_tail 填充）
-question_embeddings   ✅  第 1929 行（初始 []，QG 开启时填充 :2051）
-embedding             ✅  （向量化后写入，run_post_parse_tail embedded 步骤）
-created_at            ✅  第 1930 行（now_china().isoformat()）
-──────────────────────────────────────────
-updated_at            ❌ 不写入
+image_url           ❌ 文本分支不写
 ```
 
-> QG 由 `pipeline_config["question_generation"]["enabled"]` 控制，三模态统一经 `run_post_parse_tail` 生成（见 `knowledge-architecture-navigation.md`）。QG 关闭时 `questions`/`question_embeddings` 保持 `[]`。
+### 图片 chunk
+
+已并入共享后置尾：走 `build_es_chunks(chunk_type=IMAGE)`（图片解析产出描述文本
+后照常切分/向量化/问题生成/索引），不再是"单 chunk、无 QG"的独立通路。
+
+```
+image_url           ✅（== media_url，图片文件本身）
+metadata            ✅ 关系元数据同样可携带（line_aware=False 的切分产物）；无 start_time/end_time
+```
+
+### 音频 chunk
+
+```
+metadata.start_time / end_time ✅（分段秒；出口统一 float）
+metadata.confidence / speaker_id ✅（有数据才写键）
+image_url           ❌ 不写（历史分支曾填音频文件路径，已被删除——预览源由 media_url 单独承担）
+```
+
+### 视频 chunk
+
+```
+metadata.start_time / end_time ✅
+metadata.frame_paths ✅（按 chunk 的 frame_indices 映射抽帧产物路径）
+image_url           ✅（该 chunk 首帧的 MinIO path 作缩略图；无首帧时为空串——非 media_url）
+```
+
+> QG 由 `pipeline_config["question_generation"]["enabled"]` 控制，四模态统一经
+> `run_post_parse_tail` 生成（见 `knowledge-architecture-navigation.md`）。QG 关闭时
+> `questions`/`question_embeddings` 保持 `[]`。
 
 ## 三、搜索模式与字段对应
 
-### 已注册到 `search_by_mode()` 的 9 种模式（`es_client.py:799-841`）
+### 已注册到 `search_by_mode()` 的 9 种模式（`elasticsearch_client.py:1155` 起）
 
 | 模式 | 搜索字段 | 算法 |
 |------|---------|------|

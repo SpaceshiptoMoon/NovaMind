@@ -71,7 +71,7 @@ backend/src/features/knowledge_space/
 │   ├── lifecycle_service.py      # 空间/知识库生命周期（归档等）
 │   ├── wiki_ingest_service.py    # Wiki 四阶段生成管道（候选→引文→写页→收链）
 │   ├── wiki_es_sync.py           # Wiki published 页入 ES（chunk_type=wiki_page）
-│   └── wiki_page_service.py / wiki_query_service.py / wiki_graph_service.py / wiki_lint_service.py / wiki_access_service.py / wiki_retract_service.py  # Wiki 页面/查询/图谱/lint/访问/撤回
+│   └── wiki_page_service.py / wiki_query_service.py / wiki_graph_service.py / wiki_lint_service.py / wiki_semantic_lint.py / wiki_heat.py / wiki_retract_service.py  # Wiki 页面/查询/图谱/lint/语义质检/热度/撤回
 ├── tasks/                        # 后台任务（arq）
 │   ├── document_tasks.py         # 文档处理任务
 │   ├── wiki_tasks.py             # Wiki 生成任务
@@ -98,7 +98,7 @@ backend/src/
 │   │   └── minio_client.py           # MinIO 文件存储
 │   ├── cache/
 │   │   ├── redis_client.py           # Redis 客户端
-│   │   └── cache_service.py          # 缓存服务
+│   │   └── redis_client.py / helpers.py   # cache-aside 薄助手（cache_service.py 已于 2026-11-14 删除）
 │   ├── ai_models/
 │   │   ├── embedding/                # Embedding 客户端工厂
 │   │   ├── llm/                      # LLM 客户端
@@ -156,10 +156,11 @@ arq Worker → process_document_task()（tasks/document_tasks.py）
     │   → persist_parsed_text（转写 MD → MinIO）
     │   → run_post_parse_tail（split_md_text 切片）
     │
-    └─ 图片分支（jpg/png/gif/webp）：独立通路，不走共享后置尾
-        → _process_image_document_static()
-        → VLM 描述生成（可选，需开启 vlm_description_enabled）
-        → 构建 image chunk → ES 索引
+    └─ 图片分支（jpg/png/gif/webp）：VLM/OCR 提取描述文本后并入共享后置尾
+        → （strategy=vlm/vlm_doc/combined/external_ocr/deepdoc_ocr，document_pipeline.py 图片路径）
+        → 产出描述 markdown → run_post_parse_tail（切分/向量化/问题生成/索引共享）
+
+  注意：QG 现对全部模态统一生效（图片已并入共享后置尾，同样可生成假设问题）。
 
   run_post_parse_tail（后置尾 helper 已下沉 services/pipeline_steps.py；
   文本/音频/视频共用，节点名统一 split/embedded/question_generation/indexed）：
@@ -167,7 +168,7 @@ arq Worker → process_document_task()（tasks/document_tasks.py）
             → question_generation（QuestionGenerationService，由 pipeline_config 控制）
             → indexed（ElasticsearchClient.bulk_index_chunks）
 
-  注意：QG 现对三模态统一生效（原音频/视频分块不生成假设问题已修复）；图片分支单 chunk、无 QG。
+  注意：QG 现对全部模态统一生效（原音频/视频分块不生成假设问题已修复；图片分支 2026-11-26 起并入共享后置尾，同样有 QG）。
 ```
 
 ### 2.3 检索流程
@@ -200,15 +201,18 @@ arq Worker → process_document_task()（tasks/document_tasks.py）
 
 ## 三、关键配置点
 
-### 3.1 空间级别配置（`SpaceConfig` / `space_schema.py:46`）
+### 3.1 空间级别配置（`SpaceConfig` / `space_schema.py:22`）
 
 | 字段 | 类型 | 说明 | 扩展备注 |
 |------|------|------|----------|
-| `space_type` | `string[]` | 空间支持的模态列表 | 支持 `"text"`, `"image"`, `"video"`, `"audio"` |
-| `embedding` | `SpaceEmbeddingConfig` | 文本 Embedding 模型 | 所有模态共用文本向量化 |
-| `llm` | `SpaceLLMConfig` | 默认 LLM 配置 | 问题生成、查询改写、摘要 |
-| `asr` | `SpaceASRConfig` | ASR 配置 | 音频转文字 |
-| `vlm` | `SpaceVLMConfig` | VLM 配置 | 图片/视频帧描述 |
+| `description` | `string` | 空间描述 | 最长 2000 字符 |
+| `tags` | `string[]` | 标签列表 | 最多 20 个 |
+| `embedding` | `SpaceEmbeddingConfig` | 文本 Embedding 模型 | 空间级唯一保留的模型配置——向量进空间级 ES 索引，维度必须全空间一致，不允许 KB 级覆盖 |
+| `storage` / `ui` / `defaults` / `limits` | `object` | 存储 / UI / 默认值 / 限制配置 | JSON 序列化后各不超过 10KB |
+
+> 历史：`space_type` / `llm` / `asr` / `vlm` 已从 SpaceConfig 移除——space_type 下放
+> KB 级（`knowledge_base_schema.py` `space_type`），解析类模型（llm/asr/vlm）在
+> KB 级 `parsing.*` / `question_generation.llm` / `wiki.llm` 配置。
 
 ### 3.2 知识库级别配置（`KnowledgeBase` 的 `config` JSON）
 
@@ -290,7 +294,7 @@ arq Worker → process_document_task()（tasks/document_tasks.py）
 | `permission_service.py` | RBAC 不关心数据类型 |
 | `audit_service.py` | 审计日志与模态无关 |
 | `minio_client.py` | 文件存储已通用，任何文件类型都可存 |
-| `cache_service.py` | 缓存基础设施与模态无关 |
+| `shared/cache/`（redis_client + helpers） | cache-aside 薄助手与模态无关（cache_service.py 已删） |
 | `prompts/templates.py` | 需新增模板但基础设施不改 |
 | `core/*` | 核心基础设施不变 |
 
@@ -300,15 +304,13 @@ arq Worker → process_document_task()（tasks/document_tasks.py）
 
 | 配置 | 当前值 | 来源 |
 |------|--------|------|
-| 允许上传的文件类型 | `pdf,doc,docx,txt,md,csv,html,json,jpg,jpeg,png,gif,webp,mp4,mov,avi,mkv,webm,mp3,wav,flac,aac,ogg,m4a` | `document_file_types.py`（`SUPPORTED_FILE_TYPES`，`document_routes.py` 派生白名单） |
-| 单文件大小上限 | 文本/图片 100MB、音频 200MB、视频 500MB（KB 配置 `limits.max_file_size_mb` 可覆盖） | `document_upload_service.py`（`_MODALITY_MAX_SIZE_MB` / `_get_max_file_size`） |
-| API 层硬上限 | 100MB | `document_routes.py`（`MAX_UPLOAD_SIZE`） |
+| 允许上传的文件类型 | `pdf,doc,docx,xls,xlsx,ppt,pptx,txt,md,csv,html,json,epub,zip,eml,msg,ofd,jpg,jpeg,png,gif,webp,mp4,mov,avi,mkv,webm,mp3,wav,flac,aac,ogg,m4a` | `document_file_types.py`（`SUPPORTED_FILE_TYPES`；xlsx/pptx 2026-10-27 放开，epub/容器/邮件族随后放开） |
+| 单文件大小上限 | 文本/图片 100MB、音频 200MB、视频 2000MB（KB 配置 `limits.max_file_size_mb` 可覆盖） | `document_upload_service.py`（`_MODALITY_MAX_SIZE_MB`） |
+| API 层硬上限 | 无独立常量（全局 100MB 闸已拆，按模态分治） | `document_upload_service.py:123` |
 | 图片文件类型 | `jpg,jpeg,png,gif,webp` | `document_file_types.py`（`IMAGE_FILE_TYPES`） |
 | 批量上传最大数 | 200 个 | `document_routes.py`（`MAX_BATCH_FILE_COUNT`） |
 
-> 注意：`SUPPORTED_FILE_TYPES` 不含 `xlsx/xls/pptx/ppt/epub`。DeepDoc 引擎虽实现了
-> 这些格式的 parser，但上传白名单尚未放开；如需支持要先扩 `SUPPORTED_FILE_TYPES`
-> 并确认解析策略配置（Excel/PPT/EPUB 仅支持 deepdoc）。
+> 注意：Excel/PPT/EPUB 仅支持 deepdoc 解析策略（PPT 另支持 vlm，2026-11-26 起）。
 ## 六、Wiki 自动生成（2026-09 落地）
 
 文档解析成功终态后自动触发（`tasks/document_tasks.py` → `tasks/wiki_tasks.py` 入队，

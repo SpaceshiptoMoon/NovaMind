@@ -50,7 +50,7 @@
 | **knowledge_space（权限）** | `document_permission_filter`：`custom_permissions.documents.hidden_doc_ids` → 检索结果宿主侧剔除（挂 `_search_via_engine`，引擎不感知权限；缓存键按 user_id 分段不串）；SpaceAccessChecker 校验器支持清单键；`SearchService.search` 加 `bypass_document_permission` 供归因绕权限重放 | backlog |
 | **evaluation** | 合成测试集生成（chunks 采样→LLM 出 QA→落测试集，配额 YAML 默认 20 成本硬闸）；`config_fingerprint`（EvaluationConfig 质量子集稳定 hash）；gap→测试集 flywheel；修三处存量并发缺陷（后台协程 session 生命周期/单 session 并发撞 aiomysql——并发退化为串行，正确性优先）；**每协程独立 session + 独立检索端口恢复真并发**（实测 94.6s vs 串行 538s = 5.7x，零冲突）；`standalone_factory`（无请求依赖装配，供 cron） | C / backlog |
 | **notification** | NotificationType 三枚举：KB_OPS_WEEKLY_DIGEST / KB_REVIEW_DUE（kb_contradiction_confirmed 以字符串常量发送） | A2/B2/D |
-| **frontend** | `SpaceGapReportView`（KPI/归因分布/缺口清单）、`SpaceKbOpsView`（建议处置/重复内容/文档价值三 tab + 矛盾扫描触发）、洞察页↔缺口报告↔运营页互链、通知中心四类型文案、正文角标与来源卡点击上报（该 agent 消息点击上报链路 2026-11-15 已随 agent 剥离移除） | O2/前端批次 |
+| **frontend** | `SpaceGapReportView`、`SpaceKbOpsView` 已于 2026-11-05 四页一区改版中更名/拆分为 `SpaceOpsView` / `SpaceGapsView` / `SpaceQueueView` / `SpaceHealthView` / `SpaceInboxView`（2026-12-17 起控制台布局）、洞察页↔缺口报告↔运营页互链、通知中心四类型文案、正文角标与来源卡点击上报（该 agent 消息点击上报链路 2026-11-15 已随 agent 剥离移除） | O2/前端批次 |
 
 ### 2.3 API 面（`/api/v1/kb-ops` 前缀，manifest 自动发现）
 
@@ -63,6 +63,12 @@ POST /spaces/{id}/gap-report/test-set             gap→测试集 flywheel（成
 GET  /spaces/{id}/duplicates                      重复文档分组（成员）
 POST /spaces/{id}/contradiction-scan              触发矛盾检测（admin）
 GET  /spaces/{id}/citation-stats                  点击+支撑统计（成员）
+GET  /spaces/{id}/overview                        运营总览聚合（成员）
+GET  /spaces/{id}/trends                          趋势序列（成员）
+GET  /spaces/{id}/badge-counts                    角标计数（收件箱徽标）
+GET  /spaces/{id}/health-report                   四维健康报告（成员）
+POST /spaces/{id}/events/{eid}/todo-ignored       待办忽略（需选原因，留痕）
+POST /spaces/{id}/todos/{tid}/unignore            忽略撤销
 
 POST /spaces/{id}/knowledge-bases/{kb}/documents/{did}/lifecycle/{supersede|archive|reactivate}  （admin）
 POST /spaces/{id}/knowledge-bases/{kb}/documents/{did}/confirm-review          （owner/admin）
@@ -128,7 +134,7 @@ POST /spaces/{id}/knowledge-bases/{kb}/evaluation/test-sets/generate           �
 
 **已完成**（原 backlog 1/2/4）：
 
-1. ✅ **检索级文档权限过滤 + permission_boundary 第四分归因**——`hidden_doc_ids` 宿主侧剔除（真实验证：设清单后同查询即时消失）；归因四分法全部落地（绕权限重放命中判定，不进 gap 统计）。已知边界：hidden_doc_ids 暂无成员管理 UI 入口（检索面全通，UI 属成员管理页迭代另立项）；
+1. ✅ **检索级文档权限过滤 + permission_boundary 第四分归因**——`hidden_doc_ids` 宿主侧剔除（真实验证：设清单后同查询即时消失）；归因四分法全部落地（绕权限重放命中判定，不进 gap 统计）。2026-12-23 起访客口径收紧为 fail-closed：TEAM/PUBLIC 空间非成员访客按该空间全部 ACTIVE 成员 `hidden_doc_ids` **并集**收窄（平台管理员豁免全见，`document_permission_filter.py`）。已知边界：hidden_doc_ids 暂无成员管理 UI 入口（检索面全通，UI 属成员管理页迭代另立项）；
 2. ✅ **质量基线自动跑批**——`standalone_factory` 无请求依赖装配 + 周六 cron（YAML 默认关）+ 同指纹回归判定；
 3. ✅ **评估并发恢复**——每协程独立 session + 独立检索端口，删除串行锁；实测 20 题 94.6s（串行基线 538s，**5.7x**），零 aiomysql 冲突，指标不降。
 

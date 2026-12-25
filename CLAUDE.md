@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 > 本文件是 Claude Code 的工作区指令，与 `AGENTS.md`（ZCode 工作区指令）内容镜像并行维护，
-> 改规则时请同步更新两处。
+> 内容已同步至 2026-12-24 版；改规则时请同步更新两处。
 
 ## 项目概述
 
@@ -42,7 +42,7 @@ docker-compose.yml
 全系统**唯一设备探针**：`backend/src/engines/document/integrations/deepdoc/runtime_settings.py` 的 `resolve_device_policy()`。
 
 - **一个函数、一次探测、一个结论**：所有本地模型（DeepDoc OCR/layout/TSR/公式、本地 ASR faster-whisper）的 GPU/CPU 判定只允许来自它；任何组件不得自带第二套探针（判定不一致即是 bug）。
-- **安装时检测**：deploy 脚本在宿主机用同一判据（`nvidia-smi` 可用且总显存 ≥ `VISION_GPU_MIN_TOTAL_MB`，默认 6144）决定构建 flavor（`VISION_GPU=true` → 镜像装 torch + onnxruntime-gpu）；构建结果经 `DEVICE_FLAVOR` 回传，运行时首次判定对账——不一致仅告警，行为一律以运行时判定为准（统一落 CPU），绝不报错。
+- **安装时检测**：deploy 脚本在宿主机用同一判据（`nvidia-smi` 可用且总显存 ≥ `VISION_GPU_MIN_TOTAL_MB`，默认 6144）一次探测、同时决定两个构建 flavor（`VISION_GPU=true` → 镜像装 torch + onnxruntime-gpu；`ASR_GPU=true` → 镜像追加 asr-gpu extra 即 cuBLAS）；构建结果经 `DEVICE_FLAVOR` 回传，运行时首次判定对账——不一致仅告警，行为一律以运行时判定为准（统一落 CPU），绝不报错。
 - **失败方向安全**：探针判定 cuda 时 ONNX 会话一律以 `[CUDAExecutionProvider, CPUExecutionProvider]` 双列表创建（CUDA 初始化失败由 ORT 自动回落 CPU）；实际生效设备以 `sess.get_providers()` 为准并透出日志。
 - 旋钮：`DEEPDOC_DEVICE=auto|cuda|cpu`（运行时强制）、`OCR_GPU_MEM_LIMIT_MB`（单会话显存上限，兼作探针容量判据）。
 
@@ -271,7 +271,7 @@ def merge(self, chunks: list[Chunk], min_size: int = 200) -> list[Chunk]:
 - **路由注册：** 新路由在所属 feature 的 `manifest.py` 里以 `RouterSpec` 声明（含前缀与 `route_order`）；`manifest_loader` 自动扫描 `features/*/manifest.py`，`router_manager.py` 按声明聚合挂载——不存在也不需要 router_manager 手动登记。
 - **模块 init：** 新模块建 `manifest.py` 提供 `manifest()`（`FeatureManifest`：routers/`depends_on`/`init_hook`/`models_loader`）；ORM 建表经 `models_loader` 导入模型，启动钩子经 `init_hook`，由 `startup_manager` 按 `get_sorted_manifests()` 顺序驱动。
 - **配置文件：** 所有 `*.yaml` 都被 gitignore；只提交 `*.example` 模板。
-- **import 依赖规则（ragflow 务实单体风格，2026-10-29 模块化治理后）：** `src/` import 图**无环**（Tarjan SCC 门禁 `test_import_acyclic_gate.py`）+ 跨 feature 只走对方公共面（services 公共类/schemas/models，禁 repository 内部与下划线私有，门禁 `test_no_cross_module_private_imports.py`）。**engines→features/setting 禁止**（全域清零含 TYPE_CHECKING，约定不回退；引擎接口签名不携带业务服务形状——凭证解析/用户身份/数据库实现由业务层注入，接口归引擎侧定义如 IMemoryStore）；core→features 维持允许。防环细则：需要对方数据但对方 service 已依赖自己时，import 对方 models 直查而非 services。ks→ko 反向接缝白名单（R2.1）：ks 侧引用 knowledge_ops 仅允许旁路登记三模块与 models 只读直查，且必须模块级显式（禁新增函数内 lazy 边），门禁 `test_ks_to_ko_import_seam.py`。规则全文 R1–R6 见 `backend/CLAUDE.md`。
+- **import 依赖规则（ragflow 务实单体风格，2026-10-29 模块化治理后）：** `src/` import 图**无环**（Tarjan SCC 门禁 `test_import_acyclic_gate.py`）+ 跨 feature 只走对方公共面（services 公共类/schemas/models，禁 repository 内部与下划线私有，门禁 `test_no_cross_module_private_imports.py`）。**engines→features/setting 禁止**（全域清零含 TYPE_CHECKING，约定不回退；引擎接口签名不携带业务服务形状——凭证解析/用户身份/数据库实现由业务层注入，接口归引擎侧定义如 IMemoryStore）；core→features 维持允许。防环细则：需要对方数据但对方 service 已依赖自己时，import 对方 models 直查而非 services。ks→ko 反向接缝白名单（R2.1）：ks 侧引用 knowledge_ops 仅允许旁路登记三模块与 models 只读直查，且必须模块级显式（禁新增函数内 lazy 边），门禁 `test_ks_to_ko_import_seam.py`。规则全文 R1–R6 见 `backend/AGENTS.md`。
 
 ### 前端编码规则
 

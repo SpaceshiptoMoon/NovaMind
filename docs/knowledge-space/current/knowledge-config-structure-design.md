@@ -26,8 +26,9 @@ Model selection is split by impact on the vector index:
   `parsing.audio.asr_model / clean_llm_model`、`question_generation.llm.model`、
   `wiki.llm.model`。留空统一回落用户默认模型（模型管理页设置的按类型默认），
   ASR 未选择时回落部署配置的本地 faster-whisper 档位。
-  VLM 备用模型（vlm_fallback_model）已从配置页移除（2026-12-17）：存量
-  KB 配置中的该值继续兼容生效，新建配置默认不回退。
+  VLM 备用模型（vlm_fallback_model）已彻底退场（2026-12-17 移出配置页，
+  2026-12-22 起后端 schema 亦删除该字段）：存量 KB 配置中的残留值被 schema
+  静默忽略，不再有任何回退语义；配额失败行为只由 `vlm_skip_on_quota_error` 控制。
 - **Removed (2026-12-17)**: space-level `config.llm / config.asr / config.vlm`
   已删除——`llm`/`vlm` 本就无后端消费方，`asr` 的唯一消费链（音频解析回退）
   改为「KB 显式选择 → 本地默认」两段。
@@ -39,13 +40,22 @@ Model selection is split by impact on the vector index:
 ## Model Config Single-Table (2026-12-18)
 
 模型配置从「实例表 + 模型表」两层收敛为**单表**：`user_model_configs` 每行自带
-`base_url` + 加密 `api_key`（`instance_id` 列与 `user_model_instances` 表已删除，
-启动迁移自动把实例凭据回写模型行后删表）。
+`base_url` + 加密 `api_key`（`instance_id` 列与 `user_model_instances` 表已删除；
+一次性回填迁移 `model_config_backfill.py` 已随 2026-12-22 厂商目录化整体删除，
+迁移本身成为历史）。
 
 - 添加模型一步完成：`POST /user/model-configs`（向导单次调用）
 - embedding 保存时自动探测维度回写 `extra_config.dimension`；其余类型保存零测试
 - 模型测试归模型管理页「测试连接」按钮；使用处只读配置，失败显式报错
 - 厂商目录 `GET /model-providers` 改为纯目录下发（无实例统计）
+- **extra_config 快照（2026-12-23/24 对齐）**：生成参数快照默认层
+  （temperature/max_tokens/top_p/stop/seed，调用显式 > 快照默认 > 类默认）；
+  统一键 `thinking`/`top_k` 三线一等贯通（`supports_thinking` 为 deprecated
+  存量兼容键，前端已下线）；快照透传口袋 `extra_body`（三线整包并入）、
+  `client`（仅 openai 兼容家族，AsyncOpenAI 构造参数）、`prompt_cache_key`
+  （仅 openai 兼容家族）。前端键清单与后端消费集由
+  `frontend/src/components/user/__tests__/extraConfigDocs.test.ts` 双向锁死
+- 模型配置列表支持协议筛选与搜索（2026-12-24，随类型切换复位协议筛选）
 
 ## Current Project Status
 
@@ -63,13 +73,14 @@ The current implementation has landed the modality-first structure:
   "parsing": {
     "text": {
       "pdf": {
-        "strategy": "default | deepdoc | external_ocr | mineru",
+        "strategy": "default | deepdoc | external_ocr | mineru | vlm",
         "parser": "full",
-        "ocr_task": "document_parsing | multi_lan"
+        "ocr_task": "document_parsing | multi_lan",
+        "vlm_model": null
       },
       "docx": { "strategy": "default | deepdoc" },
       "excel": { "strategy": "deepdoc" },
-      "ppt": { "strategy": "deepdoc" },
+      "ppt": { "strategy": "deepdoc | vlm", "vlm_model": null },
       "epub": { "strategy": "deepdoc" },
       "markdown": { "strategy": "default | deepdoc" },
       "html": { "strategy": "default | deepdoc" },
@@ -133,10 +144,10 @@ Text parsing is organized by document type:
 {
   "parsing": {
     "text": {
-      "pdf": { "strategy": "default | deepdoc | external_ocr | mineru", "parser": "full", "ocr_task": "document_parsing | multi_lan" },
+      "pdf": { "strategy": "default | deepdoc | external_ocr | mineru | vlm", "parser": "full", "ocr_task": "document_parsing | multi_lan", "vlm_model": null },
       "docx": { "strategy": "default | deepdoc" },
       "excel": { "strategy": "deepdoc" },
-      "ppt": { "strategy": "deepdoc" },
+      "ppt": { "strategy": "deepdoc | vlm", "vlm_model": null },
       "epub": { "strategy": "deepdoc" },
       "markdown": { "strategy": "default | deepdoc" },
       "html": { "strategy": "default | deepdoc" },
@@ -147,10 +158,12 @@ Text parsing is organized by document type:
 }
 ```
 
-Note: `excel` / `ppt` / `epub` only support `deepdoc` — the default mode has no
+Note: `excel` / `epub` only support `deepdoc` — the default mode has no
 reader registered in `DocumentRegistry`, so a `default`-strategy request fails
 at runtime with an unsupported-file-type error. The backend schema pins these
-types to `strategy = "deepdoc"`.
+types to `strategy = "deepdoc"`. `ppt` 另支持 `vlm`（soffice 转图后逐页 VLM
+转写 markdown，版面/图表还原度高；需环境具备 soffice，缺失时任务终态失败并
+给出安装指引；`vlm_model` 仅该策略消费，留空解析时报错要求显式选择）。
 
 ### Why this structure
 
@@ -168,16 +181,18 @@ Current structure:
 ```json
 {
   "pdf": {
-    "strategy": "default | deepdoc | external_ocr | mineru",
+    "strategy": "default | deepdoc | external_ocr | mineru | vlm",
     "parser": "full",
-    "ocr_task": "document_parsing | multi_lan"
+    "ocr_task": "document_parsing | multi_lan",
+    "vlm_model": null
   }
 }
 ```
 
 ### Behavior rules
 
-- `strategy` defaults to `default`.
+- `strategy` defaults to `deepdoc`（2026-11-25 起恢复双策略后，零配置知识库
+  落 deepdoc——文字层+OCR 融合，扫描件开箱即用）。
 - `strategy=default`
   - `parser` is not consumed; a stale `parser` from a previous deepdoc config is
     auto-cleared by the schema validator (not an error).
@@ -192,6 +207,9 @@ Current structure:
 - `strategy=mineru`
   - 交外部 MinerU 引擎（配置中心 `mineru` 段，独立环境 CLI 子进程）；
     引擎未安装时任务显式终态失败。
+- `strategy=vlm`（2026-11-26 新增）
+  - 逐页渲图 → VLM 转写 markdown；`vlm_model` 必填（留空解析时报错要求
+    显式选择，不做默认回退），模型名从配置中心 `vlm` 类型解析。
 
 ### Parser ID history (2026-08/09 convergence)
 
@@ -241,7 +259,6 @@ Current implemented structure:
       "strategy": "vlm | deepdoc_ocr | combined | external_ocr",
       "ocr_task": "document_parsing | multi_lan",
       "vlm_model": null,
-      "vlm_fallback_model": null,
       "vlm_skip_on_quota_error": false
     }
   }
@@ -263,8 +280,9 @@ Current implemented structure:
 - `strategy=external_ocr`
   - 外部 OCR 服务（配置中心 `ocr` 段）提取文字再走文本 embedding（无需 VLM）；
     `ocr_task` 留空按文件形态自动（PDF→document_parsing，图片→multi_lan）。
-- `vlm_fallback_model`：主模型配额/鉴权失败时换备用重试一次（图片路径单次调用）；
-  `vlm_skip_on_quota_error=true` 时主备均失败写占位描述而非任务失败。
+- `vlm_fallback_model` 已删除（2026-12-17 移出配置页、2026-12-22 起 schema
+  亦删）：不再有备用模型回退；`vlm_skip_on_quota_error=true` 时配额失败写
+  占位描述而非任务失败。
 
 ## Video Parsing Structure
 
@@ -278,7 +296,6 @@ Recommended structure:
       "frame_interval": 5.0,
       "max_frames": 60,
       "vlm_model": null,
-      "vlm_fallback_model": null,
       "vlm_skip_on_quota_error": false,
       "scene_threshold": null,
       "scene_min_interval": null,
@@ -296,6 +313,7 @@ Recommended structure:
       "steps_enabled": false,
       "steps_llm_model": null,
       "steps_max_steps": 30,
+      "rewrite_llm_model": null,
       "narrative_synthesis": false,
       "narrative_llm_model": null
     }
@@ -383,14 +401,16 @@ MinIO 对象，模型直接看视频（`{"type":"video_url","video_url":{"url":.
 
 - `frame_interval` and `max_frames` work together (except `scene` / `video_native` / `adaptive`).
 - `vlm_model` 必选：留空任务直接失败（不回退用户默认、不串用 image 的模型）。
-- `vlm_fallback_model` 是用户显式配置的备用模型，配额/鉴权失败时回退一次。
+- `vlm_fallback_model` 已删除（同图片节，2026-12-22 起 schema 无此字段）。
 - `vlm_skip_on_quota_error=true` 时全帧配额失败写占位描述而非任务失败。
+- `rewrite_llm_model`：rewrite 策略的润色 LLM 模型名（严格模式：strategy=rewrite
+  时必填，留空解析期直接报错，不回落用户默认）。
 - 所有策略共用音轨 ASR 融合（`transcribe_audio`）与步骤综合（`steps_enabled`）——
   S3/S4 的段/片产出与 grouped 同构（`frame_groups` 锚点展开），下游零改动复用。
 - `narrative_synthesis=true` 时视频解析完成后自动合成章节化叙事文档
-  （Map-Reduce，`narrative_llm_model` 留空 = 用户默认 LLM；与 `rewrite`
-  策略叠加会双重连贯化——注意：前端配置表单当前只透传该配置、未渲染
-  专属开关 UI，也无互斥告警）。
+  （Map-Reduce；`narrative_llm_model` 严格模式：启用时必填，缺失显式报错、
+  任务显式失败，无用户默认回落；与 `rewrite` 策略叠加会双重连贯化——注意：
+  前端配置表单当前只透传该配置、未渲染专属开关 UI，也无互斥告警）。
 
 ## Audio Parsing Structure
 
@@ -477,6 +497,7 @@ The `wiki` config section (2026-09) controls post-parse wiki page generation
   "wiki": {
     "enabled": false,
     "llm": null,
+    "vector_index_enabled": true,
     "granularity": "focused | standard | exhaustive",
     "max_pages_per_ingest": 50,
     "content_instructions": null,
@@ -540,10 +561,10 @@ Key implementation files:
 
 Minimum rules to enforce:
 
-- `pdf.strategy` must be one of `default | deepdoc | external_ocr | mineru`
+- `pdf.strategy` must be one of `default | deepdoc | external_ocr | mineru | vlm`
 - `pdf.strategy=default` does not consume `parser`（残留旧值由 schema 校验器自动清空）
 - `pdf.strategy=deepdoc` allows `parser` (only `full` is currently valid)
-- `excel` / `ppt` / `epub` / `zip` / `eml` / `msg` / `ofd` are pinned to `strategy=deepdoc`（容器/邮件族只有 deepdoc 认识：容器递归与附件解析都在 deepdoc 路径，配置域不设独立策略项）
+- `excel` / `epub` / `zip` / `eml` / `msg` / `ofd` are pinned to `strategy=deepdoc`（容器/邮件族只有 deepdoc 认识：容器递归与附件解析都在 deepdoc 路径，配置域不设独立策略项）；`ppt` = `deepdoc | vlm`
 - `image.strategy` must be one of `vlm | deepdoc_ocr | combined | external_ocr`
 - `video.frame_interval` must remain in `0.5 ~ 60.0`
 - `video.max_frames` must remain in `1 ~ 1000`

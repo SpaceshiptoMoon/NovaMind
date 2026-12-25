@@ -27,7 +27,9 @@ tests/
 │   ├── knowledge_space/
 │   ├── notification/
 │   └── user/
-└── integration/       # pytest.mark.integration：需 :8100 运行服务，默认跳过
+├── integration/       # pytest.mark.integration：需 :8100 运行服务，默认跳过
+├── e2e/               # 运行时端到端（pytest.mark.e2e：需本地栈在跑，缺栈自动整文件 skip；权限矩阵 / 审计修复回归）
+└── security/          # 安全专项（会话重放 / 鉴权绕过 / xlsx 实体注入等渗透用例）
 ```
 
 > 注：`engines/agent`、`engines/deep_research`、`engines/resume`、`features/agent`、
@@ -52,6 +54,7 @@ tests/
 |---|---|---|
 | `pytest.mark.unit` | 纯单测（CI 跑的就是它们） | 是 |
 | `pytest.mark.integration` | 需 :8100 服务 | **否**（conftest 自动跳过，`--run-integration` 才跑） |
+| `pytest.mark.e2e` | 运行时端到端（需本地栈在跑，缺栈自动整文件 skip） | **否** |
 | `pytest.mark.slow` | 慢速测试（预留） | 是 |
 
 CI（`.github/workflows/ci.yml`）执行 `pytest -m unit -q`，所以新增测试要么标 `unit`，要么标 `integration`，否则默认全量 `pytest` 才会跑到。
@@ -66,7 +69,7 @@ CI（`.github/workflows/ci.yml`）执行 `pytest -m unit -q`，所以新增测�
 
   ```bash
   cd backend
-  PYTHONPATH=src .venv/Scripts/python.exe -c "
+  PYTHONPATH=src .venv/bin/python -c "
   import json; from novamind.core.middleware.app_factory import create_app
   json.dump(create_app().openapi(), open('tests/fixtures/openapi_baseline.json','w',encoding='utf-8',newline=''), ensure_ascii=False, indent=2, sort_keys=True)"
   ```

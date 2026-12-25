@@ -3,7 +3,7 @@
 > 目标：每个问题要么被代码机制防护（写入侧不变量），要么质检（lint）能精准检出，要么补齐数据面后可检出。
 > 状态口径：`防护`=写入侧机制阻断产生；`lint 已覆盖`=run_lint 既有检测；`lint v2 新增`=本次扩展检测；
 > `语义 lint`=抽样语义校验（LLM 判定，非机械规则）；`数据面+检测`=先补字段再检测。
-> 检测入口：`GET /wiki/lint`（机械全量）、`GET /wiki/lint/semantic`（抽样语义）。
+> 检测入口：`GET /wiki/lint`（机械全量）、`GET /wiki/lint/semantic`（抽样语义；2026-12-22 起需 EDITOR——以 KB 创建者凭证耗 LLM 配额）。
 > 机器可读清单（覆盖门禁）：`backend/tests/features/knowledge_space/wiki_quality_manifest.py`。
 
 ## A. 链接与引用类

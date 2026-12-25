@@ -19,7 +19,7 @@ This document describes the current canonical backend knowledge-base structure.
 - `backend/src/engines/document/pipeline/` — 解析管道（DocumentLoader / DocumentProcessor / DocumentRegistry）
 - `backend/src/engines/document/splitters/` — 切分器（8 策略：recursive / fixed_size / markdown / semantic / delimiter / sentence_window / parent_child / hierarchical）
 - `backend/src/engines/document/converters/` — 文档格式转换器
-- `backend/src/engines/document/media/` — 音频（ASR）、视频（抽帧）、VLM、OCR 处理
+- `backend/src/engines/document/media/` — 音频（ASR）、视频（抽帧）、VLM、OCR 处理（无 image 子目录——图片理解在 `media/vlm/` 与 DeepDoc vision，2026-12-10 起占位目录已删除）
 - `backend/src/engines/document/integrations/deepdoc/` — DeepDoc 集成（vendored，自包含）
 - `backend/src/engines/question_generation/` — 假设问题生成引擎（直收 LLM 客户端）
 - `backend/src/engines/wiki/` — Wiki 纯函数件（linkify/dedup/handles/slug/taxonomy）
@@ -80,7 +80,7 @@ Wiki 页面以 `chunk_type="wiki_page"` 入 ES 向量库（`services/wiki_es_syn
 - `pipeline/` — DocumentLoader / DocumentProcessor / DocumentRegistry（按文件类型路由 Reader）
 - `splitters/` — chunk 切分器
 - `converters/` — 文档格式转换器
-- `media/` — audio / video / vlm / OCR 多模态处理（`media/image/` 仅占位，图片理解在 `media/vlm/`）
+- `media/` — audio / video / vlm / ocr 多模态处理（无 image 子目录：图片理解在 `media/vlm/` 与 DeepDoc vision，占位目录已于 2026-12-10 删除）
 - `integrations/deepdoc/` — DeepDoc 集成（vendored，详见 `docs/deepdoc/deepdoc-integration.md`）
 
 ### `backend/src/shared/document/`
@@ -127,11 +127,9 @@ Wiki 页面以 `chunk_type="wiki_page"` 入 ES 向量库（`services/wiki_es_syn
 | 前缀 | TTL | 失效 | 位置 |
 |---|---|---|---|
 | `auth:status:{uid}` | 60s | 写入口统一失效 + 提交后二次删 | user_repository:297 |
-| `sesscenter:{uid}:{limit}` | 60s | 无（每轮对话 touch updated_at） | agent_service:527 |
 | `notif:unread:{uid}` | 30s | send/mark_read/mark_all_read 即时 | notification_service |
 | `kbstats:{kb_id}` / `kbstats:batch:{sig}` | 60s | 无（前端轮询场景容忍） | document_repository |
 | `gapstats:{space}:{sig}` | 300s | 无 | space_stats_service |
-| `wikistats:{space_id}` | 60s | 无 | wiki_repository |
 | `presign:{bucket}:{object}:{expires}` | expires-600 | 无（路径不可变） | url_signing |
 | `emb:{md5(model)}:{md5(text)}` | 1800s | 无（确定性调用） | retrieval_engine._embed_cached |
 | `rw:{strategy}:{config_sig}:{query}` | 600s | 无（TTL 收敛模板变更） | search_service |

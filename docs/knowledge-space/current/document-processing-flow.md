@@ -1,6 +1,6 @@
 # 文档处理流水线（Document Processing Flow）
 
-> 2026-10-24 重写，对齐解析引擎当前形态：四策略路由 × figure 盐化链 × 三级指纹快照 × 坏文档防御 × 质量报告透出。
+> 2026-10-24 重写，对齐解析引擎当前形态：五策略路由 × figure 盐化链 × 三级指纹快照 × 坏文档防御 × 质量报告透出。（2026-12-24 注：文本模态补第 5 策略 `vlm`——2026-11-26 加入）
 > 旧版（2026-07-16）只有模态分流的粗流程图，已被本版整体替换。
 
 ## 总览
@@ -25,7 +25,7 @@ flowchart TD
   F5 --> J[mark_completed<br/>result 含 quality 摘要]
 ```
 
-## 四条解析策略（文本模态）
+## 五条解析策略（文本模态）
 
 路由实现在 `document_pipeline.py`（策略解析，未知策略显式拒绝）+ `engines/document/pipeline/document_loader.py`（default/deepdoc 双分支）：
 
@@ -35,6 +35,7 @@ flowchart TD
 | `deepdoc` | `engines/document/integrations/deepdoc/core/runtime_parser.py`（`DeepDocParser`） | 15 格式解析器；full 模式含 OCR/版面识别；产物经 `_normalize_parse_result` 出口规范化（figure_regions/document_blocks 恒在、region 十键统一）；reading_order 哨兵重切（tagged_rechunk）尊重用户切分配置 |
 | `external_ocr` | `media/ocr` connector（外部 OCR 服务） | 扫描件/图片型 PDF；入口有 PDF 前置快检（魔数 + needs_pass） |
 | `mineru` | `engines/document/integrations/mineru/client.py`（CLI 子进程） | 外部 MinerU 引擎；入口同款 PDF 前置快检；产物图片契约与 deepdoc figure_regions 同构 |
+| `vlm`（2026-11-26 新增） | `media/vlm`（逐页渲图 → VLM 转写 markdown） | PDF/PPT/图片 VLM 文档转写线；`vlm_model` 必填（留空解析时报错要求显式选择，不做默认回退）；PPT 线需环境具备 soffice，缺失时任务终态失败 |
 
 ## 容器递归解析（zip / eml / msg）
 

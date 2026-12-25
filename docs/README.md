@@ -68,7 +68,7 @@
 以下目录更多用于保留研发背景，不建议作为首次阅读入口：
 
 - `handover/`：阶段性交接记录（根目录不保留未归档交接；全部已归档至 [`handover/historical/`](./handover/historical/)，其中缓存优化的键/TTL 速查表已提炼至 [`knowledge-space/current/knowledge-architecture-navigation.md`](./knowledge-space/current/knowledge-architecture-navigation.md)），入口见 [`handover/README.md`](./handover/README.md)
-- `plans/`：重构、清理和执行计划，入口见 [`plans/README.md`](./plans/README.md)，分为 `active/`（进行中的工作底稿，当前含 E2E 用户模拟测试计划）与 `historical/`（2026-12 整理后重复变体已合并为存根，原 `superpowers/` 专项亦并入其中）
+- `plans/`：重构、清理和执行计划，入口见 [`plans/README.md`](./plans/README.md)，分为 `active/`（收尾中的工作底稿，当前含已执行完毕的 E2E 用户模拟测试计划）与 `historical/`（2026-12 整理后重复变体已合并为存根，原 `superpowers/` 专项亦并入其中）
 - `knowledge-space/process/`：知识模块重组和改造过程文档（重组三部曲已合并为 `knowledge-reorg-record.md`）
 
 如果你需要追溯设计演进、评估历史决策，或者接手某一项尚未完成的工作，再进入这些目录会更合适。

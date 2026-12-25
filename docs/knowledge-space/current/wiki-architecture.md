@@ -25,7 +25,7 @@
 
 **软删唯一约束**：`deleted_flag BIGINT`（0=存活，删除写时间戳）配唯一索引 `(kb_id, slug, deleted_flag)`。MySQL 无 partial index，不要改回 Postgres 方案。
 
-**配置段**：`KnowledgeBaseConfig.wiki: WikiGenerationConfig`（enabled / llm / granularity(focused,standard,exhaustive) / max_pages_per_ingest / content_instructions / extraction_instructions / boost_factor——检索加权系数，None=默认 1.3），见 `schemas/knowledge_base_schema.py`。
+**配置段**：`KnowledgeBaseConfig.wiki: WikiGenerationConfig`（enabled / llm / vector_index_enabled（默认 True；False=Wiki 页仅浏览层、不同步 ES 向量索引，2026-12-18 加入） / granularity(focused,standard,exhaustive) / max_pages_per_ingest / content_instructions / extraction_instructions / boost_factor——检索加权系数，None=默认 1.3），见 `schemas/knowledge_base_schema.py`。
 
 ## 生成管道（`services/wiki_ingest_service.py`）
 
@@ -74,7 +74,7 @@ Finalize 收尾     in/out_links 双向对齐、死链剔除、revision 两级�
 
 前缀 `/api/v1/spaces/{space_id}/knowledge-bases/{kb_id}/wiki`：
 
-- 读：`GET /pages`、`GET /pages/{slug:path}`、`GET /pages/{slug:path}/sources`、`GET /index`（按类型分组；2026-11 起五类全组，synthesis/comparison 也入侧栏索引）、`GET /search`、`GET /stats`、`GET /ingest/status`、`GET /graph`、`GET /lint`、`GET /issues`
+- 读：`GET /pages`、`GET /pages/{slug:path}`、`GET /pages/{slug:path}/sources`、`GET /index`（按类型分组；2026-11 起五类全组，synthesis/comparison 也入侧栏索引）、`GET /search`、`GET /stats`、`GET /ingest/status`、`GET /graph`、`GET /lint`、`GET /lint/semantic`（语义质检，2026-12-22 新增，需 EDITOR——以 KB 创建者凭证耗 LLM 配额）、`GET /issues`
 - 写：`POST /pages`、`PUT /pages/{slug:path}`（version 乐观锁，冲突 409）、`DELETE /pages/{slug:path}`（软删）、`POST /issues`（报告页面问题，Agent `wiki_flag_issue` 与人工共用）
 - 版本：`GET /revisions/{slug:path}`、`GET /revisions/{slug:path}/{version:int}`、`POST /revert`
 - 运维：`POST /rebuild`、`POST /lint/autofix`（死链剥除/空页归档/失效来源回收）、`PUT /issues/{issue_id}/status`
@@ -114,10 +114,10 @@ Finalize 收尾     in/out_links 双向对齐、死链剔除、revision 两级�
 
 - 模型：`backend/src/features/knowledge_space/models/wiki.py`
 - 管道：`backend/src/features/knowledge_space/services/wiki_ingest_service.py`
-- 服务（同目录）：`wiki_page_service.py`（写/版本/回滚/问题）、`wiki_query_service.py`（列表/详情/索引/搜索）、`wiki_graph_service.py`（图谱）、`wiki_lint_service.py`（lint/autofix）、`wiki_retract_service.py`（删除回收）、`wiki_es_sync.py`（ES 同步）
+- 服务（同目录）：`wiki_page_service.py`（写/版本/回滚/问题）、`wiki_query_service.py`（列表/详情/索引/搜索）、`wiki_graph_service.py`（图谱）、`wiki_lint_service.py`（lint/autofix）、`wiki_semantic_lint.py`（语义质检，LLM 判定，2026-12-22）、`wiki_heat.py`（页面热度）、`wiki_retract_service.py`（删除回收）、`wiki_es_sync.py`（ES 同步）
 - 仓储：`backend/src/features/knowledge_space/repository/wiki_repository.py`、`wiki_issue_repository.py`
 - 路由：`backend/src/features/knowledge_space/api/wiki_routes.py`（`document_routes.py` 另含文档级 wiki-references 反查端点）
 - 任务：`backend/src/features/knowledge_space/tasks/wiki_tasks.py`
 - Agent（已剥离）：`backend/src/features/agent/tool/builtins/wiki_tools.py`（2026-11-15 移除；wiki HTTP 端点与 MCP kb_search 保留）
-- 提示词：`backend/src/features/knowledge_space/prompts/templates.py`（`wiki_` 前缀 9 个模板键：candidate_slug / chunk_citation / page_modify_system+user / summary_page / dedup / taxonomy_plan / index_intro / index_intro_update）
+- 提示词：`backend/src/features/knowledge_space/prompts/templates.py`（`wiki_` 前缀 13 个模板键：candidate_slug / chunk_citation / page_modify_system+user / summary_page / dedup / taxonomy_plan / index_intro / index_intro_update + 语义质检四键 wiki_semantic_drift / wiki_semantic_facts / wiki_semantic_grounding / wiki_semantic_type_user，2026-12-23 补注册）
 - 前端：`frontend/src/views/space/WikiBrowserView.vue`、`frontend/src/views/space/DocumentDetailView.vue`、`frontend/src/api/knowledge/wiki.ts`、`frontend/src/api/knowledge/document.ts`（getWikiReferences）
