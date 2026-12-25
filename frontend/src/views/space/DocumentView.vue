@@ -33,9 +33,9 @@
               旧版四条漂带（页头/统计行/筛选行/表格）各自为政是 demo 感的主因，
               收敛成单一物件后页面只读「纸面上的卡头 + 卡」两个层级 -->
           <section class="ledger">
-            <!-- 状态构成条（签名元素）：比例条 + 图例即筛选。
-                段宽 = 各状态文档占比，图例 chip 点击 = 按状态筛选列表（再点取消），
-                替代旧「统计数字排 + 状态下拉」两处割裂的同语义控件。
+            <!-- 状态构成条（签名元素）：比例条细带置顶。
+                段宽 = 各状态文档占比；图例（图例即筛选：点击 = 按状态筛选列表，
+                再点取消）与工具栏合并为同一行，用户定调不再单独占一行。
                 口径注意：旧头部三桶对齐知识库卡片（排队算处理中），此处必须对齐
                 列表筛选 status 0-4（排队/重试等待都落 status 0），两套口径不通用 -->
             <div v-if="totalDocs > 0" class="ledger__ribbon">
@@ -48,7 +48,12 @@
                   :style="{ flexBasis: `${seg.pct}%` }"
                 ></span>
               </div>
-              <div class="ribbon-legend">
+            </div>
+
+            <!-- 卡头工具栏（单行）：图例即筛选（左）+ 全选 + 筛选 chips（点开浮层面板，
+                chip 常驻只显当前摘要）+ 搜索（右）。窄视口按整组换行 -->
+            <div class="ledger__toolbar">
+              <div v-if="totalDocs > 0" class="ribbon-legend">
                 <button
                   v-for="seg in statusSegments"
                   :key="seg.key"
@@ -63,11 +68,6 @@
                   <span class="legend-count">{{ seg.count }}</span>
                 </button>
               </div>
-            </div>
-
-            <!-- 卡头工具栏（Drive/飞书范式）：左侧 全选 + 筛选 chips（点开浮层面板，
-                chip 常驻只显当前摘要），右侧搜索。替代旧「标签+控件」裸排 -->
-            <div class="ledger__toolbar">
               <!-- 本页全选（半选态）：勾选追加当前页全部，取消移除当前页全部，其它页选择保留 -->
               <el-checkbox
                 class="select-all-check"
@@ -1358,8 +1358,8 @@ onMounted(async () => {
 
 /* -- 状态构成条：比例条 + 图例即筛选 -- */
 .ledger__ribbon {
-  padding: 14px 16px 12px;
-  border-bottom: 1px solid var(--color-border-light);
+  /* 比例条细带置顶；图例已并入下方工具栏单行（用户定调不再单独占行） */
+  padding: 12px 16px 0;
 }
 
 .ribbon-bar {
@@ -1381,7 +1381,7 @@ onMounted(async () => {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 10px;
+  margin-right: 8px;
 }
 
 .legend-chip {
@@ -1460,7 +1460,7 @@ onMounted(async () => {
   background: var(--color-border);
 }
 
-/* -- 卡头工具栏：全选 + 筛选 chips（左）与搜索（右） -- */
+/* -- 卡头工具栏单行：图例即筛选 + 全选 + 筛选 chips（左）与搜索（右） -- */
 .ledger__toolbar {
   display: flex;
   align-items: center;
