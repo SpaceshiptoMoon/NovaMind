@@ -1456,9 +1456,11 @@ onMounted(async () => {
   background: var(--color-warning);
 }
 
+/* 完成态不用绿（用户明确不要绿色）：改墨水蓝——全站链接/选中 accent 同源，
+   与 待处理灰/处理中琥珀/失败红/已取消无底 仍两两可辨 */
 .ribbon-seg.is-k2,
 .legend-dot.is-k2 {
-  background: var(--color-success);
+  background: var(--color-primary);
 }
 
 .ribbon-seg.is-k3,
@@ -1768,9 +1770,10 @@ onMounted(async () => {
   color: var(--color-warning);
 }
 
+/* 完成态不用绿：墨水蓝淡底 + 蓝字（与构成条完成段同色） */
 .doc-status.is-s2 {
-  background: var(--color-success-subtle);
-  color: var(--color-success);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
 }
 
 .doc-status.is-s3 {
@@ -1807,7 +1810,7 @@ onMounted(async () => {
 }
 
 .doc-status.is-s2 .doc-status-dot {
-  background: var(--color-success);
+  background: var(--color-primary);
 }
 
 .doc-status.is-s3 .doc-status-dot {
