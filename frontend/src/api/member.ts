@@ -25,6 +25,15 @@ export const memberApi = {
     )
   },
 
+  /** 空间成员列表（静默通道）：装饰性消费方（文档列表所有者列头像反查）用，
+   * 拉取失败属预期态（公开空间非成员 403 等），降级空映射不打全局 toast */
+  getMembersQuiet(spaceId: number, params?: { skip?: number; limit?: number }) {
+    return request.getQuiet<MemberListResponse>(
+      `/spaces/${spaceId}/members`,
+      params as Record<string, unknown>,
+    )
+  },
+
   // 获取我的成员信息
   /** 当前用户在该空间的成员身份（角色/状态/细粒度权限）。
    *  静默通道：非成员 404 是预期业务态（useMySpaceRole catch → null），

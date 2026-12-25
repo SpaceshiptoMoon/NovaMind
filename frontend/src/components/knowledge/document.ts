@@ -64,38 +64,42 @@ export const docStatusMap: Record<
   '4': { text: '已取消', type: 'info' },
 }
 
-/** 文件扩展名 → 类型章底色/前景色 CSS 变量映射。
- * 2026-12 起指向 --color-doctype-* 全彩语义色（文档列表/详情类型块是主视觉锚点，
- * Notion 式同族彩块）；chat 气泡等次要场景继续用中性 --color-file-*，两族并存。 */
-export const fileTypeStyles: Record<string, { bg: string; color: string }> = {
-  pdf: { bg: 'var(--color-doctype-pdf-bg)', color: 'var(--color-doctype-pdf)' },
-  docx: { bg: 'var(--color-doctype-word-bg)', color: 'var(--color-doctype-word)' },
-  doc: { bg: 'var(--color-doctype-word-bg)', color: 'var(--color-doctype-word)' },
-  txt: { bg: 'var(--color-doctype-text-bg)', color: 'var(--color-doctype-text)' },
-  md: { bg: 'var(--color-doctype-text-bg)', color: 'var(--color-doctype-text)' },
-  xlsx: { bg: 'var(--color-doctype-excel-bg)', color: 'var(--color-doctype-excel)' },
-  xls: { bg: 'var(--color-doctype-excel-bg)', color: 'var(--color-doctype-excel)' },
-  csv: { bg: 'var(--color-doctype-excel-bg)', color: 'var(--color-doctype-excel)' },
-  pptx: { bg: 'var(--color-doctype-ppt-bg)', color: 'var(--color-doctype-ppt)' },
-  ppt: { bg: 'var(--color-doctype-ppt-bg)', color: 'var(--color-doctype-ppt)' },
-  html: { bg: 'var(--color-doctype-text-bg)', color: 'var(--color-doctype-text)' },
-  json: { bg: 'var(--color-doctype-text-bg)', color: 'var(--color-doctype-text)' },
-  jpg: { bg: 'var(--color-doctype-image-bg)', color: 'var(--color-doctype-image)' },
-  jpeg: { bg: 'var(--color-doctype-image-bg)', color: 'var(--color-doctype-image)' },
-  png: { bg: 'var(--color-doctype-image-bg)', color: 'var(--color-doctype-image)' },
-  gif: { bg: 'var(--color-doctype-image-bg)', color: 'var(--color-doctype-image)' },
-  webp: { bg: 'var(--color-doctype-image-bg)', color: 'var(--color-doctype-image)' },
-  mp4: { bg: 'var(--color-doctype-video-bg)', color: 'var(--color-doctype-video)' },
-  mov: { bg: 'var(--color-doctype-video-bg)', color: 'var(--color-doctype-video)' },
-  avi: { bg: 'var(--color-doctype-video-bg)', color: 'var(--color-doctype-video)' },
-  mkv: { bg: 'var(--color-doctype-video-bg)', color: 'var(--color-doctype-video)' },
-  webm: { bg: 'var(--color-doctype-video-bg)', color: 'var(--color-doctype-video)' },
-  mp3: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)' },
-  wav: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)' },
-  flac: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)' },
-  aac: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)' },
-  ogg: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)' },
-  m4a: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)' },
+/** 文件扩展名 → 类型章配色 CSS 变量映射。
+ * bg/color = --color-doctype-* 淡底+彩字对（详情页等浅章场景）；
+ * solid = --color-doctype-solid-* 实色底（文档列表 32px 白字章，主题不变）。
+ * chat 气泡等次要场景继续用中性 --color-file-*，三族并存。 */
+export const fileTypeStyles: Record<
+  string,
+  { bg: string; color: string; solid: string }
+> = {
+  pdf: { bg: 'var(--color-doctype-pdf-bg)', color: 'var(--color-doctype-pdf)', solid: 'var(--color-doctype-solid-pdf)' },
+  docx: { bg: 'var(--color-doctype-word-bg)', color: 'var(--color-doctype-word)', solid: 'var(--color-doctype-solid-word)' },
+  doc: { bg: 'var(--color-doctype-word-bg)', color: 'var(--color-doctype-word)', solid: 'var(--color-doctype-solid-word)' },
+  txt: { bg: 'var(--color-doctype-text-bg)', color: 'var(--color-doctype-text)', solid: 'var(--color-doctype-solid-text)' },
+  md: { bg: 'var(--color-doctype-text-bg)', color: 'var(--color-doctype-text)', solid: 'var(--color-doctype-solid-text)' },
+  xlsx: { bg: 'var(--color-doctype-excel-bg)', color: 'var(--color-doctype-excel)', solid: 'var(--color-doctype-solid-excel)' },
+  xls: { bg: 'var(--color-doctype-excel-bg)', color: 'var(--color-doctype-excel)', solid: 'var(--color-doctype-solid-excel)' },
+  csv: { bg: 'var(--color-doctype-excel-bg)', color: 'var(--color-doctype-excel)', solid: 'var(--color-doctype-solid-excel)' },
+  pptx: { bg: 'var(--color-doctype-ppt-bg)', color: 'var(--color-doctype-ppt)', solid: 'var(--color-doctype-solid-ppt)' },
+  ppt: { bg: 'var(--color-doctype-ppt-bg)', color: 'var(--color-doctype-ppt)', solid: 'var(--color-doctype-solid-ppt)' },
+  html: { bg: 'var(--color-doctype-text-bg)', color: 'var(--color-doctype-text)', solid: 'var(--color-doctype-solid-text)' },
+  json: { bg: 'var(--color-doctype-text-bg)', color: 'var(--color-doctype-text)', solid: 'var(--color-doctype-solid-text)' },
+  jpg: { bg: 'var(--color-doctype-image-bg)', color: 'var(--color-doctype-image)', solid: 'var(--color-doctype-solid-image)' },
+  jpeg: { bg: 'var(--color-doctype-image-bg)', color: 'var(--color-doctype-image)', solid: 'var(--color-doctype-solid-image)' },
+  png: { bg: 'var(--color-doctype-image-bg)', color: 'var(--color-doctype-image)', solid: 'var(--color-doctype-solid-image)' },
+  gif: { bg: 'var(--color-doctype-image-bg)', color: 'var(--color-doctype-image)', solid: 'var(--color-doctype-solid-image)' },
+  webp: { bg: 'var(--color-doctype-image-bg)', color: 'var(--color-doctype-image)', solid: 'var(--color-doctype-solid-image)' },
+  mp4: { bg: 'var(--color-doctype-video-bg)', color: 'var(--color-doctype-video)', solid: 'var(--color-doctype-solid-video)' },
+  mov: { bg: 'var(--color-doctype-video-bg)', color: 'var(--color-doctype-video)', solid: 'var(--color-doctype-solid-video)' },
+  avi: { bg: 'var(--color-doctype-video-bg)', color: 'var(--color-doctype-video)', solid: 'var(--color-doctype-solid-video)' },
+  mkv: { bg: 'var(--color-doctype-video-bg)', color: 'var(--color-doctype-video)', solid: 'var(--color-doctype-solid-video)' },
+  webm: { bg: 'var(--color-doctype-video-bg)', color: 'var(--color-doctype-video)', solid: 'var(--color-doctype-solid-video)' },
+  mp3: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)', solid: 'var(--color-doctype-solid-audio)' },
+  wav: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)', solid: 'var(--color-doctype-solid-audio)' },
+  flac: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)', solid: 'var(--color-doctype-solid-audio)' },
+  aac: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)', solid: 'var(--color-doctype-solid-audio)' },
+  ogg: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)', solid: 'var(--color-doctype-solid-audio)' },
+  m4a: { bg: 'var(--color-doctype-audio-bg)', color: 'var(--color-doctype-audio)', solid: 'var(--color-doctype-solid-audio)' },
 }
 
 /** 分块类型标识 → 中文展示标签 */
@@ -109,9 +113,15 @@ export const chunkTypeLabels: Record<string, string> = {
 }
 
 /** 按文件名取扩展名并查样式，未知类型回退到 txt 样式 */
-export function getFileTypeStyle(filename: string): { bg: string; color: string } {
+export function getFileTypeStyle(filename: string): { bg: string; color: string; solid: string } {
   const ext = filename?.split('.').pop()?.toLowerCase() || ''
-  return fileTypeStyles[ext] || { bg: 'var(--color-file-txt-bg)', color: 'var(--color-file-txt)' }
+  return (
+    fileTypeStyles[ext] || {
+      bg: 'var(--color-doctype-text-bg)',
+      color: 'var(--color-doctype-text)',
+      solid: 'var(--color-doctype-solid-text)',
+    }
+  )
 }
 
 /** 按空间启用的模态聚合出上传 accept 扩展名串（逗号分隔、去重）。

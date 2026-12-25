@@ -60,7 +60,8 @@
               </div>
             </div>
 
-            <!-- 卡头工具栏：批量选择操作（左）+ 查询筛选（右），行内按整组换行 -->
+            <!-- 卡头工具栏（Drive/飞书范式）：左侧 全选 + 筛选 chips（点开浮层面板，
+                chip 常驻只显当前摘要），右侧搜索。替代旧「标签+控件」裸排 -->
             <div class="ledger__toolbar">
               <!-- 本页全选（半选态）：勾选追加当前页全部，取消移除当前页全部，其它页选择保留 -->
               <el-checkbox
@@ -71,51 +72,20 @@
               >
                 全选本页
               </el-checkbox>
-              <div class="toolbar-filters">
-                <el-input
-                  v-model="searchKeyword"
-                  class="search-input"
-                  placeholder="搜索文件名"
-                  maxlength="100"
-                  clearable
-                  @keyup.enter="handleSearch"
-                  @clear="handleSearch"
-                >
-                  <template #prefix
-                    ><el-icon><Search /></el-icon
-                  ></template>
-                </el-input>
-                <div class="filter-group">
-                  <span class="filter-label">上传时间</span>
-                  <el-date-picker
-                    v-model="uploadedRange"
-                    type="datetimerange"
-                    class="range-picker"
-                    start-placeholder="开始"
-                    end-placeholder="结束"
-                    value-format="YYYY-MM-DDTHH:mm:ss"
-                    clearable
-                    @change="handleFilterChange"
-                  />
-                </div>
-                <div class="filter-group">
-                  <span class="filter-label">完成时间</span>
-                  <el-date-picker
-                    v-model="completedRange"
-                    type="datetimerange"
-                    class="range-picker"
-                    start-placeholder="开始"
-                    end-placeholder="结束"
-                    value-format="YYYY-MM-DDTHH:mm:ss"
-                    clearable
-                    @change="handleFilterChange"
-                  />
-                </div>
-                <div class="filter-group">
-                  <span class="filter-label">格式</span>
+              <div class="toolbar-chips">
+                <!-- 类型 chip -->
+                <el-popover placement="bottom-start" :width="264" trigger="click">
+                  <template #reference>
+                    <button type="button" class="filter-chip" :class="{ 'is-active': !!fileTypeFilter }">
+                      <span class="filter-chip__label">{{
+                        fileTypeFilter ? fileTypeFilter.toUpperCase() : '类型'
+                      }}</span>
+                      <el-icon class="filter-chip__caret"><ArrowDown /></el-icon>
+                    </button>
+                  </template>
                   <el-select
                     v-model="fileTypeFilter"
-                    class="file-type-filter"
+                    style="width: 220px"
                     placeholder="全部格式"
                     clearable
                     filterable
@@ -129,11 +99,62 @@
                       :value="ft"
                     />
                   </el-select>
-                </div>
+                </el-popover>
+                <!-- 上传时间 chip -->
+                <el-popover placement="bottom-start" :width="348" trigger="click">
+                  <template #reference>
+                    <button type="button" class="filter-chip" :class="{ 'is-active': !!uploadedRange }">
+                      <span class="filter-chip__label">{{ uploadedRangeLabel }}</span>
+                      <el-icon class="filter-chip__caret"><ArrowDown /></el-icon>
+                    </button>
+                  </template>
+                  <el-date-picker
+                    v-model="uploadedRange"
+                    type="datetimerange"
+                    style="width: 316px"
+                    start-placeholder="开始"
+                    end-placeholder="结束"
+                    value-format="YYYY-MM-DDTHH:mm:ss"
+                    clearable
+                    @change="handleFilterChange"
+                  />
+                </el-popover>
+                <!-- 完成时间 chip -->
+                <el-popover placement="bottom-start" :width="348" trigger="click">
+                  <template #reference>
+                    <button type="button" class="filter-chip" :class="{ 'is-active': !!completedRange }">
+                      <span class="filter-chip__label">{{ completedRangeLabel }}</span>
+                      <el-icon class="filter-chip__caret"><ArrowDown /></el-icon>
+                    </button>
+                  </template>
+                  <el-date-picker
+                    v-model="completedRange"
+                    type="datetimerange"
+                    style="width: 316px"
+                    start-placeholder="开始"
+                    end-placeholder="结束"
+                    value-format="YYYY-MM-DDTHH:mm:ss"
+                    clearable
+                    @change="handleFilterChange"
+                  />
+                </el-popover>
                 <el-button v-if="hasActiveFilters" class="filter-reset" link @click="handleClearFilters">
-                  重置筛选
+                  重置
                 </el-button>
               </div>
+              <el-input
+                v-model="searchKeyword"
+                class="search-input"
+                placeholder="搜索文件名"
+                maxlength="100"
+                clearable
+                @keyup.enter="handleSearch"
+                @clear="handleSearch"
+              >
+                <template #prefix
+                  ><el-icon><Search /></el-icon
+                ></template>
+              </el-input>
             </div>
 
             <!-- 情境选择条：勾选后滑入，承载批量处理唯一入口（旧版工具栏两个重复
@@ -183,15 +204,12 @@
                 @row-click="onRowClick"
               >
                 <el-table-column type="selection" width="40" />
-                <el-table-column prop="filename" label="名称" min-width="400" sortable>
+                <el-table-column prop="filename" label="名称" min-width="360" sortable>
                   <template #default="{ row }">
                     <div class="doc-name-cell">
                       <span
                         class="doc-type-icon"
-                        :style="{
-                          background: getFileTypeStyle(row.file_type).bg,
-                          color: getFileTypeStyle(row.file_type).color,
-                        }"
+                        :style="{ background: getFileTypeStyle(row.file_type).solid }"
                         >{{ row.file_type.toUpperCase().slice(0, 3) }}</span
                       >
                       <span class="doc-name" :title="row.filename" @click.stop="goToDetail(row.id)">{{
@@ -200,14 +218,27 @@
                     </div>
                   </template>
                 </el-table-column>
-                <el-table-column label="状态" width="104">
+                <el-table-column label="状态" width="100">
                   <template #default="{ row }">
                     <span class="doc-status" :class="`is-s${row.status ?? 0}`">
                       <span class="doc-status-dot"></span>{{ getStatusConfig(row.status).text }}
                     </span>
                   </template>
                 </el-table-column>
-                <el-table-column label="分块" width="80" align="right">
+                <!-- 所有者（Drive people 列）：空间成员表反查用户名，首字母彩头像；
+                     上传者已不在成员表（退空间/超分页）时静默降级为「—」 -->
+                <el-table-column label="所有者" width="150">
+                  <template #default="{ row }">
+                    <div v-if="ownerName(row.uploader_id)" class="owner-cell">
+                      <span class="owner-avatar" :class="`is-h${hueOf(row.uploader_id)}`">{{
+                        avatarChar(row.uploader_id)
+                      }}</span>
+                      <span class="owner-name">{{ ownerName(row.uploader_id) }}</span>
+                    </div>
+                    <span v-else class="owner-unknown">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="分块" width="76" align="right">
                   <template #default="{ row }">
                     <span class="doc-num">{{ row.chunk_count || '—' }}</span>
                   </template>
@@ -217,25 +248,12 @@
                     <span class="doc-num">{{ formatFileSize(row.file_size) }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="时间" width="130">
+                <el-table-column label="时间" width="116">
                   <template #default="{ row }">
-                    <span
-                      class="doc-time"
-                      :title="
-                        row.status === DOC_STATUS.COMPLETED && row.completed_at
-                          ? `完成于 ${formatDate(row.completed_at)}`
-                          : `上传于 ${formatDate(row.created_at)}`
-                      "
-                    >
-                      <!-- 已完成展示完成时间，其余态展示上传时间（与旧副行同口径） -->
-                      <span class="doc-time-kind">{{
-                        row.status === DOC_STATUS.COMPLETED && row.completed_at ? '完成' : '上传'
-                      }}</span>
-                      <span class="doc-time-val">{{
-                        row.status === DOC_STATUS.COMPLETED && row.completed_at
-                          ? formatShortDate(row.completed_at)
-                          : formatShortDate(row.created_at)
-                      }}</span>
+                    <!-- 相对时间为主（Drive/Lark 语言），完成/上传口径与全称进 tooltip -->
+                    <span class="doc-time" :title="timeTitle(row)">
+                      <span class="doc-time-kind">{{ timeKind(row) }}</span>
+                      <span class="doc-time-val">{{ formatRelativeTime(timeIso(row)) }}</span>
                     </span>
                   </template>
                 </el-table-column>
@@ -383,8 +401,9 @@
  * 目录卡头（KB 名 + 向量模型/可上传类型规格行 + 上传 CTA）与单张台账卡——卡内
  * 依次为状态构成条（比例条 + 图例即筛选，口径对齐文档状态 0-4）、查询工具栏
  * （本页全选/搜索/时间范围/格式）、情境选择条（选中时出现，批量处理唯一入口）、
- * 真列密表（名称/状态/分块/大小/时间；状态列语义淡彩 pill 分色，失败行首红线、
- * 已取消行内容淡化）与卡脚分页。
+ * 真列密表（名称/状态/所有者/分块/大小/时间；状态列语义淡彩 pill 分色，失败行首
+ * 红线、已取消行内容淡化；所有者为首字母彩头像，时间为相对时间）与卡脚分页。
+ * 工具栏为 Drive/飞书范式：筛选 chips（浮层承载控件）+ 右置搜索。
  * 承载文档上传（多选 + 文件夹递归）、单文档处理/取消/重试/删除，跳详情时携带
  * 页码供返回恢复。存在待处理/处理中文档时每 5s 静默轮询刷新，全部到终态自动停止。
  */
@@ -394,6 +413,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { TableInstance } from 'element-plus'
 import {
+  ArrowDown,
   Close,
   Delete,
   FolderOpened,
@@ -409,6 +429,7 @@ import type { UploadFile } from 'element-plus'
 
 import { documentApi, knowledgeBaseApi } from '@/api/knowledge'
 import { spaceApi } from '@/api/space'
+import { memberApi } from '@/api/member'
 import type { BatchUploadResponse, Document as DocType, KBStats } from '@/api/types'
 import {
   fileTypeStyles,
@@ -423,7 +444,7 @@ import Pagination from '@/components/common/Pagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
 import { useSpaceAccess } from '@/composables/useSpaceAccess'
-import { formatDate, formatFileSize, formatShortDate } from '@/utils/format'
+import { formatDate, formatFileSize, formatRelativeTime, formatShortDate } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -577,6 +598,66 @@ function toggleStatusFilter(key: number) {
   currentPage.value = 1
   fetchDocuments()
 }
+
+// ==================== 所有者列（Drive people 列） ====================
+// 空间成员表反查上传者用户名；>200 人大空间与已退空间的上传者查不到，降级「—」
+const memberMap = ref<Record<number, string>>({})
+
+async function fetchMembers() {
+  try {
+    const res = await memberApi.getMembersQuiet(spaceId.value, { skip: 0, limit: 200 })
+    const map: Record<number, string> = {}
+    for (const m of res.items ?? []) map[m.user_id] = m.username
+    memberMap.value = map
+  } catch {
+    // 公开空间非成员拉成员表被拒是预期态：保持空映射，所有者列显「—」
+  }
+}
+
+function ownerName(uploaderId: number | undefined): string {
+  if (uploaderId == null) return ''
+  return memberMap.value[uploaderId] ?? ''
+}
+
+/** 头像字符：用户名首字符大写；无用户名返回空（外层不渲染头像） */
+function avatarChar(uploaderId: number | undefined): string {
+  const name = ownerName(uploaderId)
+  return name ? name.charAt(0).toUpperCase() : ''
+}
+
+/** 头像底色：按用户 id 确定性取 8 族彩底之一（同人同色，稳定不闪变） */
+function hueOf(uploaderId: number | undefined): number {
+  return (uploaderId ?? 0) % 8
+}
+
+// ==================== 时间列（相对时间） ====================
+/** 时间口径：已完成显完成时刻，其余显上传时刻（与状态 pill 同源） */
+function timeIso(row: DocType): string {
+  return row.status === DOC_STATUS.COMPLETED && row.completed_at
+    ? row.completed_at
+    : row.created_at
+}
+
+function timeKind(row: DocType): string {
+  return row.status === DOC_STATUS.COMPLETED && row.completed_at ? '完成' : '上传'
+}
+
+function timeTitle(row: DocType): string {
+  return `${timeKind(row)}于 ${formatDate(timeIso(row))}`
+}
+
+// ==================== 筛选 chips 摘要 ====================
+const uploadedRangeLabel = computed(() =>
+  uploadedRange.value
+    ? `${formatShortDate(uploadedRange.value[0])} ~ ${formatShortDate(uploadedRange.value[1])}`
+    : '上传时间',
+)
+
+const completedRangeLabel = computed(() =>
+  completedRange.value
+    ? `${formatShortDate(completedRange.value[0])} ~ ${formatShortDate(completedRange.value[1])}`
+    : '完成时间',
+)
 
 const uploadAccept = computed(() => getUploadAccept(spaceTypes.value))
 // 文件夹选择不接受 accept 属性，需按扩展名白名单手动过滤
@@ -1091,6 +1172,8 @@ onMounted(async () => {
   }
   await fetchDocuments()
   const kbConfig = await fetchStats()
+  // 所有者列数据源非阻塞拉取（失败静默降级，不卡列表首屏）
+  void fetchMembers()
   try {
     if (
       kbConfig?.config?.space_type &&
@@ -1324,13 +1407,12 @@ onMounted(async () => {
   background: var(--color-border);
 }
 
-/* -- 卡头工具栏：选择操作（左）+ 查询筛选（右） -- */
+/* -- 卡头工具栏：全选 + 筛选 chips（左）与搜索（右） -- */
 .ledger__toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
   flex-wrap: wrap;
+  gap: 10px 16px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--color-border-light);
 }
@@ -1344,44 +1426,67 @@ onMounted(async () => {
   color: var(--color-text-secondary);
 }
 
-.toolbar-filters {
+.toolbar-chips {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-}
-
-/* 「标签+控件」不可分单元：wrap 时整组换行，标签不会被留在上一行行尾。
-   组内禁止收缩（flex-shrink:0）+ 标签禁内折——否则窄视口下组被原地压扁，
-   「上传时间」折成两行竖排而非整组换行 */
-.filter-group {
-  display: flex;
-  align-items: center;
   gap: 8px;
-  flex-shrink: 0;
 }
 
-.filter-label {
-  color: var(--color-text-muted);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
+/* Drive 式筛选 chip：常驻只显摘要，浮层承载控件；激活显墨水蓝 */
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-bg-card);
+  font-family: inherit;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.filter-chip:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+}
+
+.filter-chip:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 1px;
+}
+
+.filter-chip.is-active {
+  background: var(--color-primary-subtle);
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+  font-weight: var(--weight-medium);
+}
+
+.filter-chip__caret {
+  font-size: 12px;
+  color: var(--color-text-faint);
+}
+
+.filter-chip:hover .filter-chip__caret {
+  color: var(--color-text-secondary);
+}
+
+.filter-chip.is-active .filter-chip__caret {
+  color: var(--color-primary);
 }
 
 .search-input {
   width: 210px;
+  margin-left: auto;
 }
 
-/* el-date-picker 的 class 落在 tooltip trigger 内层，带不上本组件 scope 属性，
-   必须 :deep() 穿透才能命中；同时显式关掉 EP 给 .el-range-editor 的
-   flex-grow:1（不关会把整行撑满） */
-.toolbar-filters :deep(.range-picker) {
-  width: 250px;
-  flex-grow: 0;
-}
-
-.file-type-filter {
-  width: 120px;
+.filter-reset {
+  margin-left: 2px;
 }
 
 /* -- 情境选择条：勾选后滑入，批量处理唯一入口 -- */
@@ -1476,18 +1581,19 @@ onMounted(async () => {
   min-width: 0;
 }
 
-/* 全彩类型章（Notion 式圆角块）：列表的主视觉锚点，
-   颜色由 --color-doctype-* 按 family 语义分发（PDF 红/Word 蓝/Excel 绿…） */
+/* 全彩类型章（飞书/百度网盘范式）：实色圆角方块 + 白字 glyph，
+   颜色取 --color-doctype-* 的前景实色（对比度均过 4:1 粗体阈值） */
 .doc-type-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-md);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: var(--weight-bold);
-  letter-spacing: 0.05em;
+  letter-spacing: 0.02em;
+  color: #fff;
   user-select: none;
   flex-shrink: 0;
 }
@@ -1505,6 +1611,50 @@ onMounted(async () => {
   color: var(--color-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* 所有者列（Drive people 列）：首字母彩头像 + 用户名 */
+.owner-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.owner-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-full);
+  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+/* 8 族头像底色与类型章同源（同人同色稳定不变） */
+.owner-avatar.is-h0 { background: var(--color-doctype-pdf); }
+.owner-avatar.is-h1 { background: var(--color-doctype-word); }
+.owner-avatar.is-h2 { background: var(--color-doctype-excel); }
+.owner-avatar.is-h3 { background: var(--color-doctype-ppt); }
+.owner-avatar.is-h4 { background: var(--color-doctype-image); }
+.owner-avatar.is-h5 { background: var(--color-doctype-video); }
+.owner-avatar.is-h6 { background: var(--color-doctype-audio); }
+.owner-avatar.is-h7 { background: var(--color-doctype-text); }
+
+.owner-name {
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.owner-unknown {
+  color: var(--color-text-faint);
 }
 
 /* 数字列：tabular 右对齐（台账语言），空值用 — 不用 0（未处理无分块可数） */
@@ -1764,8 +1914,8 @@ onMounted(async () => {
     padding: var(--space-4) var(--space-3);
   }
 
-  .toolbar-filters :deep(.range-picker) {
-    width: 220px;
+  .search-input {
+    margin-left: 0;
   }
 }
 
@@ -1776,16 +1926,7 @@ onMounted(async () => {
   }
 
   .doc-table {
-    min-width: 840px;
-  }
-
-  .ledger__toolbar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .toolbar-filters {
-    gap: var(--space-2);
+    min-width: 960px;
   }
 
   .search-input {
@@ -1793,24 +1934,11 @@ onMounted(async () => {
     min-width: 140px;
     flex: 1;
   }
-
-  .toolbar-filters :deep(.range-picker) {
-    width: 100%;
-    min-width: 200px;
-  }
-
-  .selection-actions {
-    margin-left: 0;
-  }
 }
 
 @media (max-width: 768px) {
   .kb-content {
     padding: var(--space-3);
-  }
-
-  .file-type-filter {
-    width: 100%;
   }
 
   .search-input {
