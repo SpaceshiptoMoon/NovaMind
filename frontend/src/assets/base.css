@@ -178,6 +178,13 @@
   --color-doctype-solid-audio: #1f7477;
   --color-doctype-solid-text: #4e5a68;
 
+  /* 页面级彩色主 CTA（文档列表上传钮等）：亮色=墨水蓝实心白字（5.2:1），
+     暗色按系统「骨白+墨字」翻转（13.4:1）——不能直接用 --color-primary，
+     暗色下它是浅蓝文字色，白字对比 1.9:1 不达标 */
+  --color-accent-cta: var(--color-primary);
+  --color-accent-cta-hover: var(--color-primary-hover);
+  --color-accent-cta-text: #ffffff;
+
   /* Layout */
   --header-height: 56px;
   --sidebar-width: 220px;
@@ -354,6 +361,11 @@ html[data-theme='dark'] {
   --color-btn-primary: #dcdcdf;
   --color-btn-primary-hover: #e8e8ea;
   --color-btn-primary-text: #141416;
+
+  /* 页面级彩色主 CTA：暗色翻骨白+墨字（浅墨水蓝实心白字不达对比） */
+  --color-accent-cta: #dcdcdf;
+  --color-accent-cta-hover: #e8e8ea;
+  --color-accent-cta-text: #141416;
   /* 聊天小控件暗色档：芯片激活用浅灰深字、发送钮浅灰（降对撞同 light 语义） */
   --color-chip-active: #c8c8cc;
   --color-chip-active-text: #141416;

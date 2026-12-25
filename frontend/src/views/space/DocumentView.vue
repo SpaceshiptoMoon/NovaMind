@@ -7,16 +7,21 @@
         <el-empty v-if="kbInvalid" description="知识库不存在或链接无效，请从知识库列表重新进入" />
 
         <template v-else>
-          <!-- 目录卡头（纸面）：KB 名 + 规格行 + 主 CTA。
+          <!-- 目录卡头（纸面淡彩带）：KB 彩色徽章 + 标题/规格行 + 墨水蓝主 CTA。
               不设 eyebrow——二级条左端已锚定「库名 + 当前页」上下文，页内再标一级
-              属于模板 chrome；规格行承接旧继承摘要 + 分块规模，吃掉头部右侧留白 -->
+              属于模板 chrome；规格行承接旧继承摘要 + 分块规模 -->
           <section class="page-head">
             <div class="page-head__main">
-              <h1 class="page-head__title">{{ kbName || '文档管理' }}</h1>
-              <p class="page-head__spec" :title="catalogLine">
-                <span class="inherit-dot" :class="{ 'is-off': !embeddingInfo.textModel }"></span>
-                <span class="page-head__spec-text">{{ catalogLine }}</span>
-              </p>
+              <div class="page-head__id-row">
+                <span class="kb-badge" :class="`is-h${kbHue}`" aria-hidden="true">{{ kbInitial }}</span>
+                <div class="page-head__text">
+                  <h1 class="page-head__title">{{ kbName || '文档管理' }}</h1>
+                  <p class="page-head__spec" :title="catalogLine">
+                    <span class="inherit-dot" :class="{ 'is-off': !embeddingInfo.textModel }"></span>
+                    <span class="page-head__spec-text">{{ catalogLine }}</span>
+                  </p>
+                </div>
+              </div>
             </div>
             <el-button v-if="canEdit" type="primary" class="page-head__cta" @click="showUploadDialog">
               <el-icon><Upload /></el-icon>
@@ -591,6 +596,10 @@ const statusSegments = computed(() => {
 })
 
 const totalDocs = computed(() => Number(kbStats.value.document_count))
+
+/** KB 徽章：库名首字符 + 按 kbId 确定性取 8 族彩底（跨库色彩可区分，同人同色不闪变） */
+const kbInitial = computed(() => (kbName.value || '档').trim().charAt(0).toUpperCase())
+const kbHue = computed(() => kbId.value % 8)
 
 /** 图例即筛选：点击当前筛选中的段回到全部，否则按段筛选并回第 1 页 */
 function toggleStatusFilter(key: number) {
@@ -1242,7 +1251,7 @@ onMounted(async () => {
   overflow-y: auto;
 }
 
-/* ===== 目录卡头（纸面）：标题 + 规格行左组，主 CTA 右组 ===== */
+/* ===== 目录卡头（纸面淡彩带）：标题区铺一层墨水蓝渐变洗，给页面一个彩色场 ===== */
 .page-head {
   display: flex;
   justify-content: space-between;
@@ -1250,7 +1259,46 @@ onMounted(async () => {
   gap: var(--space-4);
   flex-wrap: wrap;
   margin: 0 0 var(--space-4);
+  padding: 14px 18px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(115deg, var(--color-primary-muted), transparent 64%);
 }
+
+.page-head__id-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.page-head__text {
+  min-width: 0;
+}
+
+/* KB 徽章（飞书知识库范式）：库名首字符 + 家族实色底，页面顶部的彩色锚点 */
+.kb-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-lg);
+  font-size: 20px;
+  font-weight: var(--weight-semibold);
+  color: #fff;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+/* 8 族彩底与类型章实色同源（按 kbId 确定性取色，跨库可区分） */
+.kb-badge.is-h0 { background: var(--color-doctype-solid-pdf); }
+.kb-badge.is-h1 { background: var(--color-doctype-solid-word); }
+.kb-badge.is-h2 { background: var(--color-doctype-solid-excel); }
+.kb-badge.is-h3 { background: var(--color-doctype-solid-ppt); }
+.kb-badge.is-h4 { background: var(--color-doctype-solid-image); }
+.kb-badge.is-h5 { background: var(--color-doctype-solid-video); }
+.kb-badge.is-h6 { background: var(--color-doctype-solid-audio); }
+.kb-badge.is-h7 { background: var(--color-doctype-solid-text); }
 
 .page-head__title {
   margin: 0;
@@ -1294,6 +1342,18 @@ onMounted(async () => {
 
 .inherit-dot.is-off {
   background: var(--color-text-faint);
+}
+
+/* 主 CTA：页面级彩色主钮（EP 主题变量就地覆盖，token 亮暗各自正确——
+   亮色墨水蓝白字，暗色骨白墨字；全局其它页主按钮不受影响） */
+.page-head__cta {
+  --el-button-bg-color: var(--color-accent-cta);
+  --el-button-hover-bg-color: var(--color-accent-cta-hover);
+  --el-button-active-bg-color: var(--color-accent-cta-hover);
+  --el-button-border-color: transparent;
+  --el-button-hover-border-color: transparent;
+  --el-button-text-color: var(--color-accent-cta-text);
+  --el-button-hover-text-color: var(--color-accent-cta-text);
 }
 
 /* ===== 台账卡：构成条 + 工具栏 + 选择条 + 表 + 分页脚收敛进单张白卡 ===== */
