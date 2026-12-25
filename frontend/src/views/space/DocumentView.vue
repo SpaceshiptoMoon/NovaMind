@@ -7,13 +7,13 @@
         <el-empty v-if="kbInvalid" description="知识库不存在或链接无效，请从知识库列表重新进入" />
 
         <template v-else>
-          <!-- 目录卡头（纸面淡彩带）：KB 彩色徽章 + 标题/规格行 + 墨水蓝主 CTA。
+          <!-- 目录卡头（顶部白与黑）：墨黑印章徽章 + 标题/规格行 + 墨黑主 CTA。
               不设 eyebrow——二级条左端已锚定「库名 + 当前页」上下文，页内再标一级
               属于模板 chrome；规格行承接旧继承摘要 + 分块规模 -->
           <section class="page-head">
             <div class="page-head__main">
               <div class="page-head__id-row">
-                <span class="kb-badge" :class="`is-h${kbHue}`" aria-hidden="true">{{ kbInitial }}</span>
+                <span class="kb-badge" aria-hidden="true">{{ kbInitial }}</span>
                 <div class="page-head__text">
                   <h1 class="page-head__title">{{ kbName || '文档管理' }}</h1>
                   <p class="page-head__spec" :title="catalogLine">
@@ -600,9 +600,8 @@ const statusSegments = computed(() => {
 
 const totalDocs = computed(() => Number(kbStats.value.document_count))
 
-/** KB 徽章：库名首字符 + 按 kbId 确定性取 8 族彩底（跨库色彩可区分，同人同色不闪变） */
+/** KB 徽章：库名首字符（用户定调顶部黑白，不做彩色轮换） */
 const kbInitial = computed(() => (kbName.value || '档').trim().charAt(0).toUpperCase())
-const kbHue = computed(() => kbId.value % 8)
 
 /** 图例即筛选：点击当前筛选中的段回到全部，否则按段筛选并回第 1 页 */
 function toggleStatusFilter(key: number) {
@@ -1254,7 +1253,7 @@ onMounted(async () => {
   overflow-y: auto;
 }
 
-/* ===== 目录卡头（纸面淡彩带）：标题区铺一层墨水蓝渐变洗，给页面一个彩色场 ===== */
+/* ===== 目录卡头：用户定调「顶部白与黑」——纸面直排，无底色无渐变 ===== */
 .page-head {
   display: flex;
   justify-content: space-between;
@@ -1262,9 +1261,6 @@ onMounted(async () => {
   gap: var(--space-4);
   flex-wrap: wrap;
   margin: 0 0 var(--space-4);
-  padding: 14px 18px;
-  border-radius: var(--radius-lg);
-  background: linear-gradient(115deg, var(--color-primary-muted), transparent 48%);
 }
 
 .page-head__id-row {
@@ -1278,8 +1274,8 @@ onMounted(async () => {
   min-width: 0;
 }
 
-/* KB 徽章（飞书知识库范式）：库名首字符 + 家族淡彩底，页面顶部的彩色锚点。
- * 用户定调「淡」：底用淡彩、字用同族深色（与类型章同一语言），不用实色白字 */
+/* KB 徽章：墨黑印章式（库名首字符白字）——顶部黑白定调的锚点。
+ * 底/字用 btn-primary token，随主题互为图底（暗色翻骨白+墨字） */
 .kb-badge {
   display: inline-flex;
   align-items: center;
@@ -1289,19 +1285,11 @@ onMounted(async () => {
   border-radius: var(--radius-lg);
   font-size: 20px;
   font-weight: var(--weight-semibold);
+  background: var(--color-btn-primary);
+  color: var(--color-btn-primary-text);
   user-select: none;
   flex-shrink: 0;
 }
-
-/* 8 族淡彩底+彩字（按 kbId 确定性取色，跨库可区分；随主题语义色翻转） */
-.kb-badge.is-h0 { background: var(--color-doctype-pdf-bg); color: var(--color-doctype-pdf); }
-.kb-badge.is-h1 { background: var(--color-doctype-word-bg); color: var(--color-doctype-word); }
-.kb-badge.is-h2 { background: var(--color-doctype-excel-bg); color: var(--color-doctype-excel); }
-.kb-badge.is-h3 { background: var(--color-doctype-ppt-bg); color: var(--color-doctype-ppt); }
-.kb-badge.is-h4 { background: var(--color-doctype-image-bg); color: var(--color-doctype-image); }
-.kb-badge.is-h5 { background: var(--color-doctype-video-bg); color: var(--color-doctype-video); }
-.kb-badge.is-h6 { background: var(--color-doctype-audio-bg); color: var(--color-doctype-audio); }
-.kb-badge.is-h7 { background: var(--color-doctype-text-bg); color: var(--color-doctype-text); }
 
 .page-head__title {
   margin: 0;
@@ -1347,18 +1335,8 @@ onMounted(async () => {
   background: var(--color-text-faint);
 }
 
-/* 主 CTA：轻量软按钮（用户定调「淡」）——淡蓝底 + 蓝字 + 蓝描边，
-   与筛选 chip/选中态同一语言；token 随主题翻转（暗色=深蓝灰底浅蓝字），
-   文字对比 4.9:1（亮）/ 约 5:1（暗） */
-.page-head__cta {
-  --el-button-bg-color: var(--color-primary-subtle);
-  --el-button-hover-bg-color: var(--color-primary-muted);
-  --el-button-active-bg-color: var(--color-primary-muted);
-  --el-button-border-color: transparent;
-  --el-button-hover-border-color: transparent;
-  --el-button-text-color: var(--color-primary-soft);
-  --el-button-hover-text-color: var(--color-primary);
-}
+/* 主 CTA：顶部黑白定调——回归全局 EP primary（亮色墨黑实心白字、暗色骨白墨字），
+   不做本页局部配色覆盖 */
 
 /* ===== 台账卡：构成条 + 工具栏 + 选择条 + 表 + 分页脚收敛进单张白卡 ===== */
 .ledger {

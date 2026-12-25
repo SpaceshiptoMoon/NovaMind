@@ -11,8 +11,6 @@
   --color-primary-hover: #17527d;
   --color-primary-subtle: #e8f1f8;
   --color-primary-muted: rgba(32, 97, 143, 0.1);
-  /* primary 提亮 25% 白的软档：淡底按钮的文字/轻强调（淡彩定调专用） */
-  --color-primary-soft: #5d89b3;
 
   /* 实心主按钮：中性深墨 #2e2e2e（黑度 82%——不死黑不浅灰，白字 12.7:1）；hover 微提亮 */
   --color-btn-primary: #2e2e2e;
@@ -341,8 +339,6 @@ html[data-theme='dark'] {
   --color-primary-hover: #a5c6e4;
   --color-primary-subtle: #243140;
   --color-primary-muted: rgba(134, 175, 212, 0.12);
-  /* 暗色下 primary 本身已是浅色，soft 档直接沿用 */
-  --color-primary-soft: var(--color-primary);
 
   /* 实心主按钮：浅灰填充 + 墨字（与全系统深黑对齐档互为图底，墨字 13.4:1） */
   --color-btn-primary: #dcdcdf;
