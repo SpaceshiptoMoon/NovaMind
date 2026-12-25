@@ -119,7 +119,7 @@ const items = computed<SubNavItem[]>(() => {
     const spaceName = spaceStore.currentSpace?.name
     return [
       ...(spaceName
-        ? [{ label: spaceName, to: `/home/spaces/${sid}`, ctx: true }, { divider: true }]
+        ? [{ label: spaceName, to: `/home/spaces/${sid}/knowledge-bases`, ctx: true }, { divider: true }]
         : []),
       {
         label: '收件箱',

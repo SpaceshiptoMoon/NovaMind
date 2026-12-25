@@ -178,6 +178,12 @@ const router = createRouter({
           meta: { title: '知识空间' },
           children: [
             {
+              // 空间落地页即 KB 列表：裸路径 /home/spaces/:id 重定向（空间落地页
+              // 无独立路由，裸链曾落通配 404——2026-12-24 运营域二级条空间锚点踩中）
+              path: ':id',
+              redirect: (to) => `/home/spaces/${String(to.params.id)}/knowledge-bases`,
+            },
+            {
               path: ':id/knowledge-bases',
               name: 'KnowledgeBases',
               component: () => import('@/views/space/KnowledgeBaseView.vue'),
