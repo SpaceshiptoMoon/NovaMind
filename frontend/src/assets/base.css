@@ -17,6 +17,12 @@
   --color-btn-primary-hover: #444444;
   /* 主按钮上的文字/图标（暗色按钮反白为浅灰底时随翻转，避免组件写死白字撞白底） */
   --color-btn-primary-text: #ffffff;
+  /* 软墨档：用户定调「墨黑太深」（2026-12-26 文档列表页头）——比 btn-primary
+     浅一档的中性炭灰 #555（白字 7.4:1），页头印章徽章/主 CTA 专用；
+     暗色沿用系统骨白+墨字翻转 */
+  --color-btn-ink-soft: #555555;
+  --color-btn-ink-soft-hover: #6a6a6a;
+  --color-btn-ink-soft-text: #ffffff;
   /* 聊天输入卡内高频小控件（模式芯片/发送钮）：比主 CTA 降一档的中性深灰，
      避免纯黑在纸面上形成过强对撞（AI 聊天产品惯例：模式开关不做实心墨黑） */
   --color-chip-active: #3f3f46;
@@ -344,6 +350,10 @@ html[data-theme='dark'] {
   --color-btn-primary: #dcdcdf;
   --color-btn-primary-hover: #e8e8ea;
   --color-btn-primary-text: #141416;
+  /* 软墨档暗色：同 btn-primary 的骨白+墨字翻转 */
+  --color-btn-ink-soft: #dcdcdf;
+  --color-btn-ink-soft-hover: #e8e8ea;
+  --color-btn-ink-soft-text: #141416;
 
   /* 聊天小控件暗色档：芯片激活用浅灰深字、发送钮浅灰（降对撞同 light 语义） */
   --color-chip-active: #c8c8cc;

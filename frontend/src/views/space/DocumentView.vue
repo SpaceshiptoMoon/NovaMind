@@ -1274,8 +1274,8 @@ onMounted(async () => {
   min-width: 0;
 }
 
-/* KB 徽章：墨黑印章式（库名首字符白字）——顶部黑白定调的锚点。
- * 底/字用 btn-primary token，随主题互为图底（暗色翻骨白+墨字） */
+/* KB 徽章：印章式（库名首字符）——底用软墨档（用户定调墨黑太深，#555 中炭），
+ * 随主题翻转（暗色骨白+墨字） */
 .kb-badge {
   display: inline-flex;
   align-items: center;
@@ -1285,8 +1285,8 @@ onMounted(async () => {
   border-radius: var(--radius-lg);
   font-size: 20px;
   font-weight: var(--weight-semibold);
-  background: var(--color-btn-primary);
-  color: var(--color-btn-primary-text);
+  background: var(--color-btn-ink-soft);
+  color: var(--color-btn-ink-soft-text);
   user-select: none;
   flex-shrink: 0;
 }
@@ -1335,8 +1335,17 @@ onMounted(async () => {
   background: var(--color-text-faint);
 }
 
-/* 主 CTA：顶部黑白定调——回归全局 EP primary（亮色墨黑实心白字、暗色骨白墨字），
-   不做本页局部配色覆盖 */
+/* 主 CTA：顶部黑白定调（用户定调墨黑太深）——EP primary 就地映射到软墨档
+   （亮色 #555 中炭白字、暗色骨白墨字），不影响全局其它页主按钮 */
+.page-head__cta {
+  --el-button-bg-color: var(--color-btn-ink-soft);
+  --el-button-hover-bg-color: var(--color-btn-ink-soft-hover);
+  --el-button-active-bg-color: var(--color-btn-ink-soft-hover);
+  --el-button-border-color: transparent;
+  --el-button-hover-border-color: transparent;
+  --el-button-text-color: var(--color-btn-ink-soft-text);
+  --el-button-hover-text-color: var(--color-btn-ink-soft-text);
+}
 
 /* ===== 台账卡：构成条 + 工具栏 + 选择条 + 表 + 分页脚收敛进单张白卡 ===== */
 .ledger {
