@@ -178,6 +178,7 @@
                 ref="docTableRef"
                 :data="documents"
                 class="doc-table"
+                :row-class-name="rowClassName"
                 @selection-change="onSelectionChange"
                 @row-click="onRowClick"
               >
@@ -382,7 +383,8 @@
  * 目录卡头（KB 名 + 向量模型/可上传类型规格行 + 上传 CTA）与单张台账卡——卡内
  * 依次为状态构成条（比例条 + 图例即筛选，口径对齐文档状态 0-4）、查询工具栏
  * （本页全选/搜索/时间范围/格式）、情境选择条（选中时出现，批量处理唯一入口）、
- * 真列密表（名称/状态/分块/大小/时间）与卡脚分页。
+ * 真列密表（名称/状态/分块/大小/时间；状态列语义淡彩 pill 分色，失败行首红线、
+ * 已取消行内容淡化）与卡脚分页。
  * 承载文档上传（多选 + 文件夹递归）、单文档处理/取消/重试/删除，跳详情时携带
  * 页码供返回恢复。存在待处理/处理中文档时每 5s 静默轮询刷新，全部到终态自动停止。
  */
@@ -986,6 +988,16 @@ function getStatusConfig(status: number | undefined) {
   return taskStatusMap[status ?? 0] ?? { text: '未知', type: 'info' as const }
 }
 
+/** 行级状态分色：失败行加行首红线（表格内唯一行级强标记，先撞进视线），
+ * 已取消行内容降透明（archive 弱存在语义）；其余三态只靠状态列 pill 表达，
+ * 行级不再加噪——多数态（已完成）应保持安静。 */
+function rowClassName({ row }: { row: DocType }): string {
+  const s = row.status ?? 0
+  if (s === DOC_STATUS.FAILED) return 'is-row-failed'
+  if (s === DOC_STATUS.CANCELLED) return 'is-row-cancelled'
+  return ''
+}
+
 // 文档状态枚举（与后端 TaskStatus / 前端 taskStatusMap 对齐：
 // 0 待处理 / 1 处理中 / 2 已完成 / 3 失败 / 4 已取消）
 const DOC_STATUS = {
@@ -1506,15 +1518,43 @@ onMounted(async () => {
   color: var(--color-text-secondary);
 }
 
-/* 状态：轻量「色点+文字」语言（替代 tag 框）——完成绿点/处理中琥珀脉冲/失败红点 */
+/* 状态：语义淡彩 pill（token 直取 Notion 四组淡彩），五态拉开梯度——
+   失败红底/处理中琥珀底/完成绿底、待处理灰底、已取消无底淡字（另配合行级淡化）。
+   替代旧「裸色点+灰字」：色点太轻，同屏扫读分不出失败与完成 */
 .doc-status {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
   font-size: var(--text-xs);
-  color: var(--color-text-secondary);
+  line-height: 18px;
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.doc-status.is-s0 {
+  background: var(--color-info-subtle);
+  color: var(--color-text-secondary);
+}
+
+.doc-status.is-s1 {
+  background: var(--color-warning-subtle);
+  color: var(--color-warning);
+}
+
+.doc-status.is-s2 {
+  background: var(--color-success-subtle);
+  color: var(--color-success);
+}
+
+.doc-status.is-s3 {
+  background: var(--color-danger-subtle);
+  color: var(--color-danger);
+}
+
+.doc-status.is-s4 {
+  color: var(--color-text-faint);
 }
 
 .doc-status-dot {
@@ -1525,6 +1565,7 @@ onMounted(async () => {
   flex-shrink: 0;
 }
 
+/* 处理中：琥珀点脉冲（活跃态的唯一动效） */
 .doc-status.is-s1 .doc-status-dot {
   background: var(--color-warning);
   animation: doc-status-halo 2s ease-in-out infinite;
@@ -1546,6 +1587,28 @@ onMounted(async () => {
 
 .doc-status.is-s3 .doc-status-dot {
   background: var(--color-danger);
+}
+
+/* 失败行：行首 3px 危险色标（贯穿行高的左缘墨条） */
+.doc-table :deep(.el-table__row.is-row-failed) .el-table__cell:first-child {
+  position: relative;
+}
+
+.doc-table :deep(.el-table__row.is-row-failed) .el-table__cell:first-child::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--color-danger);
+}
+
+/* 已取消行：内容降透明（archive 语义）；勾选框/操作钮保持原样可用 */
+.doc-table :deep(.el-table__row.is-row-cancelled) .doc-name,
+.doc-table :deep(.el-table__row.is-row-cancelled) .doc-num,
+.doc-table :deep(.el-table__row.is-row-cancelled) .doc-time {
+  opacity: 0.55;
 }
 
 /* 行尾 kebab：常驻低强调（35% 不透明度），hover 行提亮 */
