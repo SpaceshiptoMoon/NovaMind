@@ -248,7 +248,7 @@
                     <span class="doc-num">{{ row.chunk_count || '—' }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column label="大小" width="90" align="right">
+                <el-table-column label="大小" width="104" align="right">
                   <template #default="{ row }">
                     <span class="doc-num">{{ formatFileSize(row.file_size) }}</span>
                   </template>
@@ -1722,6 +1722,7 @@ onMounted(async () => {
   font-variant-numeric: tabular-nums;
   font-size: 13px;
   color: var(--color-text-secondary);
+  white-space: nowrap;
 }
 
 .doc-time {
