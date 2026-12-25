@@ -286,6 +286,26 @@
                       </el-table-column>
                     </el-table>
                   </div>
+
+                  <!-- 批次取消操作行：summary 整体是 <button>（按钮不可嵌套），故放卡片底部；
+                       左侧按真实 summary 数字生成后果提示，右侧按钮带 loading 防重复提交 -->
+                  <div v-if="isBatchActive(task)" class="task-item__actions">
+                    <span class="task-item__actions-hint">
+                      {{ getCancelHint(task) }}
+                    </span>
+                    <el-button
+                      class="task-cancel"
+                      type="danger"
+                      plain
+                      size="small"
+                      :icon="CircleClose"
+                      :loading="cancellingTaskId === task.id"
+                      :disabled="cancellingTaskId !== null"
+                      @click="handleCancelBatch(task)"
+                    >
+                      取消批次
+                    </el-button>
+                  </div>
                 </article>
               </div>
 
@@ -313,13 +333,14 @@
  * 存在 pending/processing 任务时每 5s 静默轮询刷新（保留用户展开状态），全部到终态自动停止。
  */
 
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  CircleClose,
   RefreshRight,
 } from '@element-plus/icons-vue'
 
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { documentApi } from '@/api/knowledge'
 import type { DocumentTask, TaskNodeLog } from '@/api/types'
@@ -488,6 +509,61 @@ function getTaskActionText(action?: number) {
     2: '重试处理',
   }
   return map[action ?? 0] ?? '未知动作'
+}
+
+/** 批次是否可取消：0 待处理 / 1 处理中（BatchStatus），终态不显示取消钮 */
+function isBatchActive(task: DocumentTask): boolean {
+  return task.status === 0 || task.status === 1
+}
+
+/** 取消后果提示：按真实 summary 数字生成，无明细时回落到通用文案 */
+function getCancelHint(task: DocumentTask): string {
+  const summary = task.task_summary ?? {}
+  const pending = summary.pending ?? 0
+  const processing = summary.processing ?? 0
+  if (!pending && !processing) return '未开始的文档将移出队列，处理中的将在检查点终止'
+  const parts: string[] = []
+  if (pending) parts.push(`移出队列 ${pending} 项`)
+  if (processing) parts.push(`终止处理中 ${processing} 项`)
+  return `取消后将${parts.join('、')}，已完成/失败项不受影响`
+}
+
+const cancellingTaskId = ref<number | null>(null)
+
+async function handleCancelBatch(task: DocumentTask) {
+  const summary = task.task_summary ?? {}
+  const rows: string[] = []
+  if (summary.pending) rows.push(`待处理 ${summary.pending} 项——直接移出队列，不再执行`)
+  if (summary.processing) rows.push(`处理中 ${summary.processing} 项——在当前步骤检查点终止`)
+  rows.push('已完成 / 失败项保留原状；已取消的文档可单独重试')
+  try {
+    await ElMessageBox.confirm(
+      h('div', { class: 'batch-cancel-confirm' }, [
+        h('p', { class: 'batch-cancel-confirm__lead' }, `确定取消批次 #${task.id} 吗？`),
+        h(
+          'ul',
+          { class: 'batch-cancel-confirm__list' },
+          rows.map((row) => h('li', row)),
+        ),
+      ]),
+      '取消批次',
+      {
+        confirmButtonText: '取消批次',
+        cancelButtonText: '先不取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return // 用户点了先不取消
+  }
+  cancellingTaskId.value = task.id
+  try {
+    const res = await documentApi.cancelTaskBatch(spaceId.value, kbId.value, task.id)
+    ElMessage.success(`已取消：${res.cancelled} 个任务项终止`)
+  } finally {
+    cancellingTaskId.value = null
+  }
+  await fetchTasks()
 }
 
 function getTaskTone(status?: number) {
@@ -895,6 +971,28 @@ onMounted(fetchTasks)
 
 .task-item--expanded {
   box-shadow: var(--shadow-lg);
+}
+
+.task-item__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--color-border-light);
+}
+
+.task-item__actions-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.task-cancel {
+  flex-shrink: 0;
 }
 
 .task-item--success {
@@ -1350,5 +1448,24 @@ onMounted(fetchTasks)
   white-space: normal;
   word-break: break-word;
   line-height: 1.5;
+}
+
+/* 批次取消确认弹窗：ElMessageBox 渲染在 body 层，scoped 不生效，放全局块 */
+.batch-cancel-confirm__lead {
+  margin: 0 0 10px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.batch-cancel-confirm__list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--el-text-color-regular);
+}
+
+.batch-cancel-confirm__list li {
+  margin: 4px 0;
+  font-size: 13px;
+  line-height: 1.6;
 }
 </style>

@@ -82,6 +82,7 @@ from novamind.features.knowledge_space.schemas.document_schema import (
     PlaybackTicketResponse,
 )
 from novamind.features.knowledge_space.schemas.document_task_schema import (
+    DocumentTaskBatchCancelResponse,
     DocumentTaskItemListResponse,
     DocumentTaskItemResponse,
     DocumentTaskListResponse,
@@ -865,6 +866,30 @@ async def get_document_task_items(
         items=task_items,
         total=len(tasks),
     )
+
+
+@router.post(
+    "/{kb_id}/document-tasks/{task_id}/cancel",
+    response_model=DocumentTaskBatchCancelResponse,
+    summary="取消处理批次",
+    description=(
+        "取消整个处理批次：待处理任务项直接置为已取消，处理中的任务项经协作式取消"
+        "检查点终止（Redis 标记 + arq abort），已完成/失败项保留原状"
+    ),
+)
+async def cancel_document_task_batch(
+    space_id: Annotated[int, Path(gt=0, description="空间ID")],
+    kb_id: Annotated[int, Path(gt=0, description="知识库ID")],
+    task_id: Annotated[int, Path(gt=0, description="批次ID")],
+    user_id: int = Depends(get_current_user_id),
+    member: SpaceMember = Depends(validate_space_editor),
+    document_task_service: DocumentTaskService = Depends(get_document_task_service),
+    db: AsyncSession = Depends(get_db),
+):
+    """取消处理批次（可写成员）"""
+    await validate_kb_writable(kb_id, space_id, db)
+    result = await document_task_service.cancel_batch(task_id, kb_id=kb_id, space_id=space_id)
+    return DocumentTaskBatchCancelResponse(**result)
 
 
 @router.get(

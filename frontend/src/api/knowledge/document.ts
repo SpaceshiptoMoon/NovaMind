@@ -9,6 +9,7 @@ import type {
   BatchProcessResponse,
   DocumentTaskListResponse,
   DocumentTaskItemListResponse,
+  DocumentTaskBatchCancelResponse,
   DocumentPagesResponse,
   PlaybackTicketResponse,
   VideoNarrativeResponse,
@@ -174,6 +175,13 @@ export const documentApi = {
   retryDocument(spaceId: number, kbId: number, docId: number) {
     return request.post<ProcessDocumentResponse>(
       `/spaces/${spaceId}/knowledge-bases/${kbId}/documents/${docId}/retry`,
+    )
+  },
+
+  /** 取消整个处理批次：待处理项直接取消，处理中项经协作式检查点终止，已完成/失败项保留原状 */
+  cancelTaskBatch(spaceId: number, kbId: number, taskId: number) {
+    return request.post<DocumentTaskBatchCancelResponse>(
+      `/spaces/${spaceId}/knowledge-bases/${kbId}/document-tasks/${taskId}/cancel`,
     )
   },
 

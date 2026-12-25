@@ -1736,6 +1736,16 @@ export interface TaskCancelResponse {
   message: string
 }
 
+/** 文档处理批次取消响应（POST document-tasks/{task_id}/cancel） */
+export interface DocumentTaskBatchCancelResponse {
+  task_id: number
+  /** 实际取消的活跃任务项数 */
+  cancelled: number
+  /** 刷新后的批次状态（BatchStatus：0 待处理 / 1 处理中 / 2 已完成 / 3 失败 / 4 部分失败 / 5 已取消） */
+  status: number
+  message: string
+}
+
 export interface TaskProgressResponse {
   task_id: number
   status: string

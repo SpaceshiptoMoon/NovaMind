@@ -98,6 +98,14 @@ class DocumentTaskBatchListResponse(DocumentTaskListResponse):
     pass
 
 
+class DocumentTaskBatchCancelResponse(BaseModel):
+    """批次取消响应。"""
+    task_id: int = Field(..., description="批次ID")
+    cancelled: int = Field(..., description="实际取消的活跃任务项数")
+    status: int = Field(..., description="刷新后的批次状态（BatchStatus）")
+    message: str = Field(default="取消信号已发送", description="结果说明")
+
+
 class TaskStatusResponse(BaseModel):
     """单文档当前处理状态响应（轮询用）。"""
     document_id: int = Field(..., description="文档ID")

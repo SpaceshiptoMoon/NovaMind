@@ -80,10 +80,7 @@ Authorization: Bearer <access_token>
 |--------|------|------|------|
 | description | string | 否 | 空间描述（最多 2000 字符，默认空字符串） |
 | tags | string[] | 否 | 标签列表（最多 20 个） |
-| embedding | object | 否 | Embedding 配置（空间级别，所有知识库共享） |
-| llm | object | 否 | 空间默认 LLM 配置（`{model}`，用于问题生成、查询改写、摘要等语言任务） |
-| asr | object | 否 | 空间默认 ASR 配置（`{model}`，用于音频转写） |
-| vlm | object | 否 | 空间默认 VLM 配置（`{model}`，用于图片/视频帧描述） |
+| embedding | object | 否 | Embedding 配置（空间级别，所有知识库共享；解析类模型不在空间级——llm/asr/vlm 已随按模态重构移除，改在知识库级 `parsing.*` / `question_generation.llm` / `wiki.llm` 配置） |
 | storage | object | 否 | 存储配置（JSON 序列化后不超过 10KB） |
 | ui | object | 否 | UI 配置（JSON 序列化后不超过 10KB） |
 | defaults | object | 否 | 默认配置（JSON 序列化后不超过 10KB） |
@@ -124,6 +121,7 @@ Authorization: Bearer <access_token>
 | name | string | 空间名称 |
 | owner_id | integer | 创建者 ID |
 | visibility | integer | 可见性：0-私有，1-团队，2-公开 |
+| access | object \| null | 当前用户访问上下文（权限重构透出：can_read / is_member / effective_role，0-VIEWER 1-EDITOR 2-ADMIN；非成员/系统字段缺失时为 null） |
 | config | object | 空间配置 |
 | status | integer | 状态：1-活跃，2-归档，3-删除 |
 | created_at | string | 创建时间（ISO 8601） |
@@ -657,8 +655,10 @@ Authorization: Bearer <access_token>
       "chunk_overlap": 100
     },
     "parsing": {
-      "extract_tables": true,
-      "preserve_structure": true
+      "text": {
+        "pdf": { "strategy": "deepdoc" }
+      },
+      "image": { "strategy": "vlm", "vlm_model": "qwen-vl-max" }
     },
     "question_generation": {
       "enabled": true,
@@ -1279,6 +1279,58 @@ Authorization: Bearer <access_token>
 | DOCUMENT_NOT_FOUND | 404 | 文档不存在 |
 | DOCUMENT_ALREADY_PROCESSING | 409 | 文档正在处理中（应先取消） |
 | INVALID_PARAMETER | 400 | 文档状态不允许重试（只能重试 FAILED 或 COMPLETED 状态的文档） |
+
+---
+
+### 3.13 取消处理批次
+
+**请求**
+- 方法：`POST`
+- URL：`/api/v1/spaces/{space_id}/knowledge-bases/{kb_id}/document-tasks/{task_id}/cancel`
+- 权限要求：编辑者（EDITOR）及以上
+- 状态码：`200 OK`
+
+> 取消整个处理批次：批次内**待处理**任务项直接置为已取消（不再入队执行），**处理中**任务项通过 Redis 取消标记在 pipeline 下一个检查点终止（arq 后端额外 abort 移除排队/中断任务），**已完成/失败**项保留原状不回滚。
+>
+> 批次行状态由子任务状态聚合收敛（全部取消 → 已取消；混合 → 部分失败）。已取消的文档可经 3.12 重试接口重新处理。
+
+**路径参数**
+
+| 参数名 | 类型 | 必填 | 说明 |
+|--------|------|------|------|
+| space_id | integer | 是 | 空间 ID（> 0） |
+| kb_id | integer | 是 | 知识库 ID（> 0） |
+| task_id | integer | 是 | 批次任务 ID（document_tasks 主键，> 0） |
+
+**请求参数**
+
+无（不需要请求体）
+
+**响应参数**
+
+| 参数名 | 类型 | 说明 |
+|--------|------|------|
+| task_id | integer | 批次 ID |
+| cancelled | integer | 实际取消的活跃任务项数 |
+| status | integer | 刷新后的批次状态（0 待处理 / 1 处理中 / 2 已完成 / 3 失败 / 4 部分失败 / 5 已取消） |
+| message | string | 消息（默认 "取消信号已发送"） |
+
+**响应示例**
+```json
+{
+  "task_id": 634,
+  "cancelled": 3,
+  "status": 5,
+  "message": "取消信号已发送"
+}
+```
+
+**错误码**
+
+| 错误码 | HTTP 状态码 | 说明 |
+|--------|------------|------|
+| DOCUMENT_NOT_FOUND | 404 | 批次不存在或不属于该空间/知识库 |
+| INVALID_PARAMETER | 400 | 批次已结束（无待处理/处理中任务项），无需取消 |
 
 ---
 

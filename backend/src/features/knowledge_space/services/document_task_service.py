@@ -224,6 +224,73 @@ class DocumentTaskService:
         self.logger.info("文档取消信号已发送", document_id=document_id, job_id=job_id)
         return True
 
+    async def cancel_batch(self, task_id: int, *, kb_id: int, space_id: int) -> dict[str, Any]:
+        """取消整个处理批次：活跃任务项置 CANCELLED 并发取消信号，终态项不动。
+
+        与单文档取消同机制：Redis 取消标记供 pipeline 检查点终止（排队中消息由认领门控丢弃），
+        arq 后端额外 abort 移除排队/中断运行中任务；批次行经 refresh_summary 按子任务状态
+        收敛（全取消 → BatchStatus.CANCELLED），已完成/失败项保留原状不回滚。
+
+        Args:
+            task_id: 批次 ID（document_tasks 主键）
+            kb_id: 知识库 ID（归属校验，防跨知识库越权）
+            space_id: 空间 ID（归属校验，防跨空间越权）
+
+        Returns:
+            {"task_id", "cancelled": 实际取消的活跃项数, "status": 刷新后的批次状态 int}
+
+        Raises:
+            DocumentNotFoundError: 批次不存在或不属于该空间/知识库
+            InvalidParameterError: 批次内已无活跃任务项（全部处于终态）
+        """
+        batch_repo = DocumentTaskBatchRepository(self.session)
+        batch = await batch_repo.get_by_id(task_id)
+        if not batch or batch.space_id != space_id or batch.kb_id != kb_id:
+            raise DocumentNotFoundError(task_id)
+
+        task_repo = DocumentTaskRepository(self.session)
+        items = await task_repo.list_by_batch(task_id)
+        active_items = [
+            item for item in items if item.status in (TaskStatus.PENDING, TaskStatus.PROCESSING)
+        ]
+        if not active_items:
+            raise InvalidParameterError("批次已结束，无需取消", field="task_id")
+
+        from novamind.features.knowledge_space.services.document_task_tracking import (
+            get_job_id_for_document,
+            mark_document_cancelled,
+        )
+        from novamind.shared.mq import get_arq_pool
+
+        use_arq = self._task_backend() == "arq"
+        cancelled = 0
+        for item in active_items:
+            # Redis 取消标记：排队中消息由认领门控按 CANCELLED 丢弃，运行中 pipeline 在检查点终止
+            await mark_document_cancelled(item.document_id)
+            item.mark_cancelled()
+            cancelled += 1
+            if use_arq:
+                job_id = await get_job_id_for_document(item.document_id)
+                if job_id:
+                    try:
+                        pool = await get_arq_pool()
+                        await pool.abort_job(job_id)
+                    except Exception as e:
+                        self.logger.warning(
+                            "arq abort 失败（取消标记已设置）",
+                            document_id=item.document_id,
+                            job_id=job_id,
+                            error=str(e),
+                        )
+
+        # 批次行按子任务状态收敛（含终态时间戳）；列表页另有实时 overlay 兜底陈旧行。
+        # 会话为 autoflush=False：先显式 flush 让 refresh_summary 的 SQL 读到新状态
+        await self.session.flush()
+        refreshed = await batch_repo.refresh_summary(task_id)
+        status = int(refreshed.status) if refreshed is not None and refreshed.status is not None else int(batch.status or 0)
+        self.logger.info("批次取消信号已发送", task_id=task_id, cancelled=cancelled, batch_status=status)
+        return {"task_id": task_id, "cancelled": cancelled, "status": status}
+
     async def get_active_processing_count(self) -> int:
         """
         获取正在处理的文档数量
