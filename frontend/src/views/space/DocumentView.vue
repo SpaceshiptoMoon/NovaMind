@@ -1264,7 +1264,7 @@ onMounted(async () => {
   margin: 0 0 var(--space-4);
   padding: 14px 18px;
   border-radius: var(--radius-lg);
-  background: linear-gradient(115deg, var(--color-primary-subtle), transparent 58%);
+  background: linear-gradient(115deg, var(--color-primary-muted), transparent 48%);
 }
 
 .page-head__id-row {
@@ -1356,8 +1356,8 @@ onMounted(async () => {
   --el-button-active-bg-color: var(--color-primary-muted);
   --el-button-border-color: transparent;
   --el-button-hover-border-color: transparent;
-  --el-button-text-color: var(--color-primary);
-  --el-button-hover-text-color: var(--color-primary-hover);
+  --el-button-text-color: var(--color-primary-soft);
+  --el-button-hover-text-color: var(--color-primary);
 }
 
 /* ===== 台账卡：构成条 + 工具栏 + 选择条 + 表 + 分页脚收敛进单张白卡 ===== */
