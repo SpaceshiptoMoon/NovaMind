@@ -1452,31 +1452,42 @@ onMounted(async () => {
   line-height: 1.5;
 }
 
+/* 行距放宽：富表格呼吸感（40px→~48px），数据仍单行不破版 */
+.doc-table :deep(.el-table__cell) {
+  padding: 10px 0;
+}
+
+.doc-table :deep(.cell) {
+  line-height: 1.5;
+}
+
 /* 表头降噪：小号灰字即可（列名是辅助信息，数据才是主角） */
 .doc-table :deep(th.el-table__cell) {
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
-  color: var(--color-text-muted);
+  color: var(--color-text-faint);
 }
 
 /* 名称列：类型章 + 单行省略文件名（整行点击也进详情） */
 .doc-name-cell {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
+/* 全彩类型章（Notion 式圆角块）：列表的主视觉锚点，
+   颜色由 --color-doctype-* 按 family 语义分发（PDF 红/Word 蓝/Excel 绿…） */
 .doc-type-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 20px;
-  border-radius: var(--radius-sm);
-  font-size: 9px;
+  width: 38px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  font-size: 10px;
   font-weight: var(--weight-bold);
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   user-select: none;
   flex-shrink: 0;
 }
@@ -1484,6 +1495,7 @@ onMounted(async () => {
 .doc-name {
   color: var(--color-text);
   cursor: pointer;
+  font-size: var(--text-base);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

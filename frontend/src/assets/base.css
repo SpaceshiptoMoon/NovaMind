@@ -146,6 +146,26 @@
   --color-file-audio-bg: var(--color-bg-hover);
   --color-file-audio: var(--color-text-secondary);
 
+  /* 文档类型语义色（文档列表/详情的类型块，Notion 式全彩圆角章）。
+     与上面 chat 用中性 file 色刻意分离：列表页类型块是主视觉锚点需要彩色，
+     chat 气泡是次要标签保持中性。同族饱和度/明度（底 ~96% L、字 ~35% L） */
+  --color-doctype-pdf-bg: #fbe9e7;
+  --color-doctype-pdf: #b04238;
+  --color-doctype-word-bg: #e8f0fd;
+  --color-doctype-word: #2e6bbb;
+  --color-doctype-excel-bg: #e6f3e8;
+  --color-doctype-excel: #2e7d43;
+  --color-doctype-ppt-bg: #fdeedd;
+  --color-doctype-ppt: #b96a15;
+  --color-doctype-image-bg: #f2e9fb;
+  --color-doctype-image: #7e46bd;
+  --color-doctype-video-bg: #fbe7f0;
+  --color-doctype-video: #b8407f;
+  --color-doctype-audio-bg: #e4f2f3;
+  --color-doctype-audio: #1f7477;
+  --color-doctype-text-bg: #ecf0f4;
+  --color-doctype-text: #4e5a68;
+
   /* Layout */
   --header-height: 56px;
   --sidebar-width: 220px;
@@ -373,6 +393,24 @@ html[data-theme='dark'] {
   --color-file-video: var(--color-text-secondary);
   --color-file-audio-bg: var(--color-bg-hover);
   --color-file-audio: var(--color-text-secondary);
+
+  /* 文档类型语义色 — 暗色：底改同族色 16% 透明底、字提亮到 ~75% L（白卡反转仍可辨） */
+  --color-doctype-pdf-bg: rgba(224, 122, 113, 0.16);
+  --color-doctype-pdf: #e2978d;
+  --color-doctype-word-bg: rgba(96, 150, 230, 0.16);
+  --color-doctype-word: #8db3e6;
+  --color-doctype-excel-bg: rgba(96, 176, 118, 0.16);
+  --color-doctype-excel: #8cc59f;
+  --color-doctype-ppt-bg: rgba(226, 152, 76, 0.16);
+  --color-doctype-ppt: #dfa476;
+  --color-doctype-image-bg: rgba(168, 120, 224, 0.16);
+  --color-doctype-image: #b699dd;
+  --color-doctype-video-bg: rgba(220, 110, 168, 0.16);
+  --color-doctype-video: #de9cc3;
+  --color-doctype-audio-bg: rgba(80, 170, 172, 0.16);
+  --color-doctype-audio: #7cbdbf;
+  --color-doctype-text-bg: rgba(140, 150, 165, 0.14);
+  --color-doctype-text: #98a3af;
 
   /* Chat / 布局浮层 */
   --color-chat-bg: #18181b;
