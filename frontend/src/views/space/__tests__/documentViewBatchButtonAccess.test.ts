@@ -1,11 +1,12 @@
 /**
- * D-18 回归：第二个「批量处理」按钮缺 canEdit 的显隐对齐。
+ * D-18 回归：「批量处理」入口缺 canEdit 的显隐对齐。
  *
- * 回归背景：工具栏有两个同文案「批量处理」入口（搜索框两侧各一，存量重复
- * 布局），修复前第二个只判 selectedIds 不判 canEdit——VIEWER 勾选文档后
- * 可见可点，提交 403 且 handleProcess 无 catch，拦截器对 403 全局静默，
- * 退化为无感知的 console 报错。修复：第二个按钮补与第一个相同的 canEdit
- * 显隐；handleProcess 对 403 补 toast（非 403 拦截器已统一弹错，不重复）。
+ * 回归背景：旧版工具栏曾有两个同文案「批量处理」入口（搜索框两侧各一），其中
+ * 一个只判 selectedIds 不判 canEdit——VIEWER 勾选文档后可见可点，提交 403 且
+ * handleProcess 无 catch，拦截器对 403 全局静默，退化为无感知的 console 报错。
+ * 修复：补 canEdit 显隐 + handleProcess 对 403 补 toast（非 403 拦截器已统一
+ * 弹错，不重复）。2026-12 台账卡改版后两入口收敛为情境选择条内唯一入口
+ * （选中即出现），守卫语义不变：入口必须 canEdit 门控且 403 有用户感知。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'

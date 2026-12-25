@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="document-view">
     <div class="kb-layout">
 
@@ -6,356 +6,369 @@
         <!-- 非法 kbId（地址栏手改/坏链接）空态，替代打出 NaN 请求 -->
         <el-empty v-if="kbInvalid" description="知识库不存在或链接无效，请从知识库列表重新进入" />
 
-        <section v-else class="page-head">
-          <div class="page-head__main">
-            <p class="page-head__eyebrow">知识库</p>
-            <h1 class="page-head__title">{{ kbName || '文档管理' }}</h1>
-            <p class="page-head__desc" :title="inheritSummary">
-              <span class="inherit-dot" :class="{ 'is-off': !embeddingInfo.textModel }"></span>
-              <span class="page-head__desc-text">{{ inheritSummary }}</span>
-            </p>
-          </div>
-          <el-button v-if="canEdit" type="primary" class="page-head__cta" @click="showUploadDialog">
-            <el-icon><Upload /></el-icon>
-            上传文档
-          </el-button>
-        </section>
-
-        <!-- 单行工具栏：统计（左）+ 批量操作 + 搜索筛选（右），替代旧的两层空条 -->
-        <div class="list-toolbar">
-          <div class="stats-inline">
-            <div class="stats-item">
-              <span class="stats-label">文档</span>
-              <strong class="stats-value">{{ kbStats.document_count }}</strong>
+        <template v-else>
+          <!-- 目录卡头（纸面）：KB 名 + 规格行 + 主 CTA。
+              不设 eyebrow——二级条左端已锚定「库名 + 当前页」上下文，页内再标一级
+              属于模板 chrome；规格行承接旧继承摘要 + 分块规模，吃掉头部右侧留白 -->
+          <section class="page-head">
+            <div class="page-head__main">
+              <h1 class="page-head__title">{{ kbName || '文档管理' }}</h1>
+              <p class="page-head__spec" :title="catalogLine">
+                <span class="inherit-dot" :class="{ 'is-off': !embeddingInfo.textModel }"></span>
+                <span class="page-head__spec-text">{{ catalogLine }}</span>
+              </p>
             </div>
-            <span class="stats-divider"></span>
-            <div class="stats-item">
-              <span class="stats-label">分块</span>
-              <strong class="stats-value">{{ kbStats.chunk_count }}</strong>
-            </div>
-            <span class="stats-divider"></span>
-            <div class="stats-item">
-              <span class="stats-label">已完成</span>
-              <strong class="stats-value">{{ kbStats.completed_documents }}</strong>
-            </div>
-            <!-- 与知识库卡片同一套三桶：失败 / 处理中（排队+运行）/ 待处理（未触发+已取消），非零才显示 -->
-            <template v-if="kbStats.failed_documents > 0">
-              <span class="stats-divider"></span>
-              <!-- 失败桶可点：跳任务列表并预筛选含失败子项的批次（走查 P0-1 反向定位路径） -->
-              <button type="button" class="stats-item stats-item--link" title="查看含失败子项的任务批次" @click="goFailedTasks">
-                <span class="stats-label">失败</span>
-                <strong class="stats-value is-danger">{{ kbStats.failed_documents }}</strong>
-              </button>
-            </template>
-            <template v-if="activeDocCount > 0">
-              <span class="stats-divider"></span>
-              <div class="stats-item">
-                <span class="stats-label">处理中</span>
-                <strong class="stats-value is-warning">{{ activeDocCount }}</strong>
-              </div>
-            </template>
-            <template v-if="idleDocCount > 0">
-              <span class="stats-divider"></span>
-              <div class="stats-item">
-                <span class="stats-label">待处理</span>
-                <strong class="stats-value is-muted">{{ idleDocCount }}</strong>
-              </div>
-            </template>
-          </div>
-          <div class="right-actions">
-            <!-- 本页全选（半选态）：勾选追加当前页全部，取消移除当前页全部，其它页选择保留 -->
-            <el-checkbox
-              class="select-all-check"
-              :model-value="allSelected"
-              :indeterminate="someSelected"
-              @change="toggleSelectAllPage"
-            >
-              全选本页
-            </el-checkbox>
-            <el-button v-if="selectedIds.length > 0 && canEdit" @click="showProcessDialog(selectedIds)">
-              批量处理 ({{ selectedIds.length }})
+            <el-button v-if="canEdit" type="primary" class="page-head__cta" @click="showUploadDialog">
+              <el-icon><Upload /></el-icon>
+              上传文档
             </el-button>
-            <el-input
-              v-model="searchKeyword"
-              class="search-input"
-              placeholder="搜索文件名"
-              maxlength="100"
-              clearable
-              @keyup.enter="handleSearch"
-              @clear="handleSearch"
-            >
-              <template #prefix
-                ><el-icon><Search /></el-icon
-              ></template>
-            </el-input>
-            <el-button v-if="selectedIds.length > 0 && canEdit" @click="showProcessDialog(selectedIds)">
-              批量处理 ({{ selectedIds.length }})
-            </el-button>
-          </div>
-        </div>
+          </section>
 
-        <!-- 筛选行：状态 + 上传/完成时间范围 + 文件格式，行尾重置（操作行只留动作，筛选全部收拢到本行）。
-            每组「标签+控件」包进 filter-group 整体换行，避免标签与控件被 wrap 边界拆开 -->
-        <div class="filter-row">
-          <div class="filter-group">
-            <span class="filter-label">状态</span>
-            <el-select
-              v-model="statusFilter"
-              class="status-filter"
-              placeholder="全部状态"
-              clearable
-              @change="handleStatusFilterChange"
-              @clear="handleStatusFilterChange"
-            >
-              <el-option
-                v-for="item in statusOptions"
-                :key="item.value"
-                :label="item.label"
-                :value="item.value"
-              />
-            </el-select>
-          </div>
-          <div class="filter-group">
-            <span class="filter-label">上传时间</span>
-            <el-date-picker
-              v-model="uploadedRange"
-              type="datetimerange"
-              class="range-picker"
-              start-placeholder="开始"
-              end-placeholder="结束"
-              value-format="YYYY-MM-DDTHH:mm:ss"
-              clearable
-              @change="handleFilterChange"
-            />
-          </div>
-          <div class="filter-group">
-            <span class="filter-label">完成时间</span>
-            <el-date-picker
-              v-model="completedRange"
-              type="datetimerange"
-              class="range-picker"
-              start-placeholder="开始"
-              end-placeholder="结束"
-              value-format="YYYY-MM-DDTHH:mm:ss"
-              clearable
-              @change="handleFilterChange"
-            />
-          </div>
-          <div class="filter-group">
-            <span class="filter-label">格式</span>
-            <el-select
-              v-model="fileTypeFilter"
-              class="file-type-filter"
-              placeholder="全部格式"
-              clearable
-              filterable
-              @change="handleFilterChange"
-              @clear="handleFilterChange"
-            >
-              <el-option
-                v-for="ft in fileTypeOptions"
-                :key="ft"
-                :label="ft.toUpperCase()"
-                :value="ft"
-              />
-            </el-select>
-          </div>
-          <el-button v-if="hasActiveFilters" class="filter-reset" link @click="handleClearFilters">
-            重置筛选
-          </el-button>
-        </div>
-
-        <!-- 文档列表（Drive/飞书式密集表格：类型图标 + 名称 + 状态点 + 元信息可排序 + 行内操作） -->
-        <div v-loading="loading" class="doc-table-wrap">
-          <div v-if="documents.length === 0 && !loading" class="doc-table-empty">
-            <EmptyState
-              :variant="hasActiveFilters ? 'search' : 'data'"
-              :headline="hasActiveFilters ? '没有符合条件的文档' : '还没有文档'"
-              :description="
-                hasActiveFilters
-                  ? '换个关键词或清除筛选条件再试'
-                  : '上传 PDF、Word、Markdown 等文件，处理后即可检索提问'
-              "
-            >
-              <el-button v-if="hasActiveFilters" @click="handleClearFilters">
-                清除筛选条件
-              </el-button>
-              <el-button v-else type="primary" @click="showUploadDialog">
-                <el-icon><Upload /></el-icon>
-                上传第一个文档
-              </el-button>
-            </EmptyState>
-          </div>
-          <el-table
-            v-else
-            :data="documents"
-            class="doc-table"
-            @selection-change="onSelectionChange"
-            @row-click="onRowClick"
-          >
-            <el-table-column type="selection" width="40" />
-            <el-table-column label="类型" width="70" align="center">
-              <template #default="{ row }">
+          <!-- 台账卡：构成条 + 工具栏 + 情境选择条 + 密表 + 分页脚收敛进一张白卡。
+              旧版四条漂带（页头/统计行/筛选行/表格）各自为政是 demo 感的主因，
+              收敛成单一物件后页面只读「纸面上的卡头 + 卡」两个层级 -->
+          <section class="ledger">
+            <!-- 状态构成条（签名元素）：比例条 + 图例即筛选。
+                段宽 = 各状态文档占比，图例 chip 点击 = 按状态筛选列表（再点取消），
+                替代旧「统计数字排 + 状态下拉」两处割裂的同语义控件。
+                口径注意：旧头部三桶对齐知识库卡片（排队算处理中），此处必须对齐
+                列表筛选 status 0-4（排队/重试等待都落 status 0），两套口径不通用 -->
+            <div v-if="totalDocs > 0" class="ledger__ribbon">
+              <div class="ribbon-bar" aria-hidden="true">
                 <span
-                  class="doc-type-icon"
-                  :style="{
-                    background: getFileTypeStyle(row.file_type).bg,
-                    color: getFileTypeStyle(row.file_type).color,
-                  }"
-                  >{{ row.file_type.toUpperCase().slice(0, 3) }}</span
-                >
-              </template>
-            </el-table-column>
-            <el-table-column prop="filename" label="名称" min-width="420" sortable>
-              <template #default="{ row }">
-                <div class="doc-name-cell">
-                  <span class="doc-name" :title="row.filename" @click.stop="goToDetail(row.id)">{{
-                    row.filename
-                  }}</span>
-                  <span class="doc-name-sub">
-                    {{ formatFileSize(row.file_size) }}
-                    <template v-if="row.chunk_count"> · {{ row.chunk_count }} 分块</template>
-                    <template v-if="row.status === DOC_STATUS.COMPLETED && row.completed_at">
-                      · 完成 {{ formatShortDate(row.completed_at) }}</template
-                    >
-                    <template v-else> · {{ formatShortDate(row.created_at) }} 上传</template>
-                  </span>
-                </div>
-              </template>
-            </el-table-column>
-            <el-table-column label="状态" width="110">
-              <template #default="{ row }">
-                <span class="doc-status" :class="`is-s${row.status ?? 0}`">
-                  <span class="doc-status-dot"></span>{{ getStatusConfig(row.status).text }}
-                </span>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="88" align="center">
-              <template #default="{ row }">
-                <el-dropdown
-                  class="doc-row-kebab"
-                  trigger="click"
-                  @command="(cmd: string) => handleRowCommand(cmd, row)"
-                >
-                  <!-- click.stop（D-16）：阻断冒泡到 el-table row-click，否则点击 kebab 直接跳详情，菜单永远打不开 -->
-                  <el-button class="is-kebab" :icon="MoreFilled" text size="small" aria-label="文档操作" @click.stop />
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item v-if="canEdit && canProcess(row)" :icon="VideoPlay" command="process">处理</el-dropdown-item>
-                      <el-dropdown-item v-if="canEdit && canCancel(row)" :icon="Close" command="cancel">取消处理</el-dropdown-item>
-                      <el-dropdown-item v-if="canEdit && canRetry(row)" :icon="RefreshRight" command="retry">重试</el-dropdown-item>
-                      <el-dropdown-item :icon="View" command="detail">详情</el-dropdown-item>
-                      <el-dropdown-item
-                        v-if="canEdit && canDelete(row)"
-                        :icon="Delete"
-                        command="delete"
-                        class="is-danger-item"
-                        divided
-                        >删除</el-dropdown-item
-                      >
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
-              </template>
-            </el-table-column>
-          </el-table>
-        </div>
-
-        <Pagination
-          :page="currentPage"
-          :page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50, 100]"
-          layout="total, sizes, prev, pager, next"
-          @update:page="
-            (p: number) => {
-              currentPage = p
-              fetchDocuments()
-            }
-          "
-          @update:page-size="
-            (s: number) => {
-              pageSize = s
-              currentPage = 1
-              fetchDocuments()
-            }
-          "
-        />
-
-        <el-dialog
-          v-model="uploadDialogVisible"
-          title="上传文档"
-          width="680px"
-          destroy-on-close
-          class="upload-dialog"
-        >
-          <el-upload
-            ref="uploadRef"
-            :auto-upload="false"
-            :limit="200"
-            multiple
-            :file-list="fileList"
-            :on-change="handleFileChange"
-            :on-remove="handleFileRemove"
-            :on-exceed="handleExceed"
-            :accept="uploadAccept"
-            drag
-            class="upload-area"
-          >
-            <div class="upload-inner">
-              <el-icon class="upload-icon"><UploadFilled /></el-icon>
-              <div class="upload-text">拖拽文件到此处，或<em>点击上传</em></div>
-              <div class="upload-tip">
-                {{ uploadTipText }}
+                  v-for="seg in statusSegments"
+                  :key="seg.key"
+                  class="ribbon-seg"
+                  :class="`is-k${seg.key}`"
+                  :style="{ flexBasis: `${seg.pct}%` }"
+                ></span>
               </div>
-              <el-button
-                text
-                type="primary"
-                class="upload-folder-btn"
-                @click.stop="triggerFolderPick"
-              >
-                <el-icon><FolderOpened /></el-icon>
-                选择文件夹
-              </el-button>
+              <div class="ribbon-legend">
+                <button
+                  v-for="seg in statusSegments"
+                  :key="seg.key"
+                  type="button"
+                  class="legend-chip"
+                  :class="{ 'is-active': statusFilter === seg.key }"
+                  :aria-pressed="statusFilter === seg.key"
+                  @click="toggleStatusFilter(seg.key)"
+                >
+                  <span class="legend-dot" :class="`is-k${seg.key}`"></span>
+                  <span class="legend-label">{{ seg.label }}</span>
+                  <span class="legend-count">{{ seg.count }}</span>
+                </button>
+              </div>
             </div>
-          </el-upload>
-          <input
-            ref="folderInputRef"
-            type="file"
-            multiple
-            hidden
-            class="hidden-folder-input"
-            v-bind="{ webkitdirectory: true, directory: true }"
-            @change="handleFolderChange"
-          />
-          <div v-if="uploadProgressVisible" class="chunk-progress">
-            <el-progress :percentage="uploadProgress" :stroke-width="10" />
-            <div class="chunk-progress-tip">大文件分片上传中，请勿关闭页面</div>
-          </div>
-          <template #footer>
-            <el-button @click="uploadDialogVisible = false">取消</el-button>
-            <el-button
-              type="primary"
-              :loading="uploadLoading"
-              @click="handleUpload"
-              :disabled="selectedFiles.length === 0"
-            >
-              上传 ({{ selectedFiles.length }})
-            </el-button>
-          </template>
-        </el-dialog>
 
-        <el-dialog v-model="processDialogVisible" title="处理文档" width="480px" destroy-on-close>
-          <p class="process-desc">
-            将对选中的 {{ processTargetIds.length }} 个文档执行切分、解析和向量化。
-          </p>
-          <template #footer>
-            <el-button @click="processDialogVisible = false">取消</el-button>
-            <el-button type="primary" :loading="processLoading" @click="handleProcess">
-              开始处理
-            </el-button>
-          </template>
-        </el-dialog>
+            <!-- 卡头工具栏：批量选择操作（左）+ 查询筛选（右），行内按整组换行 -->
+            <div class="ledger__toolbar">
+              <!-- 本页全选（半选态）：勾选追加当前页全部，取消移除当前页全部，其它页选择保留 -->
+              <el-checkbox
+                class="select-all-check"
+                :model-value="allSelected"
+                :indeterminate="someSelected"
+                @change="toggleSelectAllPage"
+              >
+                全选本页
+              </el-checkbox>
+              <div class="toolbar-filters">
+                <el-input
+                  v-model="searchKeyword"
+                  class="search-input"
+                  placeholder="搜索文件名"
+                  maxlength="100"
+                  clearable
+                  @keyup.enter="handleSearch"
+                  @clear="handleSearch"
+                >
+                  <template #prefix
+                    ><el-icon><Search /></el-icon
+                  ></template>
+                </el-input>
+                <div class="filter-group">
+                  <span class="filter-label">上传时间</span>
+                  <el-date-picker
+                    v-model="uploadedRange"
+                    type="datetimerange"
+                    class="range-picker"
+                    start-placeholder="开始"
+                    end-placeholder="结束"
+                    value-format="YYYY-MM-DDTHH:mm:ss"
+                    clearable
+                    @change="handleFilterChange"
+                  />
+                </div>
+                <div class="filter-group">
+                  <span class="filter-label">完成时间</span>
+                  <el-date-picker
+                    v-model="completedRange"
+                    type="datetimerange"
+                    class="range-picker"
+                    start-placeholder="开始"
+                    end-placeholder="结束"
+                    value-format="YYYY-MM-DDTHH:mm:ss"
+                    clearable
+                    @change="handleFilterChange"
+                  />
+                </div>
+                <div class="filter-group">
+                  <span class="filter-label">格式</span>
+                  <el-select
+                    v-model="fileTypeFilter"
+                    class="file-type-filter"
+                    placeholder="全部格式"
+                    clearable
+                    filterable
+                    @change="handleFilterChange"
+                    @clear="handleFilterChange"
+                  >
+                    <el-option
+                      v-for="ft in fileTypeOptions"
+                      :key="ft"
+                      :label="ft.toUpperCase()"
+                      :value="ft"
+                    />
+                  </el-select>
+                </div>
+                <el-button v-if="hasActiveFilters" class="filter-reset" link @click="handleClearFilters">
+                  重置筛选
+                </el-button>
+              </div>
+            </div>
+
+            <!-- 情境选择条：勾选后滑入，承载批量处理唯一入口（旧版工具栏两个重复
+                按钮是 D-18 缺陷温床）；跨页累计语义随选择保留 -->
+            <transition name="strip">
+              <div v-if="selectedIds.length > 0" class="ledger__selection">
+                <span class="selection-count">已选 <strong>{{ selectedIds.length }}</strong> 项</span>
+                <span class="selection-hint">支持跨页累计</span>
+                <span class="selection-actions">
+                  <el-button v-if="canEdit" @click="showProcessDialog(selectedIds)">
+                    批量处理 ({{ selectedIds.length }})
+                  </el-button>
+                  <el-button text @click="clearSelection">清除选择</el-button>
+                </span>
+              </div>
+            </transition>
+
+            <!-- 文档密表：真列（名称/状态/分块/大小/时间）替代旧「名称+副行」，
+                数字列右对齐 tabular，扫读对位 -->
+            <div v-loading="loading" class="doc-table-wrap">
+              <div v-if="documents.length === 0 && !loading" class="doc-table-empty">
+                <EmptyState
+                  :variant="hasActiveFilters ? 'search' : 'data'"
+                  :headline="hasActiveFilters ? '没有符合条件的文档' : '还没有文档'"
+                  :description="
+                    hasActiveFilters
+                      ? '换个关键词或清除筛选条件再试'
+                      : '上传 PDF、Word、Markdown 等文件，处理后即可检索提问'
+                  "
+                >
+                  <el-button v-if="hasActiveFilters" @click="handleClearFilters">
+                    清除筛选条件
+                  </el-button>
+                  <el-button v-else type="primary" @click="showUploadDialog">
+                    <el-icon><Upload /></el-icon>
+                    上传第一个文档
+                  </el-button>
+                </EmptyState>
+              </div>
+              <el-table
+                v-else
+                ref="docTableRef"
+                :data="documents"
+                class="doc-table"
+                @selection-change="onSelectionChange"
+                @row-click="onRowClick"
+              >
+                <el-table-column type="selection" width="40" />
+                <el-table-column prop="filename" label="名称" min-width="400" sortable>
+                  <template #default="{ row }">
+                    <div class="doc-name-cell">
+                      <span
+                        class="doc-type-icon"
+                        :style="{
+                          background: getFileTypeStyle(row.file_type).bg,
+                          color: getFileTypeStyle(row.file_type).color,
+                        }"
+                        >{{ row.file_type.toUpperCase().slice(0, 3) }}</span
+                      >
+                      <span class="doc-name" :title="row.filename" @click.stop="goToDetail(row.id)">{{
+                        row.filename
+                      }}</span>
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="状态" width="104">
+                  <template #default="{ row }">
+                    <span class="doc-status" :class="`is-s${row.status ?? 0}`">
+                      <span class="doc-status-dot"></span>{{ getStatusConfig(row.status).text }}
+                    </span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="分块" width="80" align="right">
+                  <template #default="{ row }">
+                    <span class="doc-num">{{ row.chunk_count || '—' }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="大小" width="90" align="right">
+                  <template #default="{ row }">
+                    <span class="doc-num">{{ formatFileSize(row.file_size) }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="时间" width="130">
+                  <template #default="{ row }">
+                    <span
+                      class="doc-time"
+                      :title="
+                        row.status === DOC_STATUS.COMPLETED && row.completed_at
+                          ? `完成于 ${formatDate(row.completed_at)}`
+                          : `上传于 ${formatDate(row.created_at)}`
+                      "
+                    >
+                      <!-- 已完成展示完成时间，其余态展示上传时间（与旧副行同口径） -->
+                      <span class="doc-time-kind">{{
+                        row.status === DOC_STATUS.COMPLETED && row.completed_at ? '完成' : '上传'
+                      }}</span>
+                      <span class="doc-time-val">{{
+                        row.status === DOC_STATUS.COMPLETED && row.completed_at
+                          ? formatShortDate(row.completed_at)
+                          : formatShortDate(row.created_at)
+                      }}</span>
+                    </span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="" width="64" align="center">
+                  <template #default="{ row }">
+                    <el-dropdown
+                      class="doc-row-kebab"
+                      trigger="click"
+                      @command="(cmd: string) => handleRowCommand(cmd, row)"
+                    >
+                      <!-- click.stop（D-16）：阻断冒泡到 el-table row-click，否则点击 kebab 直接跳详情，菜单永远打不开 -->
+                      <el-button class="is-kebab" :icon="MoreFilled" text size="small" aria-label="文档操作" @click.stop />
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item v-if="canEdit && canProcess(row)" :icon="VideoPlay" command="process">处理</el-dropdown-item>
+                          <el-dropdown-item v-if="canEdit && canCancel(row)" :icon="Close" command="cancel">取消处理</el-dropdown-item>
+                          <el-dropdown-item v-if="canEdit && canRetry(row)" :icon="RefreshRight" command="retry">重试</el-dropdown-item>
+                          <el-dropdown-item :icon="View" command="detail">详情</el-dropdown-item>
+                          <el-dropdown-item
+                            v-if="canEdit && canDelete(row)"
+                            :icon="Delete"
+                            command="delete"
+                            class="is-danger-item"
+                            divided
+                            >删除</el-dropdown-item
+                          >
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </div>
+
+            <!-- 卡脚分页：数据脚注收进卡内（旧版悬在卡外漂着） -->
+            <footer v-if="total > 0" class="ledger__footer">
+              <Pagination
+                :page="currentPage"
+                :page-size="pageSize"
+                :total="total"
+                :page-sizes="[10, 20, 50, 100]"
+                layout="total, sizes, prev, pager, next"
+                @update:page="
+                  (p: number) => {
+                    currentPage = p
+                    fetchDocuments()
+                  }
+                "
+                @update:page-size="
+                  (s: number) => {
+                    pageSize = s
+                    currentPage = 1
+                    fetchDocuments()
+                  }
+                "
+              />
+            </footer>
+          </section>
+
+          <el-dialog
+            v-model="uploadDialogVisible"
+            title="上传文档"
+            width="680px"
+            destroy-on-close
+            class="upload-dialog"
+          >
+            <el-upload
+              ref="uploadRef"
+              :auto-upload="false"
+              :limit="200"
+              multiple
+              :file-list="fileList"
+              :on-change="handleFileChange"
+              :on-remove="handleFileRemove"
+              :on-exceed="handleExceed"
+              :accept="uploadAccept"
+              drag
+              class="upload-area"
+            >
+              <div class="upload-inner">
+                <el-icon class="upload-icon"><UploadFilled /></el-icon>
+                <div class="upload-text">拖拽文件到此处，或<em>点击上传</em></div>
+                <div class="upload-tip">
+                  {{ uploadTipText }}
+                </div>
+                <el-button
+                  text
+                  type="primary"
+                  class="upload-folder-btn"
+                  @click.stop="triggerFolderPick"
+                >
+                  <el-icon><FolderOpened /></el-icon>
+                  选择文件夹
+                </el-button>
+              </div>
+            </el-upload>
+            <input
+              ref="folderInputRef"
+              type="file"
+              multiple
+              hidden
+              class="hidden-folder-input"
+              v-bind="{ webkitdirectory: true, directory: true }"
+              @change="handleFolderChange"
+            />
+            <div v-if="uploadProgressVisible" class="chunk-progress">
+              <el-progress :percentage="uploadProgress" :stroke-width="10" />
+              <div class="chunk-progress-tip">大文件分片上传中，请勿关闭页面</div>
+            </div>
+            <template #footer>
+              <el-button @click="uploadDialogVisible = false">取消</el-button>
+              <el-button
+                type="primary"
+                :loading="uploadLoading"
+                @click="handleUpload"
+                :disabled="selectedFiles.length === 0"
+              >
+                上传 ({{ selectedFiles.length }})
+              </el-button>
+            </template>
+          </el-dialog>
+
+          <el-dialog v-model="processDialogVisible" title="处理文档" width="480px" destroy-on-close>
+            <p class="process-desc">
+              将对选中的 {{ processTargetIds.length }} 个文档执行切分、解析和向量化。
+            </p>
+            <template #footer>
+              <el-button @click="processDialogVisible = false">取消</el-button>
+              <el-button type="primary" :loading="processLoading" @click="handleProcess">
+                开始处理
+              </el-button>
+            </template>
+          </el-dialog>
+        </template>
       </div>
     </div>
   </div>
@@ -363,17 +376,21 @@
 
 <script setup lang="ts">
 /**
- * 知识库文档管理页。
+ * 知识库文档管理页（典藏台账布局）。
  *
- * 对应路由 /home/spaces/:id/knowledge-bases/:kbId/documents，展示知识库概览统计与
- * 空间继承能力（embedding/数据类型），承载文档上传（多选 + 文件夹递归）、搜索筛选、
- * 卡片式批量选择、单文档处理/取消/重试/删除，跳详情时携带页码供返回恢复。
- * 存在待处理/处理中文档时每 5s 静默轮询刷新，全部到终态自动停止。
+ * 对应路由 /home/spaces/:id/knowledge-bases/:kbId/documents。页面两带：纸面
+ * 目录卡头（KB 名 + 向量模型/可上传类型规格行 + 上传 CTA）与单张台账卡——卡内
+ * 依次为状态构成条（比例条 + 图例即筛选，口径对齐文档状态 0-4）、查询工具栏
+ * （本页全选/搜索/时间范围/格式）、情境选择条（选中时出现，批量处理唯一入口）、
+ * 真列密表（名称/状态/分块/大小/时间）与卡脚分页。
+ * 承载文档上传（多选 + 文件夹递归）、单文档处理/取消/重试/删除，跳详情时携带
+ * 页码供返回恢复。存在待处理/处理中文档时每 5s 静默轮询刷新，全部到终态自动停止。
  */
 
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import type { TableInstance } from 'element-plus'
 import {
   Close,
   Delete,
@@ -404,20 +421,12 @@ import Pagination from '@/components/common/Pagination.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useActivityPolling } from '@/composables/useActivityPolling'
 import { useSpaceAccess } from '@/composables/useSpaceAccess'
-import { formatFileSize, formatShortDate } from '@/utils/format'
+import { formatDate, formatFileSize, formatShortDate } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
 // 空间访问上下文：上传/处理/删除按钮渲染唯一依据（UI=API 同源）
 const { canEdit } = useSpaceAccess()
-
-/** 失败桶点击：跳任务列表预筛选含失败子项的批次（route query 驱动任务页筛选器） */
-function goFailedTasks() {
-  void router.push({
-    path: `/home/spaces/${spaceId.value}/knowledge-bases/${kbId.value}/tasks`,
-    query: { status: 'failed' },
-  })
-}
 
 const spaceId = computed(() => Number(route.params.id))
 // 非法 kbId（手改地址栏/坏链接 → NaN）兜 0；onMounted 拦截后走空态，不打 NaN 请求
@@ -449,13 +458,6 @@ const EMPTY_KB_STATS: KBStats = {
   cancelled_documents: 0,
 }
 const kbStats = ref<KBStats>({ ...EMPTY_KB_STATS })
-// 头部三桶与知识库卡片同口径：排队中算"处理中"（系统自动消费），未触发与已取消算"待处理"（需用户动作）
-const activeDocCount = computed(
-  () => Number(kbStats.value.processing_documents) + Number(kbStats.value.pending_documents),
-)
-const idleDocCount = computed(
-  () => Number(kbStats.value.unprocessed_documents) + Number(kbStats.value.cancelled_documents),
-)
 const embeddingInfo = ref({
   textModel: '',
   textDimension: null as number | null,
@@ -472,6 +474,7 @@ const MAX_UPLOAD_COUNT = 200
 // 文件夹选择时手动入队的 uid 基数，取负值避免与 el-upload 内部正序 uid 冲突
 let folderFileUid = -1
 const selectedIds = ref<number[]>([])
+const docTableRef = ref<TableInstance | null>(null)
 
 /** 全选态：当前页全部已选（列表非空才有全选语义） */
 const allSelected = computed(
@@ -485,7 +488,8 @@ const someSelected = computed(
 )
 
 /** 本页全选/清除：勾选追加当前页全部未选 id，取消移除当前页全部 id（其它页选择保留，
- * 支持跨页累积后一次批量处理）。 */
+ * 支持跨页累积后一次批量处理）。行勾选视觉随后与集合同步——跨页累积模型下
+ * el-table 自身的勾选只覆盖当前页，不同步会出现「已选 20 项但行框全空」的矛盾。 */
 function toggleSelectAllPage(checked: boolean | string | number) {
   const pageIds = documents.value.map((d) => d.id)
   if (checked) {
@@ -493,7 +497,33 @@ function toggleSelectAllPage(checked: boolean | string | number) {
   } else {
     selectedIds.value = selectedIds.value.filter((id) => !pageIds.includes(id))
   }
+  syncPageSelectionVisual()
 }
+
+// 同步期间的 selection-change 是批量对齐的副产品而非用户输入，吞掉防回写
+// （toggleRowSelection 逐行触发，会把 selectedIds 覆盖成单行）
+let syncingSelectionVisual = false
+
+/** 行勾选视觉与 selectedIds 对齐：翻页/全选/清除后调用（幂等） */
+function syncPageSelectionVisual() {
+  const table = docTableRef.value
+  if (!table) return
+  syncingSelectionVisual = true
+  try {
+    for (const row of documents.value) {
+      table.toggleRowSelection(row, selectedIds.value.includes(row.id))
+    }
+  } finally {
+    syncingSelectionVisual = false
+  }
+}
+
+/** 清除选择：selectedIds 与表格勾选视觉同步清空（只清数组会让勾选框悬留旧态） */
+function clearSelection() {
+  selectedIds.value = []
+  docTableRef.value?.clearSelection()
+}
+
 const processTargetIds = ref<number[]>([])
 const statusFilter = ref<number | undefined>(undefined)
 // 文件名搜索关键词（回车或清空时提交）
@@ -504,14 +534,6 @@ const uploadedRange = ref<[string, string] | null>(null)
 const completedRange = ref<[string, string] | null>(null)
 // 文件格式筛选（小写扩展名等值，与后端 file_type 列口径一致）
 const fileTypeFilter = ref<string | undefined>(undefined)
-
-const statusOptions = [
-  { label: '待处理', value: 0 },
-  { label: '处理中', value: 1 },
-  { label: '已完成', value: 2 },
-  { label: '失败', value: 3 },
-  { label: '已取消', value: 4 },
-]
 
 // 格式筛选项来源：fileTypeStyles 已枚举全部受支持扩展名
 const fileTypeOptions = Object.keys(fileTypeStyles)
@@ -525,6 +547,34 @@ const hasActiveFilters = computed(
     !!completedRange.value ||
     fileTypeFilter.value !== undefined,
 )
+
+/** 构成条段（图例即筛选）：kbStats 桶 → 文档状态 0-4 映射。
+ * 待处理 = 未触发 + 排队（两者 doc.status 都落 0）；处理中 = 运行中（status 1）。
+ * 与知识库卡片的「排队算处理中」三桶口径刻意不同——此处口径必须与列表筛选
+ * status 0-4 一一对应，图例点击才能等价于状态筛选。全零（统计未达/空库）不渲染。 */
+const statusSegments = computed(() => {
+  const s = kbStats.value
+  const defs = [
+    { key: 0, label: '待处理', count: Number(s.unprocessed_documents) + Number(s.pending_documents) },
+    { key: 1, label: '处理中', count: Number(s.processing_documents) },
+    { key: 2, label: '已完成', count: Number(s.completed_documents) },
+    { key: 3, label: '失败', count: Number(s.failed_documents) },
+    { key: 4, label: '已取消', count: Number(s.cancelled_documents) },
+  ]
+  const sum = defs.reduce((acc, d) => acc + d.count, 0) || 1
+  return defs
+    .filter((d) => d.count > 0)
+    .map((d) => ({ ...d, pct: (d.count / sum) * 100 }))
+})
+
+const totalDocs = computed(() => Number(kbStats.value.document_count))
+
+/** 图例即筛选：点击当前筛选中的段回到全部，否则按段筛选并回第 1 页 */
+function toggleStatusFilter(key: number) {
+  statusFilter.value = statusFilter.value === key ? undefined : key
+  currentPage.value = 1
+  fetchDocuments()
+}
 
 const uploadAccept = computed(() => getUploadAccept(spaceTypes.value))
 // 文件夹选择不接受 accept 属性，需按扩展名白名单手动过滤
@@ -541,12 +591,13 @@ const readableSpaceTypes = computed(() => {
   return spaceTypes.value.map((item) => labels[item] || item).join(' / ')
 })
 
-/** 页头继承能力一行摘要：向量模型状态 + 可用类型（替代旧的双卡占版面） */
-const inheritSummary = computed(() => {
+/** 页头规格行：向量模型状态 + 可上传类型 + 分块规模（目录卡头一行摘要） */
+const catalogLine = computed(() => {
   const model = embeddingInfo.value.textModel
   const dim = embeddingInfo.value.textDimension
-  const modelPart = model ? `${model}${dim ? `（${dim} 维）` : ''}` : '向量模型未配置'
-  return `${modelPart} · 可上传 ${readableSpaceTypes.value}`
+  const modelPart = model ? `${model} · ${dim ?? '?'} 维` : '向量模型未配置'
+  const chunks = Number(kbStats.value.chunk_count) || 0
+  return `${modelPart} · 可上传 ${readableSpaceTypes.value} · 共 ${chunks} 分块`
 })
 
 const uploadTipText = computed(() => {
@@ -562,8 +613,10 @@ const uploadTipText = computed(() => {
   return `支持 ${parts.join(' + ')}${docHint}，视频最大 500MB，音频最大 200MB，其它最大 ${maxMB}MB，最多 ${MAX_UPLOAD_COUNT} 个`
 })
 
-// 表格勾选：勾选集合跨页累积（批量处理按钮消费 selectedIds）
+// 表格勾选：勾选集合跨页累积（情境选择条消费 selectedIds）；
+// 批量视觉同步期间的变更事件不回写（见 syncPageSelectionVisual）
 function onSelectionChange(rows: DocType[]) {
+  if (syncingSelectionVisual) return
   selectedIds.value = rows.map((r) => r.id)
 }
 
@@ -754,7 +807,7 @@ async function handleProcess() {
   // 弹窗保持关闭；列表随后轮询/刷新兜底。
   processDialogVisible.value = false
   const targetIds = [...processTargetIds.value]
-  selectedIds.value = []
+  clearSelection()
   processLoading.value = true
   try {
     const res = await documentApi.batchProcessDocuments(spaceId.value, kbId.value, {
@@ -810,15 +863,17 @@ async function fetchDocuments(showLoading = true) {
     })
     documents.value = data.items || []
     total.value = data.total || 0
+    // 数据替换会重置 el-table 勾选视觉，跨页累积的选中集需重新对齐到当前页
+    syncPageSelectionVisual()
     syncStatusPolling()
-    // 统计行与列表同链路刷新（走查 P0-2：上传后「文档 N」与分页器同屏矛盾）
+    // 统计与列表同链路刷新（走查 P0-2：上传后「文档 N」与分页器同屏矛盾）
     void fetchStats()
   } finally {
     if (showLoading) loading.value = false
   }
 }
 
-/** 拉取 KB 配置/统计（头部统计行数据源），容错：失败保留旧值不炸列表。 */
+/** 拉取 KB 配置/统计（构成条与规格行数据源），容错：失败保留旧值不炸列表。 */
 async function fetchStats() {
   try {
     const kbConfig = await knowledgeBaseApi.getConfig(spaceId.value, kbId.value)
@@ -878,11 +933,6 @@ function syncStatusPolling(): void {
   } else {
     statusPolling.stop()
   }
-}
-
-function handleStatusFilterChange() {
-  currentPage.value = 1
-  fetchDocuments()
 }
 
 // 时间范围/格式筛选变更：回到第 1 页重新拉取
@@ -1097,7 +1147,7 @@ onMounted(async () => {
   overflow-y: auto;
 }
 
-/* ===== 紧凑页头：左标题+继承摘要，右主 CTA（对齐 ModelConfigView page-header 骨架） ===== */
+/* ===== 目录卡头（纸面）：标题 + 规格行左组，主 CTA 右组 ===== */
 .page-head {
   display: flex;
   justify-content: space-between;
@@ -1107,46 +1157,38 @@ onMounted(async () => {
   margin: 0 0 var(--space-4);
 }
 
-.page-head__eyebrow {
-  margin: 0 0 2px;
-  font-size: 12px;
-  font-weight: var(--weight-semibold);
-  letter-spacing: 0.1em;
-  color: var(--color-text-faint);
-}
-
 .page-head__title {
   margin: 0;
   font-size: var(--text-2xl);
   letter-spacing: var(--tracking-tight);
 }
 
-.page-head__desc {
+.page-head__spec {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 4px 0 0;
+  margin: 6px 0 0;
   color: var(--color-text-secondary);
   font-size: var(--text-sm);
   min-width: 0;
-  max-width: 560px;
+  max-width: 640px;
 }
 
 .page-head__main {
-  /* flex 链允许收缩（min-width:auto 会拒绝窄于内容），desc 才能收到省略号 */
+  /* flex 链允许收缩（min-width:auto 会拒绝窄于内容），spec 才能收到省略号 */
   min-width: 0;
   flex: 1 1 auto;
 }
 
-/* 摘要文本单独收敛省略（flex 子项 text-overflow 需挂在文本节点上才生效） */
-.page-head__desc-text {
+/* 规格文本单独收敛省略（flex 子项 text-overflow 需挂在文本节点上才生效） */
+.page-head__spec-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 继承能力状态点：已配置=墨水蓝、未配置=灰（页头一行内的轻量状态锚点） */
+/* 规格行状态点：已配置=墨水蓝、未配置=灰（页头一行内的轻量状态锚点） */
 .inherit-dot {
   width: 6px;
   height: 6px;
@@ -1159,82 +1201,128 @@ onMounted(async () => {
   background: var(--color-text-faint);
 }
 
-/* ===== 单行工具栏：统计（左）+ 搜索筛选（右），无框融进页面（替代旧的双层空条） ===== */
-.list-toolbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-4);
-  flex-wrap: wrap;
-  margin: 0 0 var(--space-4);
+/* ===== 台账卡：构成条 + 工具栏 + 选择条 + 表 + 分页脚收敛进单张白卡 ===== */
+.ledger {
+  background: var(--color-bg-card);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+  /* 圆角裁切表格/选择条直角边缘（下拉类均 portal 到 body，不受裁切影响） */
+  overflow: hidden;
 }
 
-.stats-inline {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-4);
+/* -- 状态构成条：比例条 + 图例即筛选 -- */
+.ledger__ribbon {
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--color-border-light);
 }
 
-.stats-item {
+.ribbon-bar {
   display: flex;
-  align-items: baseline;
+  height: 6px;
+  border-radius: var(--radius-full);
+  overflow: hidden;
+  background: var(--color-bg-hover);
+}
+
+.ribbon-seg {
+  height: 100%;
+  flex-grow: 0;
+  flex-shrink: 0;
+  transition: flex-basis 0.45s ease-out;
+}
+
+.ribbon-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.legend-chip {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-}
-
-/* 失败桶可点：同数值样式 + hover 提示可交互（按钮语义，无默认钮样式残留） */
-.stats-item--link {
+  padding: 3px 9px;
   border: none;
-  background: none;
-  padding: 0;
-  cursor: pointer;
-  font: inherit;
-  transition: opacity var(--transition-fast);
-}
-
-.stats-item--link:hover {
-  opacity: 0.75;
-}
-
-.stats-label {
-  color: var(--color-text-muted);
+  background: transparent;
+  border-radius: var(--radius-full);
+  font-family: inherit;
   font-size: var(--text-xs);
-}
-
-.stats-value {
-  font-family: var(--font-display);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-tight);
-  line-height: 1.2;
-  font-variant-numeric: tabular-nums;
-}
-
-.stats-value.is-warning {
-  color: var(--color-warning);
-}
-
-.stats-value.is-danger {
-  color: var(--color-danger);
-}
-
-.stats-value.is-muted {
   color: var(--color-text-muted);
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
 }
 
-.stats-divider {
-  align-self: stretch;
-  width: 1px;
-  background: var(--color-border-light);
+.legend-chip:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-secondary);
 }
 
-.right-actions {
+.legend-chip.is-active {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+  font-weight: var(--weight-semibold);
+}
+
+.legend-chip:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 1px;
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
+}
+
+.legend-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+.legend-chip.is-active .legend-count {
+  color: var(--color-text);
+}
+
+/* 段与图例点同色语言：语义淡彩只给三态（处理中/完成/失败），
+   待处理/已取消用墨阶两档表达「中性/失效」（色彩稀缺法则） */
+.ribbon-seg.is-k0,
+.legend-dot.is-k0 {
+  background: var(--color-text-faint);
+}
+
+.ribbon-seg.is-k1,
+.legend-dot.is-k1 {
+  background: var(--color-warning);
+}
+
+.ribbon-seg.is-k2,
+.legend-dot.is-k2 {
+  background: var(--color-success);
+}
+
+.ribbon-seg.is-k3,
+.legend-dot.is-k3 {
+  background: var(--color-danger);
+}
+
+.ribbon-seg.is-k4,
+.legend-dot.is-k4 {
+  background: var(--color-border);
+}
+
+/* -- 卡头工具栏：选择操作（左）+ 查询筛选（右） -- */
+.ledger__toolbar {
   display: flex;
   align-items: center;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--color-border-light);
 }
 
-/* 本页全选：与批量处理按钮同排 */
 .select-all-check {
   margin-right: 2px;
 }
@@ -1244,53 +1332,261 @@ onMounted(async () => {
   color: var(--color-text-secondary);
 }
 
-.filter-label {
-  color: var(--color-text-muted);
-  font-size: 13px;
-  font-weight: 600;
-
-  margin-right: var(--space-2);
-}
-
-.status-filter {
-  width: 160px;
-}
-
-.search-input {
-  width: 220px;
-}
-
-/* 筛选行：状态/时间范围/格式收拢一行，与操作行（全选/搜索）语义分组；
-   wrap 兜窄视口（按 filter-group 整组换行），重置按钮行尾收尾 */
-.filter-row {
+.toolbar-filters {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
-  margin-bottom: var(--space-4);
+  gap: 10px;
 }
 
-/* 「标签+控件」不可分单元：wrap 时整组换行，标签不会被留在上一行行尾 */
+/* 「标签+控件」不可分单元：wrap 时整组换行，标签不会被留在上一行行尾。
+   组内禁止收缩（flex-shrink:0）+ 标签禁内折——否则窄视口下组被原地压扁，
+   「上传时间」折成两行竖排而非整组换行 */
 .filter-group {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
+}
+
+.filter-label {
+  color: var(--color-text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.search-input {
+  width: 210px;
 }
 
 /* el-date-picker 的 class 落在 tooltip trigger 内层，带不上本组件 scope 属性，
    必须 :deep() 穿透才能命中；同时显式关掉 EP 给 .el-range-editor 的
    flex-grow:1（不关会把整行撑满） */
-.filter-row :deep(.range-picker) {
-  width: 300px;
+.toolbar-filters :deep(.range-picker) {
+  width: 250px;
   flex-grow: 0;
 }
 
 .file-type-filter {
-  width: 130px;
+  width: 120px;
 }
 
-.filter-reset {
+/* -- 情境选择条：勾选后滑入，批量处理唯一入口 -- */
+.ledger__selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 16px;
+  background: var(--color-bg-hover);
+  border-bottom: 1px solid var(--color-border-light);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.selection-count {
+  color: var(--color-text);
+}
+
+.selection-count strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.selection-hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-faint);
+}
+
+.selection-actions {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.selection-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.strip-enter-active {
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+.strip-leave-active {
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.strip-enter-from,
+.strip-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* ===== 文档密表 ===== */
+.doc-table-wrap {
+  min-height: 200px;
+}
+
+.doc-table {
+  width: 100%;
+}
+
+.doc-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.doc-table :deep(.cell) {
+  line-height: 1.5;
+}
+
+/* 表头降噪：小号灰字即可（列名是辅助信息，数据才是主角） */
+.doc-table :deep(th.el-table__cell) {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-muted);
+}
+
+/* 名称列：类型章 + 单行省略文件名（整行点击也进详情） */
+.doc-name-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.doc-type-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  font-size: 9px;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.04em;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.doc-name {
+  color: var(--color-text);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-name:hover {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 数字列：tabular 右对齐（台账语言），空值用 — 不用 0（未处理无分块可数） */
+.doc-num {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.doc-time {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.doc-time-kind {
+  margin-right: 6px;
+  font-size: var(--text-xs);
+  color: var(--color-text-faint);
+}
+
+.doc-time-val {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+/* 状态：轻量「色点+文字」语言（替代 tag 框）——完成绿点/处理中琥珀脉冲/失败红点 */
+.doc-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.doc-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--color-text-faint);
+  flex-shrink: 0;
+}
+
+.doc-status.is-s1 .doc-status-dot {
+  background: var(--color-warning);
+  animation: doc-status-halo 2s ease-in-out infinite;
+}
+
+@keyframes doc-status-halo {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(149, 100, 0, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(149, 100, 0, 0.12);
+  }
+}
+
+.doc-status.is-s2 .doc-status-dot {
+  background: var(--color-success);
+}
+
+.doc-status.is-s3 .doc-status-dot {
+  background: var(--color-danger);
+}
+
+/* 行尾 kebab：常驻低强调（35% 不透明度），hover 行提亮 */
+.doc-row-kebab {
+  opacity: 0.35;
+  transition: opacity var(--transition-fast);
+}
+
+.el-table__row:hover .doc-row-kebab,
+.doc-row-kebab:focus-visible {
+  opacity: 1;
+}
+
+:deep(.el-table__cell) .doc-row-kebab :deep(.el-button) {
+  color: var(--color-text-secondary);
+}
+
+:deep(.el-table__cell) .doc-row-kebab :deep(.el-button:hover) {
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+
+/* 下拉删除项危险色 */
+:deep(.el-dropdown-menu__item.is-danger-item) {
+  color: var(--color-danger);
+}
+
+:deep(.el-dropdown-menu__item.is-danger-item:hover) {
+  background: var(--color-danger-subtle);
+}
+
+/* -- 卡脚分页 -- */
+.ledger__footer {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px 16px;
+}
+
+/* -- 空态 -- */
+.doc-table-empty {
+  padding: 40px 0 48px;
 }
 
 .text-muted {
@@ -1371,198 +1667,30 @@ onMounted(async () => {
   line-height: var(--leading-relaxed);
 }
 
-
-/* ===== 文档列表（Drive/飞书式密集表格） ===== */
-.doc-table-wrap {
-  min-height: 200px;
-}
-
-.doc-table {
-  width: 100%;
-}
-
-.doc-table :deep(.el-table__row) {
-  cursor: pointer;
-}
-
-.doc-table :deep(.cell) {
-  line-height: 1.5;
-}
-
-/* 行首类型图标：小尺寸彩色字母章（与卡片同色语言，尺寸收敛到表格密度） */
-.doc-type-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 26px;
-  border-radius: var(--radius-md);
-  font-size: 10px;
-  font-weight: var(--weight-bold);
-  letter-spacing: 0.04em;
-  user-select: none;
-}
-
-/* 名称：单行省略 + 悬浮下划线（整行点击也进详情） */
-.doc-name {
-  color: var(--color-text);
-  cursor: pointer;
-}
-
-.doc-name:hover {
-  color: var(--color-primary);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-/* 行内操作：默认隐藏，hover 行时浮现（Drive ⋯ 同语义）；触屏视口常显 */
-.doc-row-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity var(--transition-fast);
-}
-
-.doc-table :deep(.el-table__row:hover) .doc-row-actions {
-  opacity: 1;
-}
-
-@media (hover: none) {
-  .doc-row-actions {
-    opacity: 1;
-  }
-}
-
-.doc-row-actions :deep(.el-button + .el-button) {
-  margin-left: 0;
-}
-
-/* 图标配色语义：默认墨阶灰（EP 文字钮默认主色蓝，5 个蓝图标/行是高饱和噪点），
-   hover 才显主色；删除 hover 显 danger（语义色只出现在交互反馈，不常驻） */
-.doc-row-actions :deep(.el-button) {
-  color: var(--color-text-secondary);
-}
-
-.doc-row-actions :deep(.el-button:hover) {
-  color: var(--color-primary);
-  background: var(--color-primary-subtle);
-}
-
-.doc-row-actions :deep(.el-button.is-danger-quiet) {
-  color: var(--color-text-muted);
-}
-
-.doc-row-actions :deep(.el-button.is-danger-quiet:hover) {
-  color: var(--color-danger);
-  background: var(--color-danger-subtle);
-}
-
-/* 状态：轻量「色点+文字」语言（替代 tag 框）——完成绿点/处理中琥珀脉冲/失败红点 */
-.doc-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.doc-status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-full);
-  background: var(--color-text-faint);
-  flex-shrink: 0;
-}
-
-.doc-status.is-s1 .doc-status-dot {
-  background: var(--color-warning);
-  animation: doc-status-halo 2s ease-in-out infinite;
-}
-
-@keyframes doc-status-halo {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(149, 100, 0, 0.35);
-  }
-  50% {
-    box-shadow: 0 0 0 3px rgba(149, 100, 0, 0.12);
-  }
-}
-
-/* 名称副行：大小 · 分块 · 时间（Drive/飞书式次级信息位） */
-.doc-name-sub {
-  display: block;
-  margin-top: 2px;
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.doc-name-cell {
-  min-width: 0;
-}
-
-/* 行尾 kebab：常驻低强调（35% 不透明度），hover 行提亮 */
-.doc-row-kebab {
-  opacity: 0.35;
-  transition: opacity var(--transition-fast);
-}
-
-.el-table__row:hover .doc-row-kebab,
-.doc-row-kebab:focus-visible {
-  opacity: 1;
-}
-
-:deep(.el-table__cell) .doc-row-kebab :deep(.el-button) {
-  color: var(--color-text-secondary);
-}
-
-:deep(.el-table__cell) .doc-row-kebab :deep(.el-button:hover) {
-  color: var(--color-primary);
-  background: var(--color-primary-subtle);
-}
-
-/* 下拉删除项危险色 */
-:deep(.el-dropdown-menu__item.is-danger-item) {
-  color: var(--color-danger);
-}
-
-:deep(.el-dropdown-menu__item.is-danger-item:hover) {
-  background: var(--color-danger-subtle);
-}
-
-.doc-status.is-s2 .doc-status-dot {
-  background: var(--color-success);
-}
-
-.doc-status.is-s3 .doc-status-dot {
-  background: var(--color-danger);
-}
-
-@keyframes doc-status-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.4;
-  }
-}
-
 .document-view :deep(.el-upload-list) {
   max-height: 300px;
   overflow-y: auto;
+}
+
+/* 动效尊重系统减弱偏好：构成条/选择条/状态脉冲一次性关停 */
+@media (prefers-reduced-motion: reduce) {
+  .ribbon-seg,
+  .strip-enter-active,
+  .strip-leave-active,
+  .doc-status.is-s1 .doc-status-dot {
+    transition: none;
+    animation: none;
+  }
 }
 
 @media (max-width: 1100px) {
   /* 中窄视口：内容区留白收紧 */
   .kb-content {
     padding: var(--space-4) var(--space-3);
+  }
+
+  .toolbar-filters :deep(.range-picker) {
+    width: 220px;
   }
 }
 
@@ -1573,20 +1701,15 @@ onMounted(async () => {
   }
 
   .doc-table {
-    min-width: 640px;
+    min-width: 840px;
   }
 
-  .list-toolbar {
+  .ledger__toolbar {
     flex-direction: column;
     align-items: stretch;
   }
 
-  .stats-inline {
-    padding: 0 var(--space-1);
-  }
-
-  .right-actions {
-    flex-wrap: wrap;
+  .toolbar-filters {
     gap: var(--space-2);
   }
 
@@ -1596,8 +1719,13 @@ onMounted(async () => {
     flex: 1;
   }
 
-  .status-filter {
-    width: 120px;
+  .toolbar-filters :deep(.range-picker) {
+    width: 100%;
+    min-width: 200px;
+  }
+
+  .selection-actions {
+    margin-left: 0;
   }
 }
 
@@ -1606,23 +1734,12 @@ onMounted(async () => {
     padding: var(--space-3);
   }
 
-  .right-actions {
-    justify-content: space-between;
-  }
-
-  .status-filter {
+  .file-type-filter {
     width: 100%;
   }
 
   .search-input {
     width: 100%;
-  }
-}
-
-/* 极窄视口（≤480px）：触屏无 hover，行内操作常显（入口仍可达） */
-@media (max-width: 480px) {
-  .doc-row-actions {
-    opacity: 1;
   }
 }
 </style>
