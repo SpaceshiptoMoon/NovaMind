@@ -5,6 +5,10 @@
  * 与成员行「移除」漏门控——VIEWER 可见可点，调 add/remove API 403。修复：
  * 两按钮补与相邻管理操作相同的 canManage 显隐（显式成员 VIEWER：
  * isMember=true、canManage=false，判据必须用 canManage 而非 isMember）。
+ *
+ * 2026-12-26 权限审计 V-2 升级：设置页管理面（含成员表）整页按 canManage
+ * 门控，非 ADMIN 落「无权访问空间设置」拒绝页——VIEWER 用例从「行渲染但
+ * 按钮不可见」升级为「整页拒绝」。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -84,6 +88,7 @@ vi.mock('@/stores/space', () => ({
     invalidateCurrentSpaceKbs: vi.fn(),
     clearCurrentSpace: vi.fn(),
     fetchSpaces: vi.fn(),
+    fetchSpace: vi.fn().mockResolvedValue({ owner_id: 7, visibility: 0, config: {} }),
     updateSpace: vi.fn(),
   }),
 }))
@@ -166,16 +171,15 @@ beforeEach(() => {
 })
 
 describe('SpaceSettingsView 成员管理操作角色显隐（D-18）', () => {
-  it('VIEWER（canManage=false）：成员行渲染但「直接添加」「移除」不可见（isMember=true 也不放行）', async () => {
+  it('VIEWER（canManage=false）：整页落「无权访问空间设置」拒绝页，成员表与管理按钮都不渲染（审计 V-2 新语义）', async () => {
     accessState.canManage = false
     const wrapper = await mountWithMembers()
 
-    // 前置核实：成员表已加载（他人行 alice 在列），排除「表格没数据所以没按钮」的假通过
-    expect(wrapper.text()).toContain('alice')
-
+    // 设置页是管理面：非 ADMIN 整页拒绝（URL 直达同拦），不再渲染成员表
+    expect(wrapper.text()).toContain('无权访问空间设置')
+    expect(wrapper.text()).not.toContain('alice')
     expect(buttonsWithText(wrapper, '直接添加').length).toBe(0)
     expect(rowButtonsWithText(wrapper, '移除').length).toBe(0)
-    // 相邻管理操作（既有门控）作为对照：同样不可见
     expect(buttonsWithText(wrapper, '邀请成员').length).toBe(0)
     wrapper.unmount()
   })

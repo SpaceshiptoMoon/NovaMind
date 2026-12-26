@@ -6,7 +6,9 @@
     </div>
 
     <template v-else>
-      <el-tabs v-model="activeTab" class="settings-tabs">
+      <!-- 管理面整页门控：设置页是空间管理员界面，非 ADMIN（含公开空间访客）
+           一律落友好拒绝页而非渲染管理控件（URL 直达同拦，审计 V-2） -->
+      <el-tabs v-if="canManage" v-model="activeTab" class="settings-tabs">
         <!-- Tab 1: 空间配置 -->
         <el-tab-pane label="空间配置" name="config">
           <!-- 统计信息 -->
@@ -402,6 +404,11 @@
           </el-dialog>
         </el-tab-pane>
       </el-tabs>
+      <EmptyState
+        v-else
+        headline="无权访问空间设置"
+        description="空间设置面向空间管理员开放；如有需要请联系空间管理员调整你的角色"
+      />
     </template>
   </div>
 </template>
@@ -436,6 +443,7 @@ import { memberApi } from '@/api/member'
 import { knowledgeBaseApi } from '@/api/knowledge/knowledgeBase'
 import { useUserStore } from '@/stores/user'
 import { useSpaceStore } from '@/stores/space'
+import EmptyState from '@/components/common/EmptyState.vue'
 import { copyToClipboard } from '@/utils/clipboard'
 import { extractApiMessage } from '@/api'
 import type {
@@ -911,10 +919,11 @@ async function fetchConfig() {
     embeddingForm.batch_size = emb?.batch_size ?? 32
     embeddingForm.normalize = emb?.normalize ?? true
 
-    // 从 space 对象取 visibility 与 owner（成员表自助退出口判据）
-    const space = await spaceApi.getSpace(spaceId.value)
-    spaceOwnerId.value = space.owner_id
-    infoForm.visibility = space.visibility
+    // 走 store action 取 space：回写 currentSpace（含 access 字段），
+    // URL 直达设置页时 canManage 门控才有依据（审计 V-2）
+    const space = await spaceStore.fetchSpace(spaceId.value)
+    spaceOwnerId.value = space?.owner_id ?? null
+    infoForm.visibility = space?.visibility ?? 0
   } catch {
     // handled by interceptor
   } finally {
