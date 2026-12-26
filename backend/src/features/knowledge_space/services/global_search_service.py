@@ -14,7 +14,6 @@ import asyncio
 import time
 from typing import Any
 
-from novamind.features.knowledge_space.exceptions import EmbeddingError
 from novamind.features.knowledge_space.models.knowledge_base import KnowledgeBase
 from novamind.features.knowledge_space.models.knowledge_space import KnowledgeSpace
 from novamind.features.knowledge_space.schemas.search_schema import (
@@ -93,13 +92,27 @@ class GlobalSearchService(SearchService):
             self.session, user_id, list(space_by_id)
         )
 
-        # 2. 预解析 embedding 客户端（按空间 distinct 模型串行完成）。解析失败
-        #    直接上抛暴露真实错误（模型口径错误/凭证失效必须显式失败，不做
-        #    BM25 静默降级——降级会让向量口径问题被掩盖，无法定位）。
-        embedding_clients = await self._resolve_embedding_clients(user_id, spaces)
+        # 2. 预解析 embedding 客户端（按空间 distinct 模型串行完成）。全局检索的
+        #    范围是隐式的（用户并未指名某个库），单个空间的模型口径/凭证缺陷
+        #    不允许炸掉整个入口——解析失败的空间按能力缺失处理：其库计入
+        #    skipped_kbs（reason=error，响应可见）+ warning 落日志，其余空间
+        #    照常检索。显式失败语义保留在指名空间的 KB 级检索（那里上抛）。
+        embedding_clients, failed_space_ids = await self._resolve_embedding_clients(
+            user_id, spaces,
+        )
+        if failed_space_ids:
+            searchable: list[KnowledgeBase] = []
+            for kb in kbs:
+                if kb.space_id in failed_space_ids:
+                    skipped_kbs.append(
+                        {"kb_id": kb.id, "kb_name": kb.name,
+                         "space_id": kb.space_id, "reason": "error"}
+                    )
+                else:
+                    searchable.append(kb)
+            kbs = searchable
 
-        # 3. 并发 fan-out：单库失败原样上抛（失败要暴露而非静默缺席）。仅
-        #    fan_out_limit 截断会进 skipped_kbs。
+        # 3. 并发 fan-out：单库失败原样上抛（失败要暴露而非静默缺席）。
         per_kb: list[tuple[KnowledgeBase, list[dict[str, Any]]]] = [
             (kb, outcome)
             for kb, outcome in zip(kbs, await asyncio.gather(*(
@@ -160,34 +173,35 @@ class GlobalSearchService(SearchService):
         self,
         user_id: int,
         spaces: list[KnowledgeSpace],
-    ) -> dict[str, BaseEmbedding]:
+    ) -> tuple[dict[str, BaseEmbedding], set[int]]:
         """按空间 distinct 模型预解析 embedding 客户端（fan-out 前串行完成）。
 
         解析口径与 KB 内检索一致：模型名取空间绑定，凭证归属始终是当前请求
         用户（user_id=触发检索者，非空间属主）；同模型多空间只解析一次。
-        严格模式：空间未绑定 embedding_model 直接报错（指名空间），不再回退
-        用户默认；模型解析失败同样上抛——模型口径/凭证问题必须显式暴露。
-        面向用户的 message 不携带内部模型名/端点/上游原文（L-08 同口径，
-        指名空间便于定位——空间名是用户可见数据），全量细节落 warning 日志。
+        全局检索范围是隐式的（用户未指名库），单空间的模型缺陷按能力缺失
+        处理：解析失败（未绑定或当前用户上下文不可用）不炸整单，改为把该
+        空间标记进失败集，由调用方将其库计入 skipped_kbs（响应可见）+ 本处
+        warning 落日志。显式上抛语义保留在指名空间的 KB 级检索。
+        面向用户的口径不携带内部模型名/端点/上游原文（L-08），全量细节落日志。
 
         Args:
             user_id: 凭证归属用户（当前请求者）。
             spaces: 可访问空间列表。
 
         Returns:
-            模型名 → 客户端映射。
-
-        Raises:
-            EmbeddingError: 任一空间未绑定模型或模型在当前请求用户上下文下解析失败。
+            (模型名 → 客户端映射, 解析失败的空间 ID 集)。
         """
         clients: dict[str, BaseEmbedding] = {}
+        failed_space_ids: set[int] = set()
         for space in spaces:
             if not space.embedding_model:
-                raise EmbeddingError(
-                    f"空间「{space.name}」未绑定 Embedding 模型，"
-                    "请在空间设置中配置后再执行全局检索"
+                self.logger.warning(
+                    "全局检索跳过未绑定 Embedding 模型的空间",
+                    user_id=user_id,
+                    space_id=space.id,
                 )
-        for space in spaces:
+                failed_space_ids.add(space.id)
+                continue
             model = space.embedding_model
             if model in clients:
                 continue
@@ -195,17 +209,14 @@ class GlobalSearchService(SearchService):
                 clients[model] = await self._get_embedding_client(user_id, model)
             except Exception as e:
                 self.logger.warning(
-                    "全局检索 Embedding 客户端解析失败",
+                    "全局检索 Embedding 客户端解析失败，该空间库将跳过",
                     user_id=user_id,
                     space_id=space.id,
                     model=model,
                     error=str(e),
                 )
-                raise EmbeddingError(
-                    f"空间「{space.name}」绑定的 Embedding 模型在当前账号下不可用，"
-                    "请在「模型配置」中添加该模型后重试，或联系空间管理员"
-                ) from e
-        return clients
+                failed_space_ids.add(space.id)
+        return clients, failed_space_ids
 
     def _resolve_mode_for_kb(
         self,

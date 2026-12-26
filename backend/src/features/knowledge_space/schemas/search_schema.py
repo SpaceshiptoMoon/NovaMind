@@ -487,7 +487,10 @@ class GlobalSearchSkippedKB(BaseModel):
     space_id: int = Field(..., description="所属空间 ID")
     reason: str = Field(
         ...,
-        description="跳过原因：fan_out_limit（超参与库上限被截断）/ error（单库检索失败）",
+        description=(
+            "跳过原因：fan_out_limit（超参与库上限被截断）/ error"
+            "（单库检索失败，或所属空间的 Embedding 模型在当前账号下不可用）"
+        ),
     )
 
 

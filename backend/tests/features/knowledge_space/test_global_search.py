@@ -3,8 +3,8 @@
 覆盖四层：
 1. repo 层：可访问空间解析（成员 ∪ PUBLIC、ACTIVE/软删过滤）与批量取活跃 KB；
 2. 服务层编排：fan-out 合并 RRF 排序与来源盖戳、单空间用户等价（对照）、
-   单库失败容错（skipped_kbs）、参与上限截断、文档级权限过滤、逐库模式回退、
-   LLM 单次回答与失败降级；
+   单库失败容错与空间 embedding 解析失败跳过（skipped_kbs）、参与上限截断、
+   文档级权限过滤、逐库模式回退、LLM 单次回答与失败降级；
 3. 权限预取：get_hidden_doc_ids_map 批量查询；
 4. 路由层：依赖覆盖下的响应 shape 与未登录 401。
 
@@ -128,10 +128,13 @@ def _make_service(spaces, kbs) -> GlobalSearchService:
         error=lambda *a, **k: None,
     )
     svc._retrieval_engine = SimpleNamespace()
-    # 默认解析桩：不关心 embedding 解析行为的编排用例直接给成功映射；键 None
-    # 对应默认夹具空间（未绑模型，_search_one_kb 向量段查 embedding_clients[None]）。
+    # 默认解析桩：不关心 embedding 解析行为的编排用例直接给成功映射（clients,
+    # failed_space_ids 二元组）；键 None 对应默认夹具空间（未绑模型，
+    # _search_one_kb 向量段查 embedding_clients[None]）。
     # 关心解析行为的用例 del 掉此桩走真实编排（见 D-3 系列用例）。
-    svc._resolve_embedding_clients = AsyncMock(return_value={None: SimpleNamespace()})
+    svc._resolve_embedding_clients = AsyncMock(
+        return_value=({None: SimpleNamespace()}, set())
+    )
     return svc
 
 
@@ -281,7 +284,7 @@ def test_embedding_call_failure_propagates():
     kbs = [_kb(1, 1, "库A")]
     svc = _make_service(spaces, kbs)
     svc._resolve_embedding_clients = AsyncMock(
-        return_value={"m1": SimpleNamespace()}
+        return_value=({"m1": SimpleNamespace()}, set())
     )
 
     async def _retrieve(kb, user_id, request, **kwargs):
@@ -387,12 +390,11 @@ def test_hidden_docs_filtered_across_spaces():
 def test_mode_fallback_per_kb():
     """逐库模式回退（能力维度）：无问题生成的库 question_* 降 content_*。
 
-    embedding 不再参与模式降级：空间未绑模型时预解析用户默认客户端（键 None），
-    向量模式照常执行；模型口径/凭证问题在预解析阶段显式失败暴露。
+    embedding 不参与模式降级：预解析桩给成功映射，向量模式照常执行。
     """
     spaces = [
-        _space(1, "全配", embedding_model="m1"),   # 有 embedding
-        _space(2, "裸奔", embedding_model=None),   # 无绑定 → 预解析用户默认（键 None）
+        _space(1, "问题空间", embedding_model="m1"),   # 有绑定模型
+        _space(2, "普通空间", embedding_model="m1"),   # 同模型（未绑定空间现走 skipped 语义，见 skip 系用例）
     ]
     kbs = [
         _kb(1, 1, "问题库", question_generation=True),
@@ -400,7 +402,7 @@ def test_mode_fallback_per_kb():
     ]
     svc = _make_service(spaces, kbs)
     svc._resolve_embedding_clients = AsyncMock(
-        return_value={"m1": SimpleNamespace(), None: SimpleNamespace()}
+        return_value=({"m1": SimpleNamespace()}, set())
     )
     captured = {}
 
@@ -422,23 +424,34 @@ def test_mode_fallback_per_kb():
     assert captured[2] == "content_hybrid"   # 库2 未启用问题生成：能力回退（不涉 embedding）
 
 
-def test_embedding_resolution_failure_raises():
-    """embedding 客户端解析失败：结构化业务错误上抛暴露，不静默降 BM25。
+def test_embedding_resolution_failure_skips_space_kbs():
+    """embedding 客户端解析失败：该空间库跳过（skipped_kbs reason=error），
+    其余空间照常检索——全局检索范围是隐式的，单空间模型缺陷不炸整单。
 
-    D-3 口径：面向用户的 message 不携带内部模型名/端点/上游原文（指名空间
-    便于定位，空间名是用户可见数据），全量细节落日志。
+    审计 R-1 修复回归（原为整体 400 EMBEDDING_ERROR）。skip 是显式缺席：
+    响应 skipped_kbs 可见 + warning 落日志（含内部模型名供排障，不进响应）。
+    KB 级指名检索的显式上抛语义不变（另行覆盖）。
     """
-    spaces = [_space(1, "坏模型空间", embedding_model="bad-model"), _space(2, "好模型", embedding_model="good-model")]
+    spaces = [
+        _space(1, "坏模型空间", embedding_model="bad-model"),
+        _space(2, "好模型", embedding_model="good-model"),
+    ]
     kbs = [_kb(1, 1, "库1"), _kb(2, 2, "库2")]
     svc = _make_service(spaces, kbs)
     del svc._resolve_embedding_clients  # 走真实解析编排，桩掉客户端构造
 
     from novamind.features.user.exceptions import ModelConfigNotFoundError
 
-    resolve_stub = AsyncMock(
-        side_effect=ModelConfigNotFoundError(message="embedding/bad-model 不存在")
-    )
+    async def _resolve(user_id, model):
+        if model == "bad-model":  # 只有坏模型空间解析失败，好模型空间正常
+            raise ModelConfigNotFoundError(message="embedding/bad-model 不存在")
+        return SimpleNamespace()
+
+    resolve_stub = AsyncMock(side_effect=_resolve)
     svc._get_embedding_client = resolve_stub
+    svc.retrieve_for_kb = AsyncMock(
+        return_value=SimpleNamespace(results=[_hit("c2", 2, 0.9)], cached=False)
+    )
     warnings: list[dict] = []
     svc.logger = SimpleNamespace(
         info=lambda *a, **k: None,
@@ -450,18 +463,51 @@ def test_embedding_resolution_failure_raises():
     with contextlib.ExitStack() as stack:
         mp = stack.enter_context(pytest.MonkeyPatch.context())
         _patch_env(mp)
-        with pytest.raises(EmbeddingError) as ei:
-            _run(svc.global_search(
-                user_id=10,
-                request=GlobalSearchRequest(query="q", search_mode="content_hybrid", top_k=5),
-            ))
-    msg = ei.value.message
-    # 结构化业务错误：文案指名空间，但不泄露内部模型名与上游错误原文
-    assert "坏模型空间" in msg
-    assert "bad-model" not in msg
-    assert "不存在" not in msg  # ModelConfigNotFoundError 原文不得透传
-    # 全量细节落日志供排障
+        result = _run(svc.global_search(
+            user_id=10,
+            request=GlobalSearchRequest(query="q", search_mode="content_hybrid", top_k=5),
+        ))
+    # 坏模型空间的库显式跳过；好模型空间的库正常出结果
+    assert result["searched_kbs"] == 1
+    assert [(s["kb_id"], s["reason"]) for s in result["skipped_kbs"]] == [(1, "error")]
+    assert result["total"] == 1
+    assert result["results"][0]["chunk_id"] == "c2"
+    # 全量细节（含模型名）落日志供排障；响应体不携带内部模型名
     assert warnings and warnings[0].get("model") == "bad-model"
+    assert "bad-model" not in str(result["skipped_kbs"])
+    # 只有坏模型的那个空间触发了解析请求（好模型空间解析成功）
+    assert sorted(c.args[1] for c in resolve_stub.await_args_list) == ["bad-model", "good-model"]
+
+
+def test_unbound_embedding_space_skipped():
+    """空间未绑定 embedding 模型：其库跳过（reason=error），不炸整单、不误检索。"""
+    spaces = [
+        _space(1, "有模型", embedding_model="m1"),
+        _space(2, "无绑定", embedding_model=None),
+    ]
+    kbs = [_kb(1, 1, "库1"), _kb(2, 2, "库2")]
+    svc = _make_service(spaces, kbs)
+    del svc._resolve_embedding_clients
+    svc._get_embedding_client = AsyncMock(return_value=SimpleNamespace())
+    svc.retrieve_for_kb = AsyncMock(
+        return_value=SimpleNamespace(results=[_hit("c1", 1, 0.9)], cached=False)
+    )
+
+    import contextlib
+    with contextlib.ExitStack() as stack:
+        mp = stack.enter_context(pytest.MonkeyPatch.context())
+        _patch_env(mp)
+        result = _run(svc.global_search(
+            user_id=10,
+            request=GlobalSearchRequest(query="q", search_mode="content_hybrid", top_k=5),
+        ))
+    assert result["searched_kbs"] == 1
+    assert [(s["kb_id"], s["space_id"], s["reason"]) for s in result["skipped_kbs"]] == [
+        (2, 2, "error")
+    ]
+    assert result["total"] == 1
+    # 未绑定模型的空间不应触发任何解析请求
+    assert [c.args[1] for c in svc._get_embedding_client.await_args_list] == ["m1"]
 
 
 def test_embedding_resolution_uses_request_user_context():
@@ -660,16 +706,17 @@ def test_route_requires_auth():
     assert auth_param is not None and auth_param.default is not None, "全局检索必须依赖 get_current_user_id"
 
 
-def test_route_resolution_failure_sanitized_envelope():
-    """D-3 路由级：解析失败经既有注册链返回 400 业务信封，message 无内部模型名。
+def test_route_resolution_failure_skips_kbs_with_clean_envelope():
+    """审计 R-1 路由级回归：解析失败不再整体 400——200 响应 + skipped_kbs
+    reason=error，响应体不携带内部模型名/上游错误原文。
 
-    非请求用户无该模型配置（ModelConfigNotFoundError）→ EmbeddingError
-    （400 EMBEDDING_ERROR），响应体结构化 {code, message}，文案不含模型名。
+    （原行为：400 EMBEDDING_ERROR 信封；显式上抛语义保留在指名空间的
+    KB 级检索，那里不在本文件覆盖面内。）
     """
+    from novamind.features.user.exceptions import ModelConfigNotFoundError
     from novamind.features.knowledge_space.api.exception_handlers import (
         setup_knowledge_space_exception_handlers,
     )
-    from novamind.features.user.exceptions import ModelConfigNotFoundError
 
     spaces = [_space(1, "项目文档", embedding_model="qwen3.7-text-embedding")]
     kbs = [_kb(1, 1, "库A")]
@@ -688,10 +735,11 @@ def test_route_resolution_failure_sanitized_envelope():
         _patch_env(mp)
         with TestClient(app) as client:
             resp = client.post("/api/v1/search", json={"query": "q", "search_mode": "content_hybrid"})
-    assert resp.status_code == 400
+    assert resp.status_code == 200
     body = resp.json()
-    assert body["error"]["code"] == "EMBEDDING_ERROR"
-    message = body["error"]["message"]
-    assert "项目文档" in message           # 指名空间（用户可见数据）便于定位
-    assert "qwen3.7-text-embedding" not in message  # 内部模型名不得直出
-    assert "不存在" not in message         # 上游错误原文不得透传
+    assert body["total"] == 0
+    assert [s["reason"] for s in body["skipped_kbs"]] == ["error"]
+    assert [s["kb_id"] for s in body["skipped_kbs"]] == [1]
+    # 内部模型名与上游错误原文不得出现在响应任何位置
+    assert "qwen3.7-text-embedding" not in resp.text
+    assert "不存在" not in resp.text
