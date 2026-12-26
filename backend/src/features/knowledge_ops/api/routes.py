@@ -43,6 +43,7 @@ from novamind.features.knowledge_ops.services.todo_disposition_service import (
 )
 from novamind.features.knowledge_space.api.dependencies import (
     validate_space_admin,
+    validate_space_editor,
     validate_space_member,
 )
 from novamind.features.knowledge_space.models.space_member import SpaceMember
@@ -219,7 +220,7 @@ async def convert_gap_to_testset(
     space_id: Annotated[int, Path(gt=0, description="空间ID")],
     kb_id: Annotated[int, Query(gt=0, description="目标知识库ID")],
     test_set_id: Annotated[int | None, Query(gt=0, description="已有测试集ID（不传则创建新集）")] = None,
-    member: SpaceMember = Depends(validate_space_member),
+    member: SpaceMember = Depends(validate_space_editor),
     current_user: dict = Depends(get_current_user),
     evaluation_service: EvaluationService = Depends(get_evaluation_service),
     db: AsyncSession = Depends(get_db),
