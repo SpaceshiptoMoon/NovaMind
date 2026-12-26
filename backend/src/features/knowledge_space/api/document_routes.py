@@ -1041,6 +1041,10 @@ async def issue_playback_ticket(
     document = await document_query_service.get_document(document_id)
     if not document or document.kb_id != kb_id:
         raise DocumentNotFoundError(document_id)
+    # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理，
+    # 票据同样不签发（stream 端另有兜底，此处收紧到签发口）。
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id, user_id=user_id):
+        raise DocumentNotFoundError(document_id)
     if (document.file_type or "").lower() not in _VIDEO_MIME_TYPES:
         raise InvalidParameterError(
             f"文档 {document_id} 不是可流式播放的视频类型（{document.file_type}）",
@@ -1305,6 +1309,7 @@ async def generate_video_narrative(
     llm_model: str = Body(..., embed=True, min_length=1, description="合成用 LLM 模型（必填；取知识库视频解析配置的叙事合成模型）"),
     user_id: int = Depends(get_current_user_id),
     member: SpaceMember = Depends(validate_space_editor),
+    document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     from novamind.features.knowledge_space.tasks.video_narrative_task import (
@@ -1312,6 +1317,11 @@ async def generate_video_narrative(
     )
 
     await validate_kb_access(kb_id, space_id, db)
+    # 文档归属校验：文档必须属于该 KB（kb∈space 已由 validate_kb_access 保证），
+    # 否则外空间文档 ID 可经本空间可写路径触发合成（审计 V-1 写面）。
+    document = await document_query_service.get_document(document_id)
+    if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
     job_id = await enqueue_narrative_synthesis(
         space_id=space_id, kb_id=kb_id, document_id=document_id,
         llm_model=llm_model, user_id=user_id,
@@ -1335,6 +1345,7 @@ async def get_video_narrative(
     document_id: Annotated[int, Path(gt=0, description="文档ID")],
     _access: tuple = Depends(validate_space_access),
     user_id: int = Depends(get_current_user_id),
+    document_query_service: DocumentQueryService = Depends(get_document_query_service),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     from novamind.features.knowledge_space.models.video_narrative import VideoNarrativeStatus
@@ -1343,8 +1354,13 @@ async def get_video_narrative(
     )
 
     await validate_kb_access(kb_id, space_id, db)
+    # 文档归属校验：文档必须属于该 KB（kb∈space 已由 validate_kb_access 保证），
+    # 否则外空间文档 ID 可经本空间可读路径读取叙事记录（审计 V-1 读面）。
+    document = await document_query_service.get_document(document_id)
+    if not document or document.kb_id != kb_id:
+        raise DocumentNotFoundError(document_id)
     # 文档级权限（hidden_doc_ids）：对该成员隐藏的文档按不存在处理（宁少给不给错）
-    if document_id in await _hidden_doc_ids_or_deny(db, space_id=space_id, user_id=user_id):
+    if document.id in await _hidden_doc_ids_or_deny(db, space_id=space_id, user_id=user_id):
         raise DocumentNotFoundError(document_id)
     record = await VideoNarrativeService(db).get_by_document(document_id)
     if record is None:
